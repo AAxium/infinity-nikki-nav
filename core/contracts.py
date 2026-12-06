@@ -33,6 +33,30 @@ class ConfidenceLevel(str, Enum):
     LOST = 'LOST'
 
 
+class RecoveryState(str, Enum):
+    """定位失败递进恢复状态机状态（按代价从低到高逐级恢复）。"""
+
+    NORMAL_TRACKING = 'NORMAL_TRACKING'
+    SHORT_RESAMPLE = 'SHORT_RESAMPLE'
+    FEATURE_RESYNC = 'FEATURE_RESYNC'
+    MAP_CHECK_REQUESTED = 'MAP_CHECK_REQUESTED'
+    CRITICAL_LOST = 'CRITICAL_LOST'
+
+
+@dataclass(frozen=True)
+class LocalizationDecision:
+    """置信度评估与恢复状态机输出的结构化决策对象。"""
+
+    confidence_level: ConfidenceLevel
+    confidence_score: float
+    recovery_state: RecoveryState
+    should_halt_movement: bool                # 硬铁律：LOW/LOST 或非 NORMAL_TRACKING 恒为 True
+    is_pose_trusted: bool                     # 硬铁律：LOST 或 CRITICAL_LOST 恒为 False
+    recommended_action: str                   # CONTINUE | HALT_AND_RESAMPLE | TRIGGER_FEATURE_RESYNC | REQUEST_SINGLE_MAP_CHECK | ESCALATE_CRITICAL_LOST
+    reason: str = ''
+    timestamp_monotonic: float = 0.0
+
+
 class ResourceStatus(str, Enum):
     """资源点生命周期状态。"""
 

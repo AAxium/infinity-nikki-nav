@@ -19,9 +19,9 @@
 - [x] **P1-03：两阶段小地图连续帧定位器（融合 `camera_motion.py` 仿射校验）**
   - 交付：`core/vision/{camera_motion.py,minimap_locator.py}`、`tests/test_p1_03_minimap_locator.py`
   - 验收：50 帧合成连续轨迹平均误差 `0.454 px`（< 3.0 px）、最大误差 `1.961 px`（< 8.0 px）、Tracking 占比 `98.0%`（49/50）、单帧 Tracking 耗时 `2.244 ms`（< 15 ms）；3 帧遮挡与远距离跳变 100% 门控拦截并自动恢复；全量 271 项单测通过。
-- [ ] **P1-04：4 级定位置信度与定位丢失恢复状态机**
-  - 交付：`core/vision/confidence.py`
-  - 验收：输出 `HIGH / MEDIUM / LOW / LOST`；注入遮挡/黑屏/剧烈跳变时 100% 触发停车与恢复请求，绝不伪造坐标。
+- [x] **P1-04：4 级定位置信度与定位丢失恢复状态机**
+  - 交付：`core/vision/confidence.py`、`tests/test_p1_04_confidence_and_recovery.py`
+  - 验收：多因子 4 级置信度 + 滞回防抖；`LOW/LOST` 恒触发停车且 `LOST` 恒置不可信；5 态递进恢复（`NORMAL_TRACKING -> SHORT_RESAMPLE -> FEATURE_RESYNC -> MAP_CHECK_REQUESTED -> CRITICAL_LOST`）与大地图冷却限流通过；P1 全链路端到端串联与全量 277 项单测通过。
 - [ ] **P1-05：P1 离线基准与实机走动回放验收**
   - 交付：`tests/test_p1_vision_localization.py` + `tools/eval.py` 定位指标输出 + 实机只读走动录帧验收记录
   - 验收：单测 100% 通过；将真实定位成功率、误差分布与丢定位检出率回填至 `TEST_REPORT.md`。

@@ -1,10 +1,29 @@
 """独立视觉感知包（零 OK-script、零 pynput、零 PySide6 依赖）。"""
-from core.contracts import HeadingEstimate, MinimapPatch, PoseEstimate, WorldCoord
+from core.contracts import (
+    ConfidenceLevel,
+    HeadingEstimate,
+    LocalizationDecision,
+    MinimapPatch,
+    PoseEstimate,
+    RecoveryState,
+    WorldCoord,
+)
 from core.vision.camera_motion import (
     AffineMotionConfig,
     AffineMotionResult,
     MinimapMotionEstimator,
     decompose_partial_affine,
+)
+from core.vision.confidence import (
+    ACTION_CONTINUE,
+    ACTION_ESCALATE_CRITICAL_LOST,
+    ACTION_HALT_AND_RESAMPLE,
+    ACTION_REQUEST_SINGLE_MAP_CHECK,
+    ACTION_TRIGGER_FEATURE_RESYNC,
+    ConfidenceConfig,
+    ConfidenceEvaluator,
+    LocalizationRecoveryFSM,
+    RecoveryConfig,
 )
 from core.vision.heading import (
     HeadingConfig,
@@ -21,6 +40,9 @@ from core.vision.minimap_locator import (
 from core.vision.minimap_preprocess import MinimapConfig, MinimapPreprocessor
 
 __all__ = [
+    'ConfidenceLevel',
+    'RecoveryState',
+    'LocalizationDecision',
     'MinimapPatch',
     'MinimapConfig',
     'MinimapPreprocessor',
@@ -39,4 +61,13 @@ __all__ = [
     'MinimapLocator',
     'PoseEstimate',
     'WorldCoord',
+    'ConfidenceConfig',
+    'ConfidenceEvaluator',
+    'RecoveryConfig',
+    'LocalizationRecoveryFSM',
+    'ACTION_CONTINUE',
+    'ACTION_HALT_AND_RESAMPLE',
+    'ACTION_TRIGGER_FEATURE_RESYNC',
+    'ACTION_REQUEST_SINGLE_MAP_CHECK',
+    'ACTION_ESCALATE_CRITICAL_LOST',
 ]

@@ -1,5 +1,13 @@
 # 变更日志（CHANGELOG）
 
+## [P1-04] 2026-12 — 多因子 4 级定位置信度评估与递进恢复状态机
+
+### 新增
+- `core/contracts.py`：增量补充 `RecoveryState` 枚举与 `LocalizationDecision` 决策契约。
+- `core/vision/confidence.py`：`ConfidenceEvaluator`（匹配分 + 仿射内点率 + 朝向置信度 + UI 遮挡比 + 预测残差 + 滞回防抖）与 `LocalizationRecoveryFSM`（5 态递进恢复、`LOW/LOST` 强制停车与不可信标记、大地图校核冷却与滑窗限流，零键鼠直接调用）。
+- `core/vision/__init__.py`：导出置信度与恢复状态机全部接口与动作常量。
+- `tests/test_p1_04_confidence_and_recovery.py`：6 项单测（AST 纯度与无输入调用检查、4 级分级与滞回、5 态递进与冷却限流、连续 HIGH 平滑恢复、P1 全链路正常→遮挡→恢复端到端串联）。
+
 ## [P1-03] 2026-12 — 独立仿射运动门控与两阶段小地图连续帧定位器
 
 ### 新增
