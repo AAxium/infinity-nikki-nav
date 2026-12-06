@@ -1,0 +1,25 @@
+# 变更日志（CHANGELOG）
+
+## [P1-01] 2026-12 — 独立 `core/` 基础设施、安全急停总线与零泄漏 Win32 抓帧后端
+
+### 新增
+- `core/contracts.py`：定义全局零 Win32/OK 依赖数据契约（`ConfidenceLevel`、`ResourceStatus`、`TaskState`、`FramePacket`、`WorldCoord`、`PoseEstimate`、`RegionMap`、`ResourceNode`、`TargetCandidate`、`PlannedPath`、`ControlCommand`）。
+- `core/safety.py`：独立全局安全守卫 `SafetyGuard`（后台守护线程 `GetAsyncKeyState` 监听 `VK_F12/VK_END`、外部 `trigger_estop`、受控 `reset`、窗口失焦阻断 `is_action_allowed`）。
+- `core/input_ctrl/window.py`：纯 Win32 `GameWindowLocator`（进程/窗口类/标题校验、客户区屏幕坐标换算、DPI 感知与前台焦点检测，严禁 `MoveWindow`）。
+- `core/input_ctrl/capture.py`：`CaptureBackend` 抽象与零 GDI 泄漏 `Win32BitBltCapture`（严格 `try...finally` 句柄配对释放、全黑/最小化帧拦截、`960x540` 归一化输出）。
+- `tests/test_p1_01_capture_and_safety.py`：11 项离线单元测试（AST 纯度守卫、物理急停、1000 帧 GDI 配对零泄漏、全黑帧拦截）。
+
+## [P0] 2026-12 — 项目重构审计、技术选型与治理体系初始化
+
+### 新增
+- **P0-01 全量只读审计**：新增 `docs/p0/ARCHITECTURE_AUDIT.md` 与 `docs/p0/DEPENDENCY_REPORT.md`，完成 155 个追踪文件与 89 个 Python 模块的 AST 扫描，精确查明 OK-script 33 个直接导入文件与 3 条耦合链，确认零付费 API 调用。
+- **P0-02 开源调研与选型**：新增 `docs/p0/TECH_STACK.md`，完成 `Whimbox` (GPL-3.0)、`Osprey` (MIT)、`BetterGI` (GPL-3.0)、`BGI-quest-scripts` (无 LICENSE) 源码级与协议核查，确定七大模块独立技术栈。
+- **P0-03 架构定稿与治理文档**：
+  - 新增 `docs/p0/REFACTOR_PLAN.md`（独立 `core/` 目录拓扑、七大模块接口契约、OK-script 三条耦合链剥离策略、P1–P5 里程碑矩阵与 P1-01~P1-05 详细拆解）。
+  - 初始化根目录 7 份长期治理文档：`PROJECT_CONTEXT.md`、`ARCHITECTURE.md`、`PROJECT_STATUS.md`、`DECISIONS.md`、`TODO.md`、`TEST_REPORT.md`、`CHANGELOG.md`。
+
+### 清理
+- 删除此前未跟踪的过期草稿 `docs/ARCHITECTURE_AUDIT.md`、`docs/DEPENDENCY_REPORT.md`、`docs/REFACTOR_PLAN.md`，统一以 `docs/p0/` 作为 P0 唯一权威档案目录。
+
+### 影响范围
+- 零已追踪源码、测试、配置或路由文件被修改（基线 `main@e62ef98` 保持完整）。

@@ -1,0 +1,35 @@
+# 任务队列与验收清单（TODO）
+
+## P0 阶段收尾待办
+- [x] `P0-01`：仓库全量只读审计与 OK-script 耦合盘点（`docs/p0/ARCHITECTURE_AUDIT.md`、`docs/p0/DEPENDENCY_REPORT.md`）
+- [x] `P0-02`：4 个参考项目源码/许可证调研与技术栈选型（`docs/p0/TECH_STACK.md`）
+- [x] `P0-03`：新架构定稿、平滑迁移方案、清理过期草稿与根目录 7 份治理文档初始化（`docs/p0/REFACTOR_PLAN.md`）
+- [x] **用户审批 P0 交付物并签发 P1 启动指令**
+
+---
+
+## P1 阶段任务队列：独立视觉定位与无 OK-script 捕获层
+
+- [x] **P1-01：`Input_Ctrl` 独立窗口捕获层与 `BitBlt` 后端**
+  - 交付：`core/contracts.py`、`core/safety.py`、`core/input_ctrl/{window.py,capture.py}`、`tests/test_p1_01_capture_and_safety.py`
+  - 验收：AST 验证零 `ok`/`pynput`/`PySide6` 导入；1000 帧 GDI 句柄配对零泄漏；全黑帧与最小化拦截通过；11 项新单测 + 247 项既有单测全部通过。
+- [ ] **P1-02：圆形小地图裁剪、去边预处理与朝向估计**
+  - 交付：`core/vision/{minimap_preprocess.py,heading.py}`
+  - 验收：离线夹具与实机截图中稳定提取无 UI 边框的小地图 ROI 与朝向角。
+- [ ] **P1-03：两阶段小地图连续帧定位器（融合 `camera_motion.py` 仿射校验）**
+  - 交付：`core/vision/{camera_motion.py,minimap_locator.py}`
+  - 验收：局部 ROI 模板匹配 + 丢失时 ORB/AKAZE 重同步 + 仿射位移一致性校验 + 连续帧滤波；拒绝单帧跳变，不依赖单张截图。
+- [ ] **P1-04：4 级定位置信度与定位丢失恢复状态机**
+  - 交付：`core/vision/confidence.py`
+  - 验收：输出 `HIGH / MEDIUM / LOW / LOST`；注入遮挡/黑屏/剧烈跳变时 100% 触发停车与恢复请求，绝不伪造坐标。
+- [ ] **P1-05：P1 离线基准与实机走动回放验收**
+  - 交付：`tests/test_p1_vision_localization.py` + `tools/eval.py` 定位指标输出 + 实机只读走动录帧验收记录
+  - 验收：单测 100% 通过；将真实定位成功率、误差分布与丢定位检出率回填至 `TEST_REPORT.md`。
+
+---
+
+## P2–P5 后续里程碑（概览）
+- [ ] **P2**：多区域地图坐标系校准 + 地形/障碍网格 + SQLite/JSON 资源数据库（`core/mapping/`、`core/resource/`、`core/storage/`）
+- [ ] **P3**：双层动态路线规划（L1 目标选择 + L2 加权 A* 寻路 + 动态重规划）（`core/planner/`）
+- [ ] **P4**：PID 闭环路径跟随 + 偏航/脱困 + `SendInput` 控制器 + 控制台联动（`core/movement/`、`core/input_ctrl/controller.py`）
+- [ ] **P5**：17 状态动态采集任务引擎 + 资源确认与状态回写 + 端到端实机多点采集验收（`core/task/`）
