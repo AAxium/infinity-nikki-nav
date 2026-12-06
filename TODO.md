@@ -13,9 +13,9 @@
 - [x] **P1-01：`Input_Ctrl` 独立窗口捕获层与 `BitBlt` 后端**
   - 交付：`core/contracts.py`、`core/safety.py`、`core/input_ctrl/{window.py,capture.py}`、`tests/test_p1_01_capture_and_safety.py`
   - 验收：AST 验证零 `ok`/`pynput`/`PySide6` 导入；1000 帧 GDI 句柄配对零泄漏；全黑帧与最小化拦截通过；11 项新单测 + 247 项既有单测全部通过。
-- [ ] **P1-02：圆形小地图裁剪、去边预处理与朝向估计**
-  - 交付：`core/vision/{minimap_preprocess.py,heading.py}`
-  - 验收：离线夹具与实机截图中稳定提取无 UI 边框的小地图 ROI 与朝向角。
+- [x] **P1-02：圆形小地图裁剪、去边预处理与朝向估计**
+  - 交付：`core/vision/{__init__.py,minimap_preprocess.py,heading.py}`、`tests/test_p1_02_minimap_and_heading.py`
+  - 验收：AST 零禁用依赖；24 角度合成基准平均误差 `0.612°`（< 3.0°）、最大误差 `2.237°`（< 6.0°）、零 180° 反转；`world.png` 单帧预处理+朝向耗时 `0.732 ms`（< 5 ms）；全量 266 项单测通过。
 - [ ] **P1-03：两阶段小地图连续帧定位器（融合 `camera_motion.py` 仿射校验）**
   - 交付：`core/vision/{camera_motion.py,minimap_locator.py}`
   - 验收：局部 ROI 模板匹配 + 丢失时 ORB/AKAZE 重同步 + 仿射位移一致性校验 + 连续帧滤波；拒绝单帧跳变，不依赖单张截图。

@@ -1,5 +1,13 @@
 # 变更日志（CHANGELOG）
 
+## [P1-02] 2026-12 — 小地图圆形去边预处理与角色朝向/角速度估计
+
+### 新增
+- `core/contracts.py`：增量补充 `MinimapPatch` 与 `HeadingEstimate` 数据契约，明确 `PoseEstimate` 平面导航角约定（正东 `0°`、正北 `+90°`、逆时针为正、`[-180°, 180°)`）。
+- `core/vision/minimap_preprocess.py`：`MinimapConfig` 与 `MinimapPreprocessor`（基于 960×540 校准圆心 `(90, 60)` / 半径 `53`，双环去 UI 边框与中心图标掩膜、高饱和 UI 标记抑制、黑屏/过曝遮挡检测）。
+- `core/vision/heading.py`：`HeadingConfig`、`HeadingEstimator` 及跨边界角差工具（PCA 主轴 + 尖端/凹陷/光锥 180° 消歧 + 连续帧角速度估计）。
+- `tests/test_p1_02_minimap_and_heading.py`：8 项单测（AST 纯度、掩膜与遮挡、24 角度合成基准、跨边界角速度与 `world.png`/`map.png` 实机截图冒烟测试）。
+
 ## [P1-01] 2026-12 — 独立 `core/` 基础设施、安全急停总线与零泄漏 Win32 抓帧后端
 
 ### 新增

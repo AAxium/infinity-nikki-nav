@@ -95,7 +95,12 @@ class WorldCoord:
 
 @dataclass(frozen=True)
 class PoseEstimate:
-    """视觉定位输出：包含 4 级置信度与连续帧运动一致性标志。"""
+    """视觉定位输出：包含 4 级置信度与连续帧运动一致性标志。
+
+    全局角度约定（与 core/vision/heading.py 严格一致）：
+      - 图像坐标系（+x 向右/正东，+y 向下/正南）下，采用标准平面导航角：
+        正东 (+x) = 0.0°，正北 (-y) = +90.0°，逆时针为正，归一化至 [-180.0, 180.0)。
+    """
 
     coord: Optional[WorldCoord]
     heading_deg: Optional[float]
@@ -104,6 +109,35 @@ class PoseEstimate:
     motion_consistent: bool = True
     source: str = 'minimap_template'
     timestamp_monotonic: float = 0.0
+    reason: str = ''
+
+
+@dataclass(frozen=True)
+class MinimapPatch:
+    """小地图预处理输出（供定位匹配与朝向估计共用）。"""
+
+    center_norm: Tuple[float, float]          # 960x540 坐标系下的小地图圆心 (cx, cy)
+    radius_px: int                            # 小地图外半径 R（裁剪尺寸为 2R x 2R）
+    crop_bgr: np.ndarray                      # (2R, 2R, 3) uint8 BGR
+    crop_gray: np.ndarray                     # (2R, 2R) uint8 灰度图
+    terrain_mask: np.ndarray                  # (2R, 2R) uint8 二值掩膜：255=有效地形，0=UI边框/四角/中心图标
+    ui_occluded_ratio: float                  # [0.0, 1.0] 被 UI/黑屏/弹窗遮挡比例
+    is_occluded: bool = False                 # 是否触发遮挡告警
+    preprocess_ms: float = 0.0
+
+
+@dataclass(frozen=True)
+class HeadingEstimate:
+    """角色朝向角与连续帧角速度估计结果。
+
+    角度约定：正东 (+x) = 0.0°，正北 (-y) = +90.0°，逆时针为正，范围 [-180.0, 180.0)。
+    """
+
+    heading_deg: Optional[float]
+    heading_confidence: float                 # [0.0, 1.0]
+    angular_velocity_dps: Optional[float] = None
+    timestamp_monotonic: float = 0.0
+    method: str = 'none'
     reason: str = ''
 
 
