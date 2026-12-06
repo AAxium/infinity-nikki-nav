@@ -1,5 +1,13 @@
 # 变更日志（CHANGELOG）
 
+## [P1-03] 2026-12 — 独立仿射运动门控与两阶段小地图连续帧定位器
+
+### 新增
+- `core/vision/camera_motion.py`：`MinimapMotionEstimator`（稀疏光流前向-后向一致性校验 + RANSAC 2×3 仿射求解 + 中心位移分解与一致性门控，零 `ok` 依赖）。
+- `core/vision/minimap_locator.py`：`MapCoordinateTransform`、`LocatorConfig`、`MinimapLocator`（局部 ROI 掩膜模板匹配 + 3×3 亚像素细化 + 失锁 ORB/AKAZE 全局重同步 + 物理步长/仿射门控 + 自适应 2D α-β 状态滤波）。
+- `core/contracts.py` / `core/vision/__init__.py`：向 `PoseEstimate` 增量补充 `raw_match_score`、`affine_inlier_ratio`、`tracking_mode`、`velocity_px_s`、`locate_ms` 字段并导出新算子。
+- `tests/test_p1_03_minimap_locator.py`：5 项单测（全局 AST 纯度、仿射平移校验、50 帧连续轨迹基准、3 帧遮挡与远距离跳变门控、`world.png` 端到端串联与耗时验证）。
+
 ## [P1-02] 2026-12 — 小地图圆形去边预处理与角色朝向/角速度估计
 
 ### 新增

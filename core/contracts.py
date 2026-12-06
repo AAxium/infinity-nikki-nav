@@ -110,6 +110,11 @@ class PoseEstimate:
     source: str = 'minimap_template'
     timestamp_monotonic: float = 0.0
     reason: str = ''
+    raw_match_score: float = 0.0
+    affine_inlier_ratio: float = 0.0
+    tracking_mode: str = 'idle'               # 'tracking' | 'resync' | 'rejected' | 'occluded' | 'lost'
+    velocity_px_s: Tuple[float, float] = (0.0, 0.0)
+    locate_ms: float = 0.0
 
 
 @dataclass(frozen=True)

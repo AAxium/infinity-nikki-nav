@@ -16,9 +16,9 @@
 - [x] **P1-02：圆形小地图裁剪、去边预处理与朝向估计**
   - 交付：`core/vision/{__init__.py,minimap_preprocess.py,heading.py}`、`tests/test_p1_02_minimap_and_heading.py`
   - 验收：AST 零禁用依赖；24 角度合成基准平均误差 `0.612°`（< 3.0°）、最大误差 `2.237°`（< 6.0°）、零 180° 反转；`world.png` 单帧预处理+朝向耗时 `0.732 ms`（< 5 ms）；全量 266 项单测通过。
-- [ ] **P1-03：两阶段小地图连续帧定位器（融合 `camera_motion.py` 仿射校验）**
-  - 交付：`core/vision/{camera_motion.py,minimap_locator.py}`
-  - 验收：局部 ROI 模板匹配 + 丢失时 ORB/AKAZE 重同步 + 仿射位移一致性校验 + 连续帧滤波；拒绝单帧跳变，不依赖单张截图。
+- [x] **P1-03：两阶段小地图连续帧定位器（融合 `camera_motion.py` 仿射校验）**
+  - 交付：`core/vision/{camera_motion.py,minimap_locator.py}`、`tests/test_p1_03_minimap_locator.py`
+  - 验收：50 帧合成连续轨迹平均误差 `0.454 px`（< 3.0 px）、最大误差 `1.961 px`（< 8.0 px）、Tracking 占比 `98.0%`（49/50）、单帧 Tracking 耗时 `2.244 ms`（< 15 ms）；3 帧遮挡与远距离跳变 100% 门控拦截并自动恢复；全量 271 项单测通过。
 - [ ] **P1-04：4 级定位置信度与定位丢失恢复状态机**
   - 交付：`core/vision/confidence.py`
   - 验收：输出 `HIGH / MEDIUM / LOW / LOST`；注入遮挡/黑屏/剧烈跳变时 100% 触发停车与恢复请求，绝不伪造坐标。

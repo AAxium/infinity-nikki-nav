@@ -1,0 +1,514 @@
+"""两阶段连续帧小地图位置估计器（局部 ROI 掩膜模板跟踪 + ORB/AKAZE 全局重同步 + 2D 状态滤波）。
+
+设计原则（严格遵守零 OK-script 依赖与物理一致性）：
+  - 阶段 A（Tracking）：利用上一帧滤波位置与速度预测 (pred_x, pred_y)，在有限搜索窗内使用
+    cv2.matchTemplate(TM_CCOEFF_NORMED, mask=terrain_mask) + 3×3 亚像素抛物线拟合，
+    典型单帧耗时 1~4 ms，常规跑图期间无需打开大地图。
+  - 阶段 B（Re-sync）：仅在冷启动（无历史位置）或 Tracking 连续失锁时触发，使用掩膜约束的
+    ORB/AKAZE 特征匹配 + RANSAC 2×3 仿射估计 + 局部模板二次确认（必要时辅以 0.5x 粗搜索）。
+  - 物理门控与 2D 状态滤波：结合 MinimapMotionEstimator 帧间位移一致性校验与最大步长上限，
+    拦截遮挡与远距离跳变飞点，并通过自适应 α-β 常速滤波器平滑输出 WorldCoord 与速度估计。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+from pathlib import Path
+import time
+from typing import Optional, Tuple, Union
+
+import cv2
+import numpy as np
+
+from core.contracts import (
+    ConfidenceLevel,
+    HeadingEstimate,
+    MinimapPatch,
+    PoseEstimate,
+    WorldCoord,
+)
+from core.vision.camera_motion import (
+    AffineMotionConfig,
+    AffineMotionResult,
+    MinimapMotionEstimator,
+)
+
+
+@dataclass(frozen=True)
+class MapCoordinateTransform:
+    """区域底图像素坐标与 WorldCoord 双向换算（默认沿用 map_frame.py 星海原点 (537, 373)）。"""
+
+    region_id: str = 'star_sea'
+    origin_px: Tuple[float, float] = (537.0, 373.0)
+    world_per_px: float = 1.0
+    layer: int = 0
+
+    def pixel_to_world(self, px: float, py: float) -> WorldCoord:
+        wx = (float(px) - self.origin_px[0]) * self.world_per_px
+        wy = (float(py) - self.origin_px[1]) * self.world_per_px
+        return WorldCoord(
+            region_id=self.region_id,
+            x=round(wx, 3),
+            y=round(wy, 3),
+            layer=self.layer,
+            coord_space='region_map',
+        )
+
+    def world_to_pixel(self, coord: WorldCoord) -> Tuple[float, float]:
+        inv = 1.0 / max(1e-9, self.world_per_px)
+        px = float(coord.x) * inv + self.origin_px[0]
+        py = float(coord.y) * inv + self.origin_px[1]
+        return px, py
+
+
+@dataclass(frozen=True)
+class LocatorConfig:
+    """MinimapLocator 两阶段定位与滤波配置。"""
+
+    search_radius_px: int = 24            # Tracking 模式局部 ROI 搜索半径
+    tracking_min_score: float = 0.55      # Tracking 接受阈值
+    high_conf_score: float = 0.72         # HIGH 置信度阈值
+    resync_min_inliers: int = 8
+    resync_min_inlier_ratio: float = 0.25
+    resync_min_verify_score: float = 0.55
+    resync_coarse_scale: float = 0.5      # 特征稀疏时的 0.5x 粗搜兜底尺度
+    resync_cooldown_frames: int = 3       # 防止异常期连续每帧触发重同步
+    max_speed_px_per_sec: float = 120.0   # 物理最大移速（底图像素/秒）
+    max_step_px: float = 22.0             # 单帧物理最大合理位移步长
+    motion_residual_max_px: float = 6.5   # 模板位移与仿射光流位移最大允许残差
+    motion_override_score: float = 0.90   # 极高模板相关度时可放宽轻度光流误差
+    filter_alpha: float = 0.68            # 2D α-β 滤波器位置增益
+    filter_beta: float = 0.22             # 2D α-β 滤波器速度增益
+    max_consecutive_misses: int = 3       # 连续失锁超过此数后自动切入 Re-sync
+    feature_detector: str = 'orb'         # 'orb' | 'akaze'
+    orb_map_features: int = 2500
+    orb_patch_features: int = 300
+    lowe_ratio: float = 0.78
+
+
+class _StateFilter2D:
+    """轻量 2D 常速 α-β 状态滤波器（支持 Re-sync 无拖尾重置）。"""
+
+    def __init__(self, alpha: float = 0.68, beta: float = 0.22) -> None:
+        self.alpha = float(alpha)
+        self.beta = float(beta)
+        self.x: Optional[float] = None
+        self.y: Optional[float] = None
+        self.vx: float = 0.0
+        self.vy: float = 0.0
+        self.ts: Optional[float] = None
+
+    @property
+    def initialized(self) -> bool:
+        return self.x is not None and self.y is not None
+
+    def reset(self, x: Optional[float] = None, y: Optional[float] = None, ts: Optional[float] = None) -> None:
+        self.x = float(x) if x is not None else None
+        self.y = float(y) if y is not None else None
+        self.vx = 0.0
+        self.vy = 0.0
+        self.ts = float(ts) if ts is not None else None
+
+    def predict(self, ts: float, max_dt: float = 1.0) -> Optional[Tuple[float, float]]:
+        if not self.initialized:
+            return None
+        dt = max(0.0, min(max_dt, float(ts) - (self.ts if self.ts is not None else float(ts))))
+        return float(self.x + self.vx * dt), float(self.y + self.vy * dt)
+
+    def update(self, meas_x: float, meas_y: float, ts: float) -> Tuple[float, float, Tuple[float, float]]:
+        if not self.initialized or self.ts is None:
+            self.reset(meas_x, meas_y, ts)
+            return float(meas_x), float(meas_y), (0.0, 0.0)
+        dt = max(1e-3, min(1.0, float(ts) - self.ts))
+        pred_x = self.x + self.vx * dt
+        pred_y = self.y + self.vy * dt
+        rx = float(meas_x) - pred_x
+        ry = float(meas_y) - pred_y
+        self.x = pred_x + self.alpha * rx
+        self.y = pred_y + self.alpha * ry
+        self.vx = self.vx + (self.beta / dt) * rx
+        self.vy = self.vy + (self.beta / dt) * ry
+        self.ts = float(ts)
+        return float(self.x), float(self.y), (round(self.vx, 3), round(self.vy, 3))
+
+
+def _subpixel_peak(res: np.ndarray, peak_x: int, peak_y: int) -> Tuple[float, float]:
+    """3×3 抛物线亚像素峰值细化（边界处安全回退整像素）。"""
+    h, w = res.shape
+    dx = 0.0
+    dy = 0.0
+    if 0 < peak_x < w - 1:
+        left = float(res[peak_y, peak_x - 1])
+        mid = float(res[peak_y, peak_x])
+        right = float(res[peak_y, peak_x + 1])
+        denom = left - 2.0 * mid + right
+        if abs(denom) > 1e-6 and denom < 0.0:
+            dx = max(-0.5, min(0.5, 0.5 * (left - right) / denom))
+    if 0 < peak_y < h - 1:
+        up = float(res[peak_y - 1, peak_x])
+        mid = float(res[peak_y, peak_x])
+        down = float(res[peak_y + 1, peak_x])
+        denom = up - 2.0 * mid + down
+        if abs(denom) > 1e-6 and denom < 0.0:
+            dy = max(-0.5, min(0.5, 0.5 * (up - down) / denom))
+    return float(peak_x) + dx, float(peak_y) + dy
+
+
+class MinimapLocator:
+    """连续帧小地图定位器（Tracking 局部模板匹配 + 失锁全局 Re-sync + 仿射门控 + 2D 滤波）。"""
+
+    def __init__(
+        self,
+        region_map: Union[np.ndarray, str, Path],
+        transform: Optional[MapCoordinateTransform] = None,
+        config: Optional[LocatorConfig] = None,
+        motion_estimator: Optional[MinimapMotionEstimator] = None,
+    ) -> None:
+        if isinstance(region_map, (str, Path)):
+            img = cv2.imread(str(region_map))
+            if img is None:
+                raise FileNotFoundError(f'无法读取区域底图: {region_map}')
+            self.map_bgr = img
+        else:
+            arr = np.asarray(region_map)
+            if arr.ndim == 2:
+                self.map_bgr = cv2.cvtColor(arr, cv2.COLOR_GRAY2BGR)
+            elif arr.ndim == 3 and arr.shape[2] == 3:
+                self.map_bgr = np.ascontiguousarray(arr)
+            else:
+                raise ValueError(f'区域底图维度无效: {arr.shape}')
+
+        self.map_gray: np.ndarray = cv2.cvtColor(self.map_bgr, cv2.COLOR_BGR2GRAY)
+        self.map_h, self.map_w = self.map_gray.shape[:2]
+        self.transform = transform or MapCoordinateTransform()
+        self.config = config or LocatorConfig()
+        self.motion_estimator = motion_estimator or MinimapMotionEstimator(AffineMotionConfig())
+        self._filter = _StateFilter2D(alpha=self.config.filter_alpha, beta=self.config.filter_beta)
+
+        # 延迟缓存底图全局特征（仅在冷启动/失锁 Re-sync 时使用）
+        self._map_kp = None
+        self._map_desc = None
+        self._map_coarse: Optional[np.ndarray] = None
+
+        self._prev_patch: Optional[MinimapPatch] = None
+        self._consecutive_misses: int = 0
+        self._frames_since_resync: int = 999
+        self._total_frames: int = 0
+        self._tracking_frames: int = 0
+        self._resync_frames: int = 0
+
+    def reset(self) -> None:
+        """清空全部跟踪与滤波状态（跨区域或重开任务时调用）。"""
+        self._filter.reset()
+        self._prev_patch = None
+        self._consecutive_misses = 0
+        self._frames_since_resync = 999
+
+    def set_prior_pixel(self, px: float, py: float, timestamp_monotonic: float = 0.0) -> None:
+        """手动注入已知像素先验（例如刚完成传送点锚定后调用）。"""
+        self._filter.reset(px, py, timestamp_monotonic)
+        self._consecutive_misses = 0
+
+    @property
+    def stats(self) -> dict:
+        return {
+            'total_frames': self._total_frames,
+            'tracking_frames': self._tracking_frames,
+            'resync_frames': self._resync_frames,
+            'tracking_ratio': round(self._tracking_frames / max(1, self._total_frames), 4),
+        }
+
+    # ---------------- 阶段 A：局部 ROI 掩膜模板匹配 ----------------
+
+    def _local_template_match(
+        self,
+        patch: MinimapPatch,
+        center_x: float,
+        center_y: float,
+        search_radius: int,
+    ) -> Tuple[Optional[float], Optional[float], float]:
+        """在 (center_x, center_y) 周围 search_radius 像素内执行掩膜模板匹配。"""
+        tpl = patch.crop_gray
+        mask = patch.terrain_mask
+        th, tw = tpl.shape[:2]
+        half_w = tw / 2.0
+        half_h = th / 2.0
+
+        # ROI 覆盖以 (center_x, center_y) 为中心、半径 (half + search_radius) 的底图区域
+        cx_i = int(round(center_x))
+        cy_i = int(round(center_y))
+        x0 = max(0, cx_i - (tw // 2) - search_radius)
+        y0 = max(0, cy_i - (th // 2) - search_radius)
+        x1 = min(self.map_w, cx_i + (tw - tw // 2) + search_radius)
+        y1 = min(self.map_h, cy_i + (th - th // 2) + search_radius)
+
+        if (x1 - x0) < tw or (y1 - y0) < th:
+            return None, None, 0.0
+
+        roi = self.map_gray[y0:y1, x0:x1]
+        try:
+            res = cv2.matchTemplate(roi, tpl, cv2.TM_CCOEFF_NORMED, mask=mask)
+        except cv2.error:
+            return None, None, 0.0
+
+        res = np.nan_to_num(res, nan=-1.0, posinf=-1.0, neginf=-1.0)
+        _min_v, max_v, _min_loc, max_loc = cv2.minMaxLoc(res)
+        if not np.isfinite(max_v) or max_v <= 0.0:
+            return None, None, 0.0
+
+        sub_x, sub_y = _subpixel_peak(res, int(max_loc[0]), int(max_loc[1]))
+        matched_cx = float(x0) + sub_x + half_w - 0.5
+        matched_cy = float(y0) + sub_y + half_h - 0.5
+        return matched_cx, matched_cy, float(max_v)
+
+    # ---------------- 阶段 B：全局特征重同步（ORB / AKAZE + 粗搜兜底） ----------------
+
+    def _build_detector(self, n_features: int):
+        if self.config.feature_detector.lower() == 'akaze':
+            return cv2.AKAZE_create()
+        return cv2.ORB_create(nfeatures=n_features, fastThreshold=10)
+
+    def _ensure_map_features(self) -> None:
+        if self._map_kp is not None and self._map_desc is not None:
+            return
+        det = self._build_detector(self.config.orb_map_features)
+        self._map_kp, self._map_desc = det.detectAndCompute(self.map_gray, None)
+
+    def _global_resync(
+        self,
+        patch: MinimapPatch,
+    ) -> Tuple[Optional[float], Optional[float], float, float]:
+        """在整张区域底图上重同步位置，返回 (px, py, verify_score, inlier_ratio)。"""
+        cfg = self.config
+        self._ensure_map_features()
+        best_x: Optional[float] = None
+        best_y: Optional[float] = None
+        best_score: float = 0.0
+        inlier_ratio: float = 0.0
+
+        # B1. 掩膜约束 ORB / AKAZE 特征匹配 + RANSAC 2×3 仿射估计
+        if self._map_desc is not None and len(self._map_kp) >= cfg.resync_min_inliers:
+            det = self._build_detector(cfg.orb_patch_features)
+            kp_p, desc_p = det.detectAndCompute(patch.crop_gray, patch.terrain_mask)
+            if desc_p is not None and len(kp_p) >= cfg.resync_min_inliers:
+                matcher = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=False)
+                raw_matches = matcher.knnMatch(desc_p, self._map_desc, k=2)
+                good = []
+                for pair in raw_matches:
+                    if len(pair) == 2 and pair[0].distance < cfg.lowe_ratio * pair[1].distance:
+                        good.append(pair[0])
+                if len(good) >= cfg.resync_min_inliers:
+                    src = np.float32([kp_p[m.queryIdx].pt for m in good])
+                    dst = np.float32([self._map_kp[m.trainIdx].pt for m in good])
+                    M, inliers = cv2.estimateAffinePartial2D(
+                        src, dst, method=cv2.RANSAC, ransacReprojThreshold=3.5
+                    )
+                    if M is not None and inliers is not None:
+                        n_in = int(np.count_nonzero(inliers))
+                        ir = float(n_in) / max(1, len(good))
+                        if n_in >= cfg.resync_min_inliers and ir >= cfg.resync_min_inlier_ratio:
+                            r = patch.radius_px
+                            c = np.array([r - 0.5, r - 0.5, 1.0], dtype=np.float64)
+                            mapped = M @ c
+                            vx, vy, vscore = self._local_template_match(
+                                patch, float(mapped[0]), float(mapped[1]), search_radius=8
+                            )
+                            if vx is not None and vscore >= cfg.resync_min_verify_score:
+                                best_x, best_y, best_score, inlier_ratio = vx, vy, vscore, ir
+
+        # B2. 特征稀疏时的 0.5x 粗搜索 + 全分辨率精配准兜底
+        if best_x is None:
+            sc = cfg.resync_coarse_scale
+            if self._map_coarse is None:
+                cw = max(16, int(round(self.map_w * sc)))
+                ch = max(16, int(round(self.map_h * sc)))
+                self._map_coarse = cv2.resize(self.map_gray, (cw, ch), interpolation=cv2.INTER_AREA)
+            tw_c = max(8, int(round(patch.crop_gray.shape[1] * sc)))
+            th_c = max(8, int(round(patch.crop_gray.shape[0] * sc)))
+            if self._map_coarse.shape[1] >= tw_c and self._map_coarse.shape[0] >= th_c:
+                tpl_c = cv2.resize(patch.crop_gray, (tw_c, th_c), interpolation=cv2.INTER_AREA)
+                msk_c = cv2.resize(patch.terrain_mask, (tw_c, th_c), interpolation=cv2.INTER_NEAREST)
+                try:
+                    res_c = cv2.matchTemplate(self._map_coarse, tpl_c, cv2.TM_CCOEFF_NORMED, mask=msk_c)
+                    res_c = np.nan_to_num(res_c, nan=-1.0, posinf=-1.0, neginf=-1.0)
+                    _mv, max_v, _ml, max_loc = cv2.minMaxLoc(res_c)
+                    if np.isfinite(max_v) and max_v >= 0.40:
+                        cand_x = (float(max_loc[0]) + tw_c / 2.0) / sc
+                        cand_y = (float(max_loc[1]) + th_c / 2.0) / sc
+                        vx, vy, vscore = self._local_template_match(
+                            patch, cand_x, cand_y, search_radius=12
+                        )
+                        if vx is not None and vscore >= cfg.resync_min_verify_score:
+                            best_x, best_y, best_score = vx, vy, vscore
+                except cv2.error:
+                    pass
+
+        return best_x, best_y, best_score, inlier_ratio
+
+    # ---------------- 主定位入口 ----------------
+
+    def locate(
+        self,
+        patch: MinimapPatch,
+        heading: Optional[HeadingEstimate] = None,
+        timestamp_monotonic: Optional[float] = None,
+    ) -> PoseEstimate:
+        """融合小地图预处理块与可选朝向估计，输出平滑后的 PoseEstimate。"""
+        t0 = time.perf_counter()
+        ts = float(timestamp_monotonic) if timestamp_monotonic is not None else time.monotonic()
+        heading_deg = heading.heading_deg if heading is not None else None
+        cfg = self.config
+        self._total_frames += 1
+        self._frames_since_resync += 1
+
+        # 1. 遮挡拦截：直接拒绝更新滤波器，防止飞点
+        if patch.is_occluded or int(cv2.countNonZero(patch.terrain_mask)) < 64:
+            self._consecutive_misses += 1
+            elapsed = round((time.perf_counter() - t0) * 1000.0, 3)
+            return PoseEstimate(
+                coord=None,
+                heading_deg=heading_deg,
+                confidence_level=ConfidenceLevel.LOST,
+                score=0.0,
+                motion_consistent=False,
+                source='minimap_locator',
+                timestamp_monotonic=ts,
+                reason='minimap_occluded',
+                raw_match_score=0.0,
+                affine_inlier_ratio=0.0,
+                tracking_mode='occluded',
+                velocity_px_s=(round(self._filter.vx, 3), round(self._filter.vy, 3)),
+                locate_ms=elapsed,
+            )
+
+        # 2. 计算帧间小地图仿射运动（用于 Tracking 位移一致性门控）
+        motion = AffineMotionResult(ok=False, degraded=True, reason='no_prev_frame')
+        if self._prev_patch is not None and not self._prev_patch.is_occluded:
+            motion = self.motion_estimator.estimate(
+                self._prev_patch.crop_gray,
+                patch.crop_gray,
+                self._prev_patch.terrain_mask,
+                patch.terrain_mask,
+            )
+
+        # 3. 阶段 A：若存在有效滤波状态且未连续失锁超限，优先执行局部 ROI Tracking
+        if self._filter.initialized and self._consecutive_misses < cfg.max_consecutive_misses:
+            pred = self._filter.predict(ts)
+            assert pred is not None
+            pred_x, pred_y = pred
+            mx, my, mscore = self._local_template_match(patch, pred_x, pred_y, cfg.search_radius_px)
+
+            if mx is not None and mscore >= cfg.tracking_min_score:
+                dt = max(1e-3, min(1.0, ts - (self._filter.ts if self._filter.ts is not None else ts)))
+                obs_dx = mx - float(self._filter.x)
+                obs_dy = my - float(self._filter.y)
+                step_dist = math.hypot(obs_dx, obs_dy)
+                max_allowed_step = max(cfg.max_step_px, cfg.max_speed_px_per_sec * dt + 6.0)
+
+                motion_ok, motion_res = self.motion_estimator.check_displacement_consistency(
+                    obs_dx, obs_dy, motion, max_residual_px=cfg.motion_residual_max_px
+                )
+                step_ok = step_dist <= max_allowed_step
+
+                # 若出现超步长或与仿射运动严重矛盾（且非极高匹配分），拦截为异常跳变
+                if step_ok and (motion_ok or mscore >= cfg.motion_override_score):
+                    fx, fy, vel = self._filter.update(mx, my, ts)
+                    self._prev_patch = patch
+                    self._consecutive_misses = 0
+                    self._tracking_frames += 1
+                    conf_level = (
+                        ConfidenceLevel.HIGH
+                        if (mscore >= cfg.high_conf_score and motion_ok)
+                        else ConfidenceLevel.MEDIUM
+                    )
+                    elapsed = round((time.perf_counter() - t0) * 1000.0, 3)
+                    return PoseEstimate(
+                        coord=self.transform.pixel_to_world(fx, fy),
+                        heading_deg=heading_deg,
+                        confidence_level=conf_level,
+                        score=round(mscore, 4),
+                        motion_consistent=motion_ok,
+                        source='minimap_tracking',
+                        timestamp_monotonic=ts,
+                        reason='ok',
+                        raw_match_score=round(mscore, 4),
+                        affine_inlier_ratio=motion.inlier_ratio,
+                        tracking_mode='tracking',
+                        velocity_px_s=vel,
+                        locate_ms=elapsed,
+                    )
+
+                # 门控拦截：拒绝更新滤波状态，保持原轨迹不飞点
+                self._consecutive_misses += 1
+                elapsed = round((time.perf_counter() - t0) * 1000.0, 3)
+                reject_reason = (
+                    f'step_gate_rejected:{step_dist:.1f}px'
+                    if not step_ok
+                    else f'motion_gate_rejected:{motion_res:.1f}px'
+                )
+                return PoseEstimate(
+                    coord=self.transform.pixel_to_world(float(self._filter.x), float(self._filter.y)),
+                    heading_deg=heading_deg,
+                    confidence_level=ConfidenceLevel.LOW,
+                    score=round(mscore, 4),
+                    motion_consistent=False,
+                    source='minimap_tracking',
+                    timestamp_monotonic=ts,
+                    reason=reject_reason,
+                    raw_match_score=round(mscore, 4),
+                    affine_inlier_ratio=motion.inlier_ratio,
+                    tracking_mode='rejected',
+                    velocity_px_s=(round(self._filter.vx, 3), round(self._filter.vy, 3)),
+                    locate_ms=elapsed,
+                )
+
+            self._consecutive_misses += 1
+
+        # 4. 阶段 B：冷启动或连续失锁时执行全局 Re-sync（受冷却节拍约束）
+        need_resync = (not self._filter.initialized) or (
+            self._consecutive_misses >= cfg.max_consecutive_misses
+            and self._frames_since_resync >= cfg.resync_cooldown_frames
+        )
+        if need_resync:
+            self._frames_since_resync = 0
+            gx, gy, gscore, ir = self._global_resync(patch)
+            if gx is not None and gscore >= cfg.resync_min_verify_score:
+                self._filter.reset(gx, gy, ts)
+                self._prev_patch = patch
+                self._consecutive_misses = 0
+                self._resync_frames += 1
+                conf_level = ConfidenceLevel.HIGH if gscore >= cfg.high_conf_score else ConfidenceLevel.MEDIUM
+                elapsed = round((time.perf_counter() - t0) * 1000.0, 3)
+                return PoseEstimate(
+                    coord=self.transform.pixel_to_world(gx, gy),
+                    heading_deg=heading_deg,
+                    confidence_level=conf_level,
+                    score=round(gscore, 4),
+                    motion_consistent=True,
+                    source='minimap_resync',
+                    timestamp_monotonic=ts,
+                    reason='global_resync_locked',
+                    raw_match_score=round(gscore, 4),
+                    affine_inlier_ratio=round(ir, 4),
+                    tracking_mode='resync',
+                    velocity_px_s=(0.0, 0.0),
+                    locate_ms=elapsed,
+                )
+
+        # 5. 定位失败：严禁伪造坐标
+        elapsed = round((time.perf_counter() - t0) * 1000.0, 3)
+        return PoseEstimate(
+            coord=None,
+            heading_deg=heading_deg,
+            confidence_level=ConfidenceLevel.LOST,
+            score=0.0,
+            motion_consistent=False,
+            source='minimap_locator',
+            timestamp_monotonic=ts,
+            reason='localization_lost',
+            raw_match_score=0.0,
+            affine_inlier_ratio=motion.inlier_ratio,
+            tracking_mode='lost',
+            velocity_px_s=(round(self._filter.vx, 3), round(self._filter.vy, 3)),
+            locate_ms=elapsed,
+        )
