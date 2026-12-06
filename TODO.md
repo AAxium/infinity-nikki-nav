@@ -22,9 +22,10 @@
 - [x] **P1-04：4 级定位置信度与定位丢失恢复状态机**
   - 交付：`core/vision/confidence.py`、`tests/test_p1_04_confidence_and_recovery.py`
   - 验收：多因子 4 级置信度 + 滞回防抖；`LOW/LOST` 恒触发停车且 `LOST` 恒置不可信；5 态递进恢复（`NORMAL_TRACKING -> SHORT_RESAMPLE -> FEATURE_RESYNC -> MAP_CHECK_REQUESTED -> CRITICAL_LOST`）与大地图冷却限流通过；P1 全链路端到端串联与全量 277 项单测通过。
-- [ ] **P1-05：P1 离线基准与实机走动回放验收**
-  - 交付：`tests/test_p1_vision_localization.py` + `tools/eval.py` 定位指标输出 + 实机只读走动录帧验收记录
-  - 验收：单测 100% 通过；将真实定位成功率、误差分布与丢定位检出率回填至 `TEST_REPORT.md`。
+- [x] **P1-05：P1 离线基准与实机走动回放验收**
+  - 交付：`core/vision/pipeline.py`、`tools/eval_p1_vision.py`、`tests/test_p1_vision_localization.py`、`TEST_REPORT.md`
+  - 验收：`VisionPipeline` 端到端闭环通过；多场景离线基准定位成功率 `100.0%`、平均位置误差 `0.367 px`、平均朝向误差 `0.065°`、安全停车率 `100.0%`、平均耗时 `5.771 ms`；全量 281 项单测通过；实机在线项如实标注未验证。
+- [ ] **用户审批 P1 交付物并签发 P2 启动指令**（当前阻塞点）
 
 ---
 

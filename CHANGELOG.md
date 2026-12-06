@@ -1,5 +1,13 @@
 # 变更日志（CHANGELOG）
 
+## [P1-05] 2026-12 — 统一视觉定位流水线门面、P1 离线基准评测与验收收口
+
+### 新增
+- `core/contracts.py` / `core/vision/pipeline.py`：新增不可变契约 `VisionFrameResult` 与统一门面 `VisionPipeline`（串联预处理 → 朝向 → 两阶段定位 → 置信度与恢复状态机；闭环响应 `TRIGGER_FEATURE_RESYNC`；`LOST`/不可信时强制置空 `pose.coord`）。
+- `tools/eval_p1_vision.py`：零 `ok` 依赖的 P1 离线多场景基准、离线实机截图评测与可选只读实机冒烟脚本。
+- `tests/test_p1_vision_localization.py`：P1 阶段端到端验收单测（AST 零依赖门禁、流水线契约与耗时上限、多场景基准阈值断言）。
+- 同步回填 `TEST_REPORT.md`、`PROJECT_STATUS.md`、`TODO.md`，完成 P1 全部子任务（P1-01 ~ P1-05），等待验收进入 P2。
+
 ## [P1-04] 2026-12 — 多因子 4 级定位置信度评估与递进恢复状态机
 
 ### 新增

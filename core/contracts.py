@@ -170,6 +170,20 @@ class HeadingEstimate:
     reason: str = ''
 
 
+@dataclass(frozen=True)
+class VisionFrameResult:
+    """VisionPipeline 统一端到端输出契约（供 Planner / Movement / Task 消费）。"""
+
+    frame_id: int
+    timestamp_monotonic: float
+    pose: PoseEstimate
+    decision: LocalizationDecision
+    minimap_patch: Optional[MinimapPatch]
+    heading: Optional[HeadingEstimate] = None
+    pipeline_ms: float = 0.0                  # 纯视觉流水线耗时（不含抓帧）
+    total_latency_ms: float = 0.0             # 抓帧 + 视觉全链路总耗时
+
+
 @dataclass
 class RegionMap:
     """单区域地图元数据与可通行/障碍热区网格。"""

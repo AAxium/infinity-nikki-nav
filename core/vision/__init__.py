@@ -6,8 +6,10 @@ from core.contracts import (
     MinimapPatch,
     PoseEstimate,
     RecoveryState,
+    VisionFrameResult,
     WorldCoord,
 )
+from core.vision.pipeline import VisionPipeline
 from core.vision.camera_motion import (
     AffineMotionConfig,
     AffineMotionResult,
@@ -70,4 +72,6 @@ __all__ = [
     'ACTION_TRIGGER_FEATURE_RESYNC',
     'ACTION_REQUEST_SINGLE_MAP_CHECK',
     'ACTION_ESCALATE_CRITICAL_LOST',
+    'VisionFrameResult',
+    'VisionPipeline',
 ]
