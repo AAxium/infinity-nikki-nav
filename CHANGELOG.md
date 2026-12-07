@@ -1,5 +1,14 @@
 # 变更日志（CHANGELOG）
 
+## [P6-03] 2026-12 — 任意分辨率自适应、小地图圆环定心/多尺度匹配与无 F 提示触碰吸收采集
+
+### 新增与增强
+- `core/vision/frame_normalizer.py`：实现 `FrameNormalizer`（`FrameNormalizerConfig` / `NormalizedFrameResult`），支持标准 `960×540` 快速直通、自动信箱黑边裁剪、等比高度归一化（`H -> 540`，兼容 `16:9` / `16:10` / `21:9` / `4:3`）与双向坐标换算。
+- `core/vision/minimap_preprocess.py` / `core/vision/minimap_locator.py`：新增 `MinimapConfig.auto_detect_circle`（HoughCircles 平滑自适应圆心与半径，消除 `+22 px` 偏移）与 `LocatorConfig.multiscale_enabled`（带最小模板尺寸门禁的多尺度模板匹配重同步）；保持默认开关 `False` 确保 P1 既有 34 项单测零退化。
+- `core/input_ctrl/mouse.py`：`norm_to_screen` 与 `click_at_norm` 增量支持 `ref_size` 参考画幅参数。
+- `configs/collectible_profiles.json`、`core/vision/collectible_detector.py`、`core/vision/video_learner.py`、`tools/learn_from_video.py`：基于真机教程录像采样校准 `starlight_pursuit` 四芒星光球暖金白 HSV，新增 `ContactPickupTracker`（`ContactPickupSignal`）支持无 `F` 键提示的触碰吸收事件检测与入库。
+- `tests/test_p6_03_arbitrary_resolution_and_contact_pickup.py`：4 项单测（AST 零依赖、任意分辨率/黑边/鼠标画幅、偏移圆环定心与 0.70x 多尺度重同步、无 F 提示触碰吸收闭环）；全量 363 项单测 100% 通过。
+
 ## [P6-02-FIX] 2026-12 — 光流掩膜索引边界越界修复
 
 ### 修复

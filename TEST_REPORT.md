@@ -156,5 +156,9 @@
   - 全链路无大地图标记（Pins）解析：左上角圆形小地图经 `VisionPipeline` 连续定位，走过轨迹栅格自动由 `FLAT_GRASS` 升级为 `TerrainType.ROAD`（`learned_road_cells >= 4`）；
   - 3D 主画面经 `CollectibleDetector.from_profiles_json('configs/collectible_profiles.json')` + `PickupEventTracker` 检测到紫粉星尘与 `F` 拾取提示出现后消失，完成高置信度拾取锚定（`pickup_events_confirmed >= 1`），并结合多帧视野发现经 `ResourceManager.report_discovered_node` 聚类写入临时 WAL SQLite 与 `learned_world.json`；
   - `start_nav.py --learn-video <mp4> --learn-only` CLI 端到端退出码 `0` 并输出结构化 JSON 学习报告。
-- **真实玩家跑图录像实测**：`未验证（待用户提供实际跑图视频路径执行 python tools/learn_from_video.py --video <path>）`。
-- **AST 纯度与全量回归**：`core/` + `start_nav.py` + `tools/learn_from_video.py` 违规导入为 **0**；P6-01 3/3 通过，全仓库全量 355 项单测全部通过。
+- **真实玩家跑图录像实测**：
+  - `P6-03` 已对 `videos/星光的追寻全地图收集跟跑教程_上.mp4`（`1280×720`, `30 FPS`, `18917` 帧）与 `_下.mp4`（`1280×720`, `30 FPS`, `18274` 帧）执行诊断与全量重跑（抽样 `6199` 帧，零崩溃退出码 `0`）：
+    - 实测真机小地图圆心为 `(90.0, 82.0), r≈50.7`（较原硬编码 `(90.0, 60.0), r=53` 存在 `+22 px` 纵向偏移），`MinimapPreprocessor(auto_detect_circle=True)` 已自动对齐；
+    - 实测校准暖金白四芒星光球 HSV（`H∈[1,18], S∈[24,66], V∈[210,255]`）并启用 `ContactPickupTracker` 后，无 `F` 提示触碰吸收事件检出 **`324` 次**（修复前 `0` 次）；
+    - 如实记录定位瓶颈：两集录像实际区域为心愿原野/花焰群岛（蜗牛农场/落石谷/迷雾森林/纪念山地等），而当前 `maps/wishfield/_map-frame.png` 实为星海总览底图，导致有效定位帧仅 `21/6199`（`0.34%`），后续补充对应区域底图后即可全图精确定位。
+- **AST 纯度与全量回归**：`core/` + `start_nav.py` + `tools/learn_from_video.py` 违规导入为 **0**；P6-01~P6-03 共 11 项单测通过，全仓库全量 **363 项单测全部通过**（`OK (skipped=13)`，`31.852s`）。

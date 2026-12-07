@@ -106,8 +106,11 @@
   - 交付：`maps/wishfield/{_map-frame.png,_manifest.json,_stations.json}`、`configs/collectible_profiles.json`、`core/vision/{video_learner.py,collectible_detector.py,__init__.py}`、`tools/learn_from_video.py`、`core/app.py`、`start_nav.py`、`tests/test_p6_01_video_open_world_learning.py`
   - 验收：`routes/P1.json`–`P8.json` 全部删除；AST 验证 `core/` + `start_nav.py` + `tools/learn_from_video.py` 零禁用依赖；合成 `.mp4` 跑图录像闭环验证小地图定位、3D 主画面 `F` 提示消失高置信度拾取锚定、视野多帧发现、`TerrainType.ROAD` 走廊学习、数据库与 `learned_world.json` 持久化及 `start_nav.py --learn-video --learn-only` CLI 全部通过；全量 355 项单测通过。
 - [x] **P6-02：「星光的追寻」视觉配置与多集视频连续批量学习/跨视频去重**
-  - 交付：`.gitignore`、`configs/collectible_profiles.json`、`core/vision/{video_learner.py,__init__.py}`、`tools/learn_from_video.py`、`start_nav.py`、`tests/test_p6_02_multi_video_learning.py`
-  - 验收：`.gitignore` 忽略 `videos/` 与视频后缀；`starlight_pursuit` 视觉特征加载与 `F` 提示消失兜底归类通过；两集连续视频学习保留双段 `ROAD` 走廊、交界重叠点自动去重合并并累计观测计数、`--video-dir` 批量学习与空目录安全退出均通过；3 项新单测 + 355 项既有单测（全量 358 项）全部通过。
+  - 交付：`.gitignore`、`configs/collectible_profiles.json`、`core/vision/{video_learner.py,__init__.py,camera_motion.py}`、`tools/learn_from_video.py`、`start_nav.py`、`tests/test_p6_02_multi_video_learning.py`
+  - 验收：`.gitignore` 忽略 `videos/` 与视频后缀；`starlight_pursuit` 视觉特征加载与 `F` 提示消失兜底归类通过；两集连续视频学习保留双段 `ROAD` 走廊、交界重叠点自动去重合并并累计观测计数；`P6-02-FIX` 修复光流掩膜边界越界 Bug；4 项新单测 + 355 项既有单测（全量 359 项）全部通过。
+- [x] **P6-03：任意分辨率自适应、小地图圆环自动定心/多尺度匹配与无 `F` 提示触碰吸收采集**
+  - 交付：`core/vision/frame_normalizer.py`、`core/vision/{minimap_preprocess.py,minimap_locator.py,collectible_detector.py,video_learner.py,__init__.py}`、`core/input_ctrl/mouse.py`、`configs/collectible_profiles.json`、`tests/test_p6_03_arbitrary_resolution_and_contact_pickup.py`
+  - 验收：AST 零禁用依赖；960×540 直通零退化，16:10/21:9/4:3 与信箱黑边自动裁剪；小地图 `+22px` Y 偏移圆环自动定心与 `0.70x` 多尺度重同步通过；校准「星光的追寻」真实四芒星暖金白 HSV 并实现 `ContactPickupTracker` 无 `F` 提示触碰吸收（真机两集录像实跑触发 324 次触碰吸收）；全量 363 项单测通过；真机诊断明确现有 `_map-frame.png` 为星海底图、与心愿原野/花焰群岛录像区域不同。
 
 ---
 

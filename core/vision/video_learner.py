@@ -36,8 +36,10 @@ from core.mapping import TerrainMap, TerrainType
 from core.resource import ResourceManager
 from core.vision.collectible_detector import (
     CollectibleDetector,
+    ContactPickupTracker,
     PickupEventTracker,
 )
+from core.vision.frame_normalizer import FrameNormalizer
 from core.vision.pipeline import VisionPipeline
 
 PoseProviderFn = Callable[[np.ndarray, float], Tuple[PoseEstimate, LocalizationDecision]]
@@ -91,6 +93,7 @@ class VideoLearningReport:
     exported_json_path: Optional[str] = None
     terrain_json_path: Optional[str] = None
     learned_node_ids: List[str] = field(default_factory=list)
+    contact_pickups_confirmed: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -103,6 +106,7 @@ class VideoLearningReport:
             'localized_frames': int(self.localized_frames),
             'localization_ratio': round(float(self.localization_ratio), 4),
             'pickup_events_confirmed': int(self.pickup_events_confirmed),
+            'contact_pickups_confirmed': int(self.contact_pickups_confirmed),
             'sighting_discoveries': int(self.sighting_discoveries),
             'learned_resource_nodes': int(self.learned_resource_nodes),
             'learned_road_cells': int(self.learned_road_cells),
@@ -134,6 +138,7 @@ class MultiVideoLearningReport:
     exported_json_path: Optional[str] = None
     terrain_json_path: Optional[str] = None
     per_video_reports: List[VideoLearningReport] = field(default_factory=list)
+    total_contact_pickups_confirmed: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -147,6 +152,7 @@ class MultiVideoLearningReport:
             'total_localized_frames': int(self.total_localized_frames),
             'overall_localization_ratio': round(float(self.overall_localization_ratio), 4),
             'total_pickup_events_confirmed': int(self.total_pickup_events_confirmed),
+            'total_contact_pickups_confirmed': int(self.total_contact_pickups_confirmed),
             'total_sighting_discoveries': int(self.total_sighting_discoveries),
             'new_resource_nodes': int(self.new_resource_nodes),
             'merged_duplicate_observations': int(self.merged_duplicate_observations),
@@ -180,21 +186,19 @@ class OpenWorldVideoLearner:
         self._vision = vision_pipeline
         self._pose_provider = pose_provider
         self._config = config or VideoLearningConfig()
+        self._normalizer = FrameNormalizer()
 
     def _localize(self, frame_bgr: np.ndarray, frame_idx: int, ts_sec: float) -> Tuple[PoseEstimate, LocalizationDecision]:
         if self._pose_provider is not None:
             return self._pose_provider(frame_bgr, ts_sec)
         assert self._vision is not None
+        norm_res = self._normalizer.normalize(frame_bgr)
         h, w = frame_bgr.shape[:2]
-        if (w, h) != (NORM_WIDTH, NORM_HEIGHT):
-            norm_bgr = cv2.resize(frame_bgr, (NORM_WIDTH, NORM_HEIGHT), interpolation=cv2.INTER_AREA)
-        else:
-            norm_bgr = frame_bgr
         pkt = FramePacket(
             frame_id=frame_idx,
             timestamp_monotonic=float(ts_sec),
             raw_bgr=frame_bgr,
-            norm_bgr=norm_bgr,
+            norm_bgr=norm_res.frame_bgr,
             raw_size=(w, h),
             client_rect=(0, 0, w, h),
             is_foreground=True,
@@ -267,10 +271,15 @@ class OpenWorldVideoLearner:
             min_prompt_frames=self._config.min_prompt_frames,
             confirm_absent_frames=self._config.confirm_absent_frames,
         )
+        contact_tracker = ContactPickupTracker(
+            min_approach_frames=1,
+            confirm_absent_frames=1,
+        )
 
         sampled = 0
         localized = 0
         pickup_confirmed = 0
+        contact_pickups_confirmed = 0
         sighting_discoveries = 0
         learned_cells: Set[Tuple[int, int]] = set()
         learned_node_ids: Set[str] = set()
@@ -296,9 +305,10 @@ class OpenWorldVideoLearner:
                 prev_coord = pose.coord
                 last_trusted_pose = pose
 
-            # 3D 主画面采集物与 F 交互提示检测（严禁解析大地图标记）
+            # 3D 主画面采集物与 F 交互提示检测 + 无 F 提示触碰吸收检测（严禁解析大地图标记）
             det = self._detector.detect(frame_bgr)
             pickup_sig = pickup_tracker.update(det, fallback_material=fallback_mat)
+            contact_sig = contact_tracker.update(det, target_materials=allowed_mats or None)
 
             anchor_pose = pose if (trusted and pose.coord is not None) else last_trusted_pose
             if pickup_sig.triggered and anchor_pose is not None and anchor_pose.coord is not None:
@@ -323,6 +333,26 @@ class OpenWorldVideoLearner:
                 )
                 learned_node_ids.add(node.node_id)
                 pickup_confirmed += 1
+            elif contact_sig.triggered and anchor_pose is not None and anchor_pose.coord is not None:
+                mat = contact_sig.material_type or fallback_mat
+                hdg = float(anchor_pose.heading_deg if anchor_pose.heading_deg is not None else 0.0)
+                est_coord = self._project_world_offset(
+                    anchor_pose.coord,
+                    heading_deg=hdg,
+                    forward_dist=self._config.pickup_forward_offset_world,
+                )
+                node = self._rm.report_discovered_node(
+                    material_type=mat,
+                    coord=est_coord,
+                    confidence=max(0.88, contact_sig.confidence),
+                    merge_radius=self._config.merge_radius,
+                    expected_yield=1,
+                    source='video_open_world_contact_pickup',
+                    now_ts=base_now + ts_sec,
+                    metadata={'video_source': video_source, 'anchor': 'contact_absorb'},
+                )
+                learned_node_ids.add(node.node_id)
+                contact_pickups_confirmed += 1
 
             # 视野稳定多帧发现补充
             if (
@@ -429,6 +459,7 @@ class OpenWorldVideoLearner:
             exported_json_path=saved_export_str,
             terrain_json_path=saved_terrain_str,
             learned_node_ids=sorted(learned_node_ids),
+            contact_pickups_confirmed=contact_pickups_confirmed,
         )
 
     def learn_from_video(
@@ -506,8 +537,9 @@ class OpenWorldVideoLearner:
         total_sampled = sum(r.sampled_frames for r in per_reports)
         total_localized = sum(r.localized_frames for r in per_reports)
         total_pickups = sum(r.pickup_events_confirmed for r in per_reports)
+        total_contact_pickups = sum(r.contact_pickups_confirmed for r in per_reports)
         total_sightings = sum(r.sighting_discoveries for r in per_reports)
-        total_observations = total_pickups + total_sightings
+        total_observations = total_pickups + total_contact_pickups + total_sightings
         merged_duplicates = max(0, total_observations - new_nodes_count)
         cumulative_road_cells = int(np.sum(self._terrain.terrain_grid == int(TerrainType.ROAD)))
         overall_loc_ratio = (total_localized / float(total_sampled)) if total_sampled > 0 else 0.0
@@ -567,4 +599,5 @@ class OpenWorldVideoLearner:
             exported_json_path=saved_export_str,
             terrain_json_path=saved_terrain_str,
             per_video_reports=per_reports,
+            total_contact_pickups_confirmed=total_contact_pickups,
         )

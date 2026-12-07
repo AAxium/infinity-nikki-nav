@@ -25,7 +25,9 @@ from core.resource import ResourceManager  # noqa: E402
 from core.storage import NavDatabase  # noqa: E402
 from core.vision import (  # noqa: E402
     CollectibleDetector,
+    LocatorConfig,
     MapCoordinateTransform,
+    MinimapConfig,
     OpenWorldVideoLearner,
     VideoLearningConfig,
     VisionPipeline,
@@ -158,6 +160,8 @@ def run_learn_from_video_cli(argv: Optional[List[str]] = None) -> int:
             region_id=args.region,
             origin_px=(-float(region.bounds.min_x), -float(region.bounds.min_y)),
         ),
+        minimap_config=MinimapConfig(auto_detect_circle=True),
+        locator_config=LocatorConfig(multiscale_enabled=True),
     )
 
     db_path = Path(args.db)

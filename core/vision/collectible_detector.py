@@ -386,3 +386,112 @@ class PickupEventTracker:
             prompt_frames=0,
             reason='idle',
         )
+
+
+@dataclass(frozen=True)
+class ContactPickupSignal:
+    """无 F 键提示的触碰吸收事件信号（适配「星光的追寻」等触碰光球直接收集机制）。"""
+
+    triggered: bool
+    material_type: Optional[str]
+    confidence: float
+    approach_frames: int
+    min_player_dist_px: float
+    reason: str = ''
+
+
+class ContactPickupTracker:
+    """追踪 3D 大世界星光光球向画面中心角色汇聚并在 1-3 帧内消失的触碰吸收事件。"""
+
+    def __init__(
+        self,
+        player_anchor_norm: Tuple[float, float] = (480.0, 310.0),
+        contact_zone_radius_px: float = 165.0,
+        min_approach_frames: int = 1,
+        confirm_absent_frames: int = 1,
+    ) -> None:
+        self._anchor = (float(player_anchor_norm[0]), float(player_anchor_norm[1]))
+        self._zone_r = float(contact_zone_radius_px)
+        self._min_approach_frames = max(1, int(min_approach_frames))
+        self._confirm_absent_frames = max(1, int(confirm_absent_frames))
+        self._approach_frames: int = 0
+        self._absent_frames: int = 0
+        self._min_dist: float = 9999.0
+        self._last_material: Optional[str] = None
+        self._peak_conf: float = 0.0
+
+    def reset(self) -> None:
+        self._approach_frames = 0
+        self._absent_frames = 0
+        self._min_dist = 9999.0
+        self._last_material = None
+        self._peak_conf = 0.0
+
+    def update(
+        self,
+        det: CollectibleDetection,
+        target_materials: Optional[set[str]] = None,
+    ) -> ContactPickupSignal:
+        """更新单帧检测结果；若目标在角色触碰区内收敛后消失则触发触碰吸收确认。"""
+        in_zone = False
+        dist = 9999.0
+        if (
+            det.detected
+            and det.center_norm is not None
+            and det.material_type is not None
+            and (not target_materials or det.material_type in target_materials)
+        ):
+            dx = float(det.center_norm[0]) - self._anchor[0]
+            dy = float(det.center_norm[1]) - self._anchor[1]
+            dist = float((dx * dx + dy * dy) ** 0.5)
+            in_zone = dist <= self._zone_r
+
+        if in_zone:
+            self._approach_frames += 1
+            self._absent_frames = 0
+            self._min_dist = min(self._min_dist, dist)
+            self._last_material = det.material_type
+            self._peak_conf = max(self._peak_conf, float(det.confidence))
+            return ContactPickupSignal(
+                triggered=False,
+                material_type=self._last_material,
+                confidence=self._peak_conf,
+                approach_frames=self._approach_frames,
+                min_player_dist_px=round(self._min_dist, 2),
+                reason='orb_approaching_player',
+            )
+
+        if self._approach_frames >= self._min_approach_frames:
+            self._absent_frames += 1
+            if self._absent_frames >= self._confirm_absent_frames:
+                mat = self._last_material
+                conf = max(0.88, min(0.97, self._peak_conf))
+                af = self._approach_frames
+                md = self._min_dist
+                self.reset()
+                return ContactPickupSignal(
+                    triggered=True,
+                    material_type=mat,
+                    confidence=round(conf, 4),
+                    approach_frames=af,
+                    min_player_dist_px=round(md, 2),
+                    reason='orb_contact_absorbed',
+                )
+            return ContactPickupSignal(
+                triggered=False,
+                material_type=self._last_material,
+                confidence=self._peak_conf,
+                approach_frames=self._approach_frames,
+                min_player_dist_px=round(self._min_dist, 2),
+                reason='awaiting_absorb_confirm',
+            )
+
+        self.reset()
+        return ContactPickupSignal(
+            triggered=False,
+            material_type=None,
+            confidence=0.0,
+            approach_frames=0,
+            min_player_dist_px=9999.0,
+            reason='idle',
+        )

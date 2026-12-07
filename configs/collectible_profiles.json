@@ -8,11 +8,11 @@
   ],
   "profiles": {
     "starlight_pursuit": {
-      "hsv_low": [0, 0, 195],
-      "hsv_high": [179, 130, 255],
-      "min_area_px": 30.0,
-      "max_area_px": 5000.0,
-      "min_v_peak": 215
+      "hsv_low": [0, 12, 205],
+      "hsv_high": [120, 115, 255],
+      "min_area_px": 20.0,
+      "max_area_px": 4500.0,
+      "min_v_peak": 225
     },
     "stardust": {
       "hsv_low": [125, 65, 165],

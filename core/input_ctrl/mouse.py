@@ -100,17 +100,20 @@ class Win32MouseDriver:
         norm_x: float,
         norm_y: float,
         client_rect: Tuple[int, int, int, int],
+        ref_size: Tuple[int, int] = (NORM_WIDTH, NORM_HEIGHT),
     ) -> Tuple[int, int]:
-        """将 960x540 归一化坐标精确映射至游戏客户区物理屏幕坐标。"""
+        """将参考归一化坐标（默认 960x540，支持任意等比画幅 ref_size）精确映射至游戏客户区物理屏幕坐标。"""
         left, top, right, bottom = (int(v) for v in client_rect)
         width = right - left
         height = bottom - top
         if width <= 0 or height <= 0:
             raise ValueError(f'无效客户区矩形: {client_rect}')
-        nx = max(0.0, min(float(NORM_WIDTH), float(norm_x)))
-        ny = max(0.0, min(float(NORM_HEIGHT), float(norm_y)))
-        sx = left + int(round((nx / float(NORM_WIDTH)) * width))
-        sy = top + int(round((ny / float(NORM_HEIGHT)) * height))
+        ref_w = max(1.0, float(ref_size[0]))
+        ref_h = max(1.0, float(ref_size[1]))
+        nx = max(0.0, min(ref_w, float(norm_x)))
+        ny = max(0.0, min(ref_h, float(norm_y)))
+        sx = left + int(round((nx / ref_w) * width))
+        sy = top + int(round((ny / ref_h) * height))
         return sx, sy
 
     def move_absolute_screen(self, screen_x: int, screen_y: int) -> Tuple[int, int]:
@@ -139,9 +142,10 @@ class Win32MouseDriver:
         client_rect: Tuple[int, int, int, int],
         button: str = 'left',
         hold_sec: float = 0.03,
+        ref_size: Tuple[int, int] = (NORM_WIDTH, NORM_HEIGHT),
     ) -> Tuple[int, int]:
-        """将 960x540 归一化坐标映射至游戏客户区并执行点击，返回实际物理屏幕坐标。"""
-        sx, sy = self.norm_to_screen(norm_x, norm_y, client_rect)
+        """将参考归一化坐标（默认 960x540，支持任意画幅 ref_size）映射至游戏客户区并执行点击。"""
+        sx, sy = self.norm_to_screen(norm_x, norm_y, client_rect, ref_size=ref_size)
         self.move_absolute_screen(sx, sy)
         btn = str(button).strip().lower()
         if btn == 'right':

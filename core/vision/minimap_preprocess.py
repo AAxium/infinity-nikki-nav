@@ -28,6 +28,10 @@ class MinimapConfig:
     suppress_ui_markers: bool = True    # 抑制环形区内高饱和度 UI 图标/任务黄点/青色箭头
     enable_center_refine: bool = False  # 可选：在 ±refine_range_px 内基于圆形梯度微调圆心
     refine_range_px: int = 2
+    auto_detect_circle: bool = False    # 可选：在左上角小地图预期区自动检测圆心与半径（适配异形 HUD/视频）
+    auto_detect_roi: Tuple[int, int, int, int] = (0, 0, 220, 180)
+    auto_min_radius_px: int = 34
+    auto_max_radius_px: int = 72
     dark_v_thresh: int = 18             # 黑屏/暗遮挡亮度阈值
     overexposed_v_thresh: int = 250     # 过曝白屏亮度阈值
     overexposed_s_max: int = 20
@@ -41,6 +45,7 @@ class MinimapPreprocessor:
     def __init__(self, config: Optional[MinimapConfig] = None) -> None:
         self.config = config or MinimapConfig()
         self._annular_cache: Dict[Tuple[int, float, float], np.ndarray] = {}
+        self._cached_circle: Optional[Tuple[float, float, int]] = None
 
     def _get_annular_mask(self, radius: int, outer_ratio: float, inner_ratio: float) -> np.ndarray:
         key = (int(radius), round(float(outer_ratio), 4), round(float(inner_ratio), 4))
@@ -113,6 +118,52 @@ class MinimapPreprocessor:
             return cx0, cy0
         return cx0 + float(best_dx), cy0 + float(best_dy)
 
+    def _detect_minimap_circle(
+        self,
+        norm_bgr: np.ndarray,
+        cfg: MinimapConfig,
+    ) -> Tuple[float, float, int]:
+        """在左上角预期区域内通过圆环梯度/HoughCircles 自适应检测小地图圆心与半径。"""
+        h, w = norm_bgr.shape[:2]
+        x0, y0, x1, y1 = cfg.auto_detect_roi
+        rx0, ry0 = max(0, int(x0)), max(0, int(y0))
+        rx1, ry1 = min(w, int(x1)), min(h, int(y1))
+        if rx1 - rx0 < 40 or ry1 - ry0 < 40:
+            return cfg.center_norm[0], cfg.center_norm[1], int(cfg.radius_px)
+
+        gray = cv2.cvtColor(norm_bgr[ry0:ry1, rx0:rx1], cv2.COLOR_BGR2GRAY)
+        blur = cv2.GaussianBlur(gray, (5, 5), 1.2)
+        circles = cv2.HoughCircles(
+            blur,
+            cv2.HOUGH_GRADIENT,
+            dp=1.2,
+            minDist=40,
+            param1=100,
+            param2=30,
+            minRadius=int(cfg.auto_min_radius_px),
+            maxRadius=int(cfg.auto_max_radius_px),
+        )
+        if circles is not None and len(circles[0]) > 0:
+            c = circles[0][0]
+            det_cx = float(c[0]) + rx0
+            det_cy = float(c[1]) + ry0
+            det_r = max(16, int(round(float(c[2]))))
+            if self._cached_circle is None:
+                self._cached_circle = (det_cx, det_cy, det_r)
+            else:
+                prev_cx, prev_cy, prev_r = self._cached_circle
+                if abs(det_cx - prev_cx) <= 18.0 and abs(det_cy - prev_cy) <= 18.0:
+                    self._cached_circle = (
+                        0.75 * prev_cx + 0.25 * det_cx,
+                        0.75 * prev_cy + 0.25 * det_cy,
+                        int(round(0.75 * prev_r + 0.25 * det_r)),
+                    )
+            return self._cached_circle
+
+        if self._cached_circle is not None:
+            return self._cached_circle
+        return cfg.center_norm[0], cfg.center_norm[1], int(cfg.radius_px)
+
     def _build_ui_marker_mask(self, hsv: np.ndarray) -> np.ndarray:
         """检测小地图内的高饱和度 UI 标记（任务黄点、亮青色玩家图标、高饱和红/紫提示点）。"""
         cyan_arrow = cv2.inRange(hsv, (78, 30, 195), (108, 175, 255))
@@ -136,13 +187,18 @@ class MinimapPreprocessor:
             arr = np.asarray(frame)
             if arr.ndim != 3 or arr.shape[2] != 3:
                 raise ValueError(f'期望 3 通道 BGR 图像，实际 shape={arr.shape}')
-            if arr.shape[1] != NORM_WIDTH or arr.shape[0] != NORM_HEIGHT:
+            if arr.shape[0] == NORM_HEIGHT:
+                norm_bgr = arr
+            elif arr.shape[1] != NORM_WIDTH or arr.shape[0] != NORM_HEIGHT:
                 norm_bgr = cv2.resize(arr, (NORM_WIDTH, NORM_HEIGHT), interpolation=cv2.INTER_AREA)
             else:
                 norm_bgr = arr
 
-        cx, cy = self._refine_center(norm_bgr, cfg) if cfg.enable_center_refine else cfg.center_norm
-        radius = max(8, int(cfg.radius_px))
+        if cfg.auto_detect_circle:
+            cx, cy, radius = self._detect_minimap_circle(norm_bgr, cfg)
+        else:
+            cx, cy = self._refine_center(norm_bgr, cfg) if cfg.enable_center_refine else cfg.center_norm
+            radius = max(8, int(cfg.radius_px))
         crop_bgr = self._extract_square_crop(norm_bgr, cx, cy, radius)
         crop_gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
         hsv = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2HSV)

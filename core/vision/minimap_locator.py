@@ -72,6 +72,9 @@ class LocatorConfig:
     resync_min_inlier_ratio: float = 0.25
     resync_min_verify_score: float = 0.55
     resync_coarse_scale: float = 0.5      # 特征稀疏时的 0.5x 粗搜兜底尺度
+    multiscale_enabled: bool = False      # 可选：全局重同步时启用多尺度模板匹配（适配不同小地图缩放倍率）
+    multiscale_factors: Tuple[float, ...] = (0.55, 0.70, 0.85, 1.0, 1.15, 1.35)
+    min_multiscale_tpl_px: int = 24       # 防止极小模板退化误匹配
     resync_cooldown_frames: int = 3       # 防止异常期连续每帧触发重同步
     max_speed_px_per_sec: float = 120.0   # 物理最大移速（底图像素/秒）
     max_step_px: float = 22.0             # 单帧物理最大合理位移步长
@@ -342,6 +345,32 @@ class MinimapLocator:
                             best_x, best_y, best_score = vx, vy, vscore
                 except cv2.error:
                     pass
+
+        # B3. 可选多尺度模板匹配兜底（适配不同小地图缩放倍率，带最小模板尺寸门禁防退化）
+        if best_x is None and cfg.multiscale_enabled:
+            ms_best_v = -1.0
+            ms_best_xy: Optional[Tuple[float, float]] = None
+            ph, pw = patch.crop_gray.shape[:2]
+            for factor in cfg.multiscale_factors:
+                tw = int(round(pw * float(factor)))
+                th = int(round(ph * float(factor)))
+                if tw < cfg.min_multiscale_tpl_px or th < cfg.min_multiscale_tpl_px:
+                    continue
+                if tw >= self.map_w - 2 or th >= self.map_h - 2:
+                    continue
+                try:
+                    tpl_s = cv2.resize(patch.crop_gray, (tw, th), interpolation=cv2.INTER_AREA)
+                    msk_s = cv2.resize(patch.terrain_mask, (tw, th), interpolation=cv2.INTER_NEAREST)
+                    res_s = cv2.matchTemplate(self.map_gray, tpl_s, cv2.TM_CCOEFF_NORMED, mask=msk_s)
+                    res_s = np.nan_to_num(res_s, nan=-1.0, posinf=-1.0, neginf=-1.0)
+                    _mv, max_v, _ml, max_loc = cv2.minMaxLoc(res_s)
+                    if np.isfinite(max_v) and float(max_v) > ms_best_v:
+                        ms_best_v = float(max_v)
+                        ms_best_xy = (float(max_loc[0]) + tw / 2.0, float(max_loc[1]) + th / 2.0)
+                except cv2.error:
+                    continue
+            if ms_best_xy is not None and ms_best_v >= cfg.resync_min_verify_score:
+                best_x, best_y, best_score = ms_best_xy[0], ms_best_xy[1], ms_best_v
 
         return best_x, best_y, best_score, inlier_ratio
 

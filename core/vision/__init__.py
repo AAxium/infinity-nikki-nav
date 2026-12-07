@@ -44,10 +44,17 @@ from core.vision.collectible_detector import (
     CollectibleDetection,
     CollectibleDetector,
     CollectibleDetectorConfig,
+    ContactPickupSignal,
+    ContactPickupTracker,
     MaterialVisualProfile,
     PickupEventSignal,
     PickupEventTracker,
     load_profiles_from_json,
+)
+from core.vision.frame_normalizer import (
+    FrameNormalizer,
+    FrameNormalizerConfig,
+    NormalizedFrameResult,
 )
 from core.vision.video_learner import (
     MultiVideoLearningReport,
@@ -100,6 +107,11 @@ __all__ = [
     'load_profiles_from_json',
     'PickupEventSignal',
     'PickupEventTracker',
+    'ContactPickupSignal',
+    'ContactPickupTracker',
+    'FrameNormalizerConfig',
+    'NormalizedFrameResult',
+    'FrameNormalizer',
     'VIDEO_EXTENSIONS',
     'discover_videos_in_dir',
     'VideoLearningConfig',
