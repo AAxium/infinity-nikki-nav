@@ -1,11 +1,9 @@
 """纯大世界视觉识别视频学习命令行工具（零 OK-script、零 PySide6、零 pynput 依赖）。
 
-用法示例：
-  python tools/learn_from_video.py ^
-      --video path/to/gameplay.mp4 ^
-      --materials stardust,starlight_crystal ^
-      --db data/nav.db ^
-      --export-json data/learned_world.json
+支持单视频、多集顺序批量学习与目录自动扫描：
+  - 单集：python tools/learn_from_video.py --video videos/part1.mp4 --materials starlight_pursuit
+  - 多集：python tools/learn_from_video.py --videos videos/up.mp4 videos/down.mp4 --materials starlight_pursuit
+  - 目录：python tools/learn_from_video.py --video-dir videos --materials starlight_pursuit,stardust,starlight_crystal
 """
 from __future__ import annotations
 
@@ -31,19 +29,32 @@ from core.vision import (  # noqa: E402
     OpenWorldVideoLearner,
     VideoLearningConfig,
     VisionPipeline,
+    discover_videos_in_dir,
 )
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description='从 3D 大世界跑图录像自主学习资源点与可通行走廊（不依赖大地图标记）'
+        description='从 3D 大世界跑图录像（单集/多集/目录）自主学习资源点与可通行走廊（不依赖大地图标记）'
     )
-    parser.add_argument('--video', required=True, type=str, help='输入本地跑图视频路径 (.mp4/.mkv/.avi)')
+    parser.add_argument('--video', type=str, default='', help='单个本地跑图视频路径 (.mp4/.mkv/.flv/.mov/.avi)')
+    parser.add_argument(
+        '--videos',
+        nargs='+',
+        default=[],
+        help='多个本地跑图视频路径（按顺序连续学习并跨视频去重）',
+    )
+    parser.add_argument(
+        '--video-dir',
+        type=str,
+        default='',
+        help='视频目录路径（自动扫描目录下按文件名排序的全部视频文件）',
+    )
     parser.add_argument(
         '--materials',
         type=str,
-        default='stardust,starlight_crystal',
-        help='逗号分隔的目标材料类型，默认 stardust,starlight_crystal',
+        default='starlight_pursuit,stardust,starlight_crystal',
+        help='逗号分隔的目标材料类型，默认 starlight_pursuit,stardust,starlight_crystal',
     )
     parser.add_argument('--region', type=str, default='wishfield', help='区域 ID，默认 wishfield')
     parser.add_argument(
@@ -77,9 +88,46 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _resolve_video_inputs(args: argparse.Namespace) -> List[Path]:
+    paths: List[Path] = []
+    if args.video:
+        paths.append(Path(args.video))
+    for item in args.videos or []:
+        if item:
+            paths.append(Path(item))
+    if args.video_dir:
+        paths.extend(discover_videos_in_dir(Path(args.video_dir)))
+    # 保序去重
+    unique: List[Path] = []
+    seen = set()
+    for p in paths:
+        key = str(p.resolve()) if p.exists() else str(p)
+        if key not in seen:
+            seen.add(key)
+            unique.append(p)
+    return unique
+
+
 def run_learn_from_video_cli(argv: Optional[List[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
+
+    video_paths = _resolve_video_inputs(args)
+    if not video_paths:
+        if args.video_dir:
+            print(
+                json.dumps(
+                    {
+                        'status': 'no_videos_found',
+                        'message': f'目录 {args.video_dir!r} 中暂无可学习的视频文件，已安全退出。',
+                        'video_count': 0,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return 0
+        parser.error('请通过 --video、--videos 或 --video-dir 指定至少一个视频源')
 
     materials = tuple(m.strip() for m in args.materials.split(',') if m.strip())
     map_dir = Path(args.map_dir)
@@ -116,6 +164,9 @@ def run_learn_from_video_cli(argv: Optional[List[str]] = None) -> int:
     if str(db_path) != ':memory:':
         db_path.parent.mkdir(parents=True, exist_ok=True)
 
+    export_json = Path(args.export_json) if args.export_json else None
+    terrain_json = Path(args.terrain_json) if args.terrain_json else None
+
     with NavDatabase(db_path) as db:
         rm = ResourceManager(db)
         learner = OpenWorldVideoLearner(
@@ -130,11 +181,18 @@ def run_learn_from_video_cli(argv: Optional[List[str]] = None) -> int:
                 merge_radius=float(args.merge_radius),
             ),
         )
-        report = learner.learn_from_video(
-            Path(args.video),
-            export_json_path=Path(args.export_json) if args.export_json else None,
-            terrain_json_path=Path(args.terrain_json) if args.terrain_json else None,
-        )
+        if len(video_paths) == 1 and not args.videos and not args.video_dir:
+            report = learner.learn_from_video(
+                video_paths[0],
+                export_json_path=export_json,
+                terrain_json_path=terrain_json,
+            )
+        else:
+            report = learner.learn_from_videos(
+                video_paths,
+                export_json_path=export_json,
+                terrain_json_path=terrain_json,
+            )
 
     print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
     return 0

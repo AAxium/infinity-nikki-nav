@@ -24,6 +24,13 @@ if str(REPO_ROOT) not in sys.path:
 
 from core.app import AppRuntimeConfig, AutonomousCollectorApp, snapshot_to_dict  # noqa: E402
 from core.task import TaskState  # noqa: E402
+from core.vision import (  # noqa: E402
+    MapCoordinateTransform,
+    OpenWorldVideoLearner,
+    VideoLearningConfig,
+    VisionPipeline,
+    discover_videos_in_dir,
+)
 
 
 def parse_goal_spec(spec: str) -> Dict[str, int]:
@@ -84,13 +91,25 @@ def build_arg_parser() -> argparse.ArgumentParser:
         '--learn-video',
         type=str,
         default='',
-        help='可选：先从指定跑图录像执行纯大世界视觉学习，再保存至数据库',
+        help='可选：先从单个跑图录像执行纯大世界视觉学习，再保存至数据库',
+    )
+    parser.add_argument(
+        '--videos',
+        nargs='+',
+        default=[],
+        help='可选：按顺序从多集跑图录像连续学习并跨视频去重',
+    )
+    parser.add_argument(
+        '--video-dir',
+        type=str,
+        default='',
+        help='可选：自动扫描指定目录下的全部跑图录像并连续学习',
     )
     parser.add_argument(
         '--materials',
         type=str,
-        default='stardust,starlight_crystal',
-        help='配合 --learn-video 使用：要学习的材料列表',
+        default='starlight_pursuit,stardust,starlight_crystal',
+        help='配合视频学习使用：要学习的材料列表',
     )
     parser.add_argument(
         '--sample-fps',
@@ -145,14 +164,57 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
 
     with AutonomousCollectorApp(cfg) as app:
+        learn_inputs: List[Path] = []
         if args.learn_video:
+            learn_inputs.append(Path(args.learn_video))
+        for vp in args.videos or []:
+            if vp:
+                learn_inputs.append(Path(vp))
+        if args.video_dir:
+            learn_inputs.extend(discover_videos_in_dir(Path(args.video_dir)))
+
+        if args.video_dir and not learn_inputs:
+            print(f'目录 {args.video_dir!r} 中暂无可学习的视频文件，已安全退出。')
+            return 0
+
+        if learn_inputs:
             mats = tuple(m.strip() for m in args.materials.split(',') if m.strip())
-            report = app.learn_from_video(
-                Path(args.learn_video),
-                materials=mats,
-                sample_fps=float(args.sample_fps),
-                export_json_path=learned_json,
-            )
+            if len(learn_inputs) == 1 and not args.videos and not args.video_dir:
+                report = app.learn_from_video(
+                    learn_inputs[0],
+                    materials=mats,
+                    sample_fps=float(args.sample_fps),
+                    export_json_path=learned_json,
+                )
+            else:
+                import cv2
+                import numpy as np
+
+                active_reg = app._region_registry.get_region(args.region)
+                map_img = None
+                if active_reg.base_map_path and Path(active_reg.base_map_path).is_file():
+                    map_img = cv2.imdecode(np.fromfile(active_reg.base_map_path, dtype=np.uint8), cv2.IMREAD_COLOR)
+                if map_img is None:
+                    map_img = np.zeros((256, 256, 3), dtype=np.uint8)
+                vision = app._vision_pipeline or VisionPipeline(
+                    region_map=map_img,
+                    transform=MapCoordinateTransform(
+                        region_id=args.region,
+                        origin_px=(-float(active_reg.bounds.min_x), -float(active_reg.bounds.min_y)),
+                    ),
+                )
+                learner = OpenWorldVideoLearner(
+                    resource_manager=app.resource_manager,
+                    terrain_map=app._terrain_maps[args.region],
+                    detector=app._detector,
+                    vision_pipeline=vision,
+                    config=VideoLearningConfig(
+                        region_id=args.region,
+                        sample_fps=float(args.sample_fps),
+                        target_materials=mats,
+                    ),
+                )
+                report = learner.learn_from_videos(learn_inputs, export_json_path=learned_json)
             print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
             if args.learn_only:
                 return 0

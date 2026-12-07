@@ -1,5 +1,14 @@
 # 变更日志（CHANGELOG）
 
+## [P6-02] 2026-12 — 「星光的追寻」视觉配置与多集视频连续批量学习引擎
+
+### 新增与增强
+- `.gitignore`：新增 `videos/` 目录与 `*.mp4`、`*.mkv`、`*.flv`、`*.mov` 忽略规则，防止本地高清跑图录像污染仓库。
+- `configs/collectible_profiles.json`：新增 `starlight_pursuit`（「星光的追寻」）3D 大世界高明度星光光团视觉特征配置与 `default_materials` 协同列表。
+- `core/vision/video_learner.py` / `core/vision/__init__.py`：新增 `VIDEO_EXTENSIONS`、`discover_videos_in_dir`、`MultiVideoLearningReport` 与 `OpenWorldVideoLearner.learn_from_videos()`，支持多集跑图视频顺序追加学习、持续累积 `TerrainType.ROAD` 可通行走廊与跨视频 `merge_radius` 空间去重合并；同时强化 `F` 提示消失拾取确认兜底归类逻辑。
+- `tools/learn_from_video.py`、`start_nav.py`：新增 `--videos` 多文件与 `--video-dir` 目录自动扫描支持（空目录安全退出码 `0`），兼容原有单视频参数。
+- `tests/test_p6_02_multi_video_learning.py`：3 项单测（AST 零依赖门禁、`.gitignore` 与 `starlight_pursuit` 特征识别、两集连续学习跨视频去重 + `ROAD` 走廊累积 + `--video-dir` 与空目录安全退出）。
+
 ## [P6-01] 2026-12 — 彻底删除历史固定路线与纯 3D 大世界视频视觉学习引擎
 
 ### 删除与迁移

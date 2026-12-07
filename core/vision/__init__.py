@@ -50,9 +50,12 @@ from core.vision.collectible_detector import (
     load_profiles_from_json,
 )
 from core.vision.video_learner import (
+    MultiVideoLearningReport,
     OpenWorldVideoLearner,
+    VIDEO_EXTENSIONS,
     VideoLearningConfig,
     VideoLearningReport,
+    discover_videos_in_dir,
 )
 from core.vision.minimap_preprocess import MinimapConfig, MinimapPreprocessor
 
@@ -97,7 +100,10 @@ __all__ = [
     'load_profiles_from_json',
     'PickupEventSignal',
     'PickupEventTracker',
+    'VIDEO_EXTENSIONS',
+    'discover_videos_in_dir',
     'VideoLearningConfig',
     'VideoLearningReport',
+    'MultiVideoLearningReport',
     'OpenWorldVideoLearner',
 ]

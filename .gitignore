@@ -54,3 +54,10 @@ work/recognition-runtime/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ===== 本地跑图视频（大世界学习源，严禁提交入库） =====
+videos/
+*.mp4
+*.mkv
+*.flv
+*.mov

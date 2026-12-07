@@ -1,7 +1,19 @@
 {
   "schema_version": "collectible_profiles_v1",
   "description": "3D 大世界可采集材料 HSV 与轮廓几何视觉特征配置（纯 OpenCV，不依赖大地图标记）",
+  "default_materials": [
+    "starlight_pursuit",
+    "stardust",
+    "starlight_crystal"
+  ],
   "profiles": {
+    "starlight_pursuit": {
+      "hsv_low": [0, 0, 195],
+      "hsv_high": [179, 130, 255],
+      "min_area_px": 30.0,
+      "max_area_px": 5000.0,
+      "min_v_peak": 215
+    },
     "stardust": {
       "hsv_low": [125, 65, 165],
       "hsv_high": [172, 255, 255],

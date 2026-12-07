@@ -42,6 +42,19 @@ from core.vision.pipeline import VisionPipeline
 
 PoseProviderFn = Callable[[np.ndarray, float], Tuple[PoseEstimate, LocalizationDecision]]
 
+VIDEO_EXTENSIONS: Tuple[str, ...] = ('.mp4', '.mkv', '.flv', '.mov', '.avi')
+
+
+def discover_videos_in_dir(video_dir: str | Path) -> List[Path]:
+    """扫描目录中按文件名排序的本地视频文件（不递归子目录）。"""
+    base = Path(video_dir)
+    if not base.is_dir():
+        return []
+    return sorted(
+        p for p in base.iterdir()
+        if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS
+    )
+
 
 @dataclass(frozen=True)
 class VideoLearningConfig:
@@ -97,6 +110,52 @@ class VideoLearningReport:
             'exported_json_path': self.exported_json_path,
             'terrain_json_path': self.terrain_json_path,
             'learned_node_ids': list(self.learned_node_ids),
+        }
+
+
+@dataclass(frozen=True)
+class MultiVideoLearningReport:
+    """多集视频顺序批量学习汇总报告（累计 ROAD 走廊与跨视频空间去重统计）。"""
+
+    region_id: str
+    video_count: int
+    video_sources: List[str]
+    total_video_frames: int
+    total_sampled_frames: int
+    total_localized_frames: int
+    overall_localization_ratio: float
+    total_pickup_events_confirmed: int
+    total_sighting_discoveries: int
+    new_resource_nodes: int
+    merged_duplicate_observations: int
+    total_db_resource_nodes: int
+    cumulative_road_cells: int
+    total_processing_ms: float
+    exported_json_path: Optional[str] = None
+    terrain_json_path: Optional[str] = None
+    per_video_reports: List[VideoLearningReport] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            'schema_version': 'multi_video_learning_v1',
+            'generated_at': datetime.now().isoformat(timespec='seconds'),
+            'region_id': self.region_id,
+            'video_count': int(self.video_count),
+            'video_sources': list(self.video_sources),
+            'total_video_frames': int(self.total_video_frames),
+            'total_sampled_frames': int(self.total_sampled_frames),
+            'total_localized_frames': int(self.total_localized_frames),
+            'overall_localization_ratio': round(float(self.overall_localization_ratio), 4),
+            'total_pickup_events_confirmed': int(self.total_pickup_events_confirmed),
+            'total_sighting_discoveries': int(self.total_sighting_discoveries),
+            'new_resource_nodes': int(self.new_resource_nodes),
+            'merged_duplicate_observations': int(self.merged_duplicate_observations),
+            'total_db_resource_nodes': int(self.total_db_resource_nodes),
+            'cumulative_road_cells': int(self.cumulative_road_cells),
+            'total_processing_ms': round(float(self.total_processing_ms), 2),
+            'exported_json_path': self.exported_json_path,
+            'terrain_json_path': self.terrain_json_path,
+            'per_video_reports': [r.to_dict() for r in self.per_video_reports],
         }
 
 
@@ -243,26 +302,27 @@ class OpenWorldVideoLearner:
 
             anchor_pose = pose if (trusted and pose.coord is not None) else last_trusted_pose
             if pickup_sig.triggered and anchor_pose is not None and anchor_pose.coord is not None:
-                mat = pickup_sig.material_type or fallback_mat
-                if not allowed_mats or mat in allowed_mats:
-                    hdg = float(anchor_pose.heading_deg if anchor_pose.heading_deg is not None else 0.0)
-                    est_coord = self._project_world_offset(
-                        anchor_pose.coord,
-                        heading_deg=hdg,
-                        forward_dist=self._config.pickup_forward_offset_world,
-                    )
-                    node = self._rm.report_discovered_node(
-                        material_type=mat,
-                        coord=est_coord,
-                        confidence=max(0.90, pickup_sig.confidence),
-                        merge_radius=self._config.merge_radius,
-                        expected_yield=1,
-                        source='video_open_world_pickup',
-                        now_ts=base_now + ts_sec,
-                        metadata={'video_source': video_source, 'anchor': 'prompt_pickup'},
-                    )
-                    learned_node_ids.add(node.node_id)
-                    pickup_confirmed += 1
+                mat = pickup_sig.material_type
+                if not mat or (allowed_mats and mat not in allowed_mats):
+                    mat = fallback_mat
+                hdg = float(anchor_pose.heading_deg if anchor_pose.heading_deg is not None else 0.0)
+                est_coord = self._project_world_offset(
+                    anchor_pose.coord,
+                    heading_deg=hdg,
+                    forward_dist=self._config.pickup_forward_offset_world,
+                )
+                node = self._rm.report_discovered_node(
+                    material_type=mat,
+                    coord=est_coord,
+                    confidence=max(0.90, pickup_sig.confidence),
+                    merge_radius=self._config.merge_radius,
+                    expected_yield=1,
+                    source='video_open_world_pickup',
+                    now_ts=base_now + ts_sec,
+                    metadata={'video_source': video_source, 'anchor': 'prompt_pickup'},
+                )
+                learned_node_ids.add(node.node_id)
+                pickup_confirmed += 1
 
             # 视野稳定多帧发现补充
             if (
@@ -413,4 +473,98 @@ class OpenWorldVideoLearner:
             total_video_frames=total_frames,
             export_json_path=export_json_path,
             terrain_json_path=terrain_json_path,
+        )
+
+    def learn_from_videos(
+        self,
+        video_paths: Sequence[str | Path],
+        *,
+        export_json_path: Optional[str | Path] = None,
+        terrain_json_path: Optional[str | Path] = None,
+    ) -> MultiVideoLearningReport:
+        """按顺序连续学习多集跑图视频，持续累积 ROAD 走廊并跨视频空间聚类去重。"""
+        t0 = time.perf_counter()
+        resolved_paths = [Path(p) for p in video_paths]
+        existing_before_ids = {
+            n.node_id for n in self._rm.query_nodes(region_id=self._config.region_id)
+        }
+
+        per_reports: List[VideoLearningReport] = []
+        for vp in resolved_paths:
+            rep = self.learn_from_video(
+                vp,
+                export_json_path=None,
+                terrain_json_path=None,
+            )
+            per_reports.append(rep)
+
+        after_nodes = self._rm.query_nodes(region_id=self._config.region_id)
+        after_ids = {n.node_id for n in after_nodes}
+        new_nodes_count = len(after_ids - existing_before_ids)
+
+        total_video_frames = sum(r.total_video_frames for r in per_reports)
+        total_sampled = sum(r.sampled_frames for r in per_reports)
+        total_localized = sum(r.localized_frames for r in per_reports)
+        total_pickups = sum(r.pickup_events_confirmed for r in per_reports)
+        total_sightings = sum(r.sighting_discoveries for r in per_reports)
+        total_observations = total_pickups + total_sightings
+        merged_duplicates = max(0, total_observations - new_nodes_count)
+        cumulative_road_cells = int(np.sum(self._terrain.terrain_grid == int(TerrainType.ROAD)))
+        overall_loc_ratio = (total_localized / float(total_sampled)) if total_sampled > 0 else 0.0
+
+        saved_terrain_str: Optional[str] = None
+        if terrain_json_path is not None:
+            tp = Path(terrain_json_path)
+            tp.parent.mkdir(parents=True, exist_ok=True)
+            tp.write_text(
+                json.dumps(self._terrain.to_dict(), ensure_ascii=False),
+                encoding='utf-8',
+            )
+            saved_terrain_str = str(tp)
+
+        saved_export_str: Optional[str] = None
+        if export_json_path is not None:
+            ep = Path(export_json_path)
+            ep.parent.mkdir(parents=True, exist_ok=True)
+            export_payload = {
+                'schema_version': 'learned_world_v1',
+                'region_id': self._config.region_id,
+                'video_sources': [str(p) for p in resolved_paths],
+                'learned_road_cells': cumulative_road_cells,
+                'resources': [
+                    {
+                        'node_id': n.node_id,
+                        'material_type': n.material_type,
+                        'region_id': n.region_id,
+                        'x': round(float(n.coord.x), 3),
+                        'y': round(float(n.coord.y), 3),
+                        'est_qty': int(n.est_qty),
+                        'confidence': round(float(n.confidence), 4),
+                        'source': n.source,
+                        'observations': int(n.metadata.get('observations', 1)),
+                    }
+                    for n in after_nodes
+                ],
+            }
+            ep.write_text(json.dumps(export_payload, ensure_ascii=False, indent=2), encoding='utf-8')
+            saved_export_str = str(ep)
+
+        return MultiVideoLearningReport(
+            region_id=self._config.region_id,
+            video_count=len(resolved_paths),
+            video_sources=[str(p) for p in resolved_paths],
+            total_video_frames=total_video_frames,
+            total_sampled_frames=total_sampled,
+            total_localized_frames=total_localized,
+            overall_localization_ratio=overall_loc_ratio,
+            total_pickup_events_confirmed=total_pickups,
+            total_sighting_discoveries=total_sightings,
+            new_resource_nodes=new_nodes_count,
+            merged_duplicate_observations=merged_duplicates,
+            total_db_resource_nodes=len(after_nodes),
+            cumulative_road_cells=cumulative_road_cells,
+            total_processing_ms=(time.perf_counter() - t0) * 1000.0,
+            exported_json_path=saved_export_str,
+            terrain_json_path=saved_terrain_str,
+            per_video_reports=per_reports,
         )
