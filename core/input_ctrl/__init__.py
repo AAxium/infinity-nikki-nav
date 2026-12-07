@@ -1,9 +1,31 @@
-"""独立 Windows 窗口定位与画面捕获子系统（零 OK-script、零 pynput 依赖）。"""
+"""独立 Windows 窗口定位、画面捕获与硬件扫描码输入控制子系统（零 OK-script、零 pynput 依赖）。"""
 from core.input_ctrl.capture import (
     CaptureBackend,
     CaptureError,
     Win32BitBltCapture,
     Win32GdiApi,
+)
+from core.input_ctrl.keyboard import (
+    EXTENDED_KEYS,
+    INPUT,
+    INPUT_KEYBOARD,
+    INPUT_MOUSE,
+    KEYBDINPUT,
+    KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP,
+    KEYEVENTF_SCANCODE,
+    MOUSEINPUT,
+    MOVEMENT_KEYS,
+    SCAN_CODES,
+    KeyStateTracker,
+    SafeInputExecutor,
+    Win32KeyboardDriver,
+    build_key_input,
+    normalize_key_name,
+)
+from core.input_ctrl.mouse import (
+    Win32MouseDriver,
+    default_virtual_screen_metrics,
 )
 from core.input_ctrl.window import (
     DEFAULT_EXE_NAMES,
@@ -27,4 +49,22 @@ __all__ = [
     'CaptureBackend',
     'Win32GdiApi',
     'Win32BitBltCapture',
+    'INPUT',
+    'KEYBDINPUT',
+    'MOUSEINPUT',
+    'INPUT_MOUSE',
+    'INPUT_KEYBOARD',
+    'KEYEVENTF_EXTENDEDKEY',
+    'KEYEVENTF_KEYUP',
+    'KEYEVENTF_SCANCODE',
+    'SCAN_CODES',
+    'EXTENDED_KEYS',
+    'MOVEMENT_KEYS',
+    'normalize_key_name',
+    'build_key_input',
+    'KeyStateTracker',
+    'Win32KeyboardDriver',
+    'SafeInputExecutor',
+    'Win32MouseDriver',
+    'default_virtual_screen_metrics',
 ]

@@ -1,5 +1,14 @@
 # 变更日志（CHANGELOG）
 
+## [P4-01] 2026-12 — Win32 `SendInput` 硬件扫描码键鼠驱动与安全熔断执行器
+
+### 新增
+- `core/contracts.py`：向 `ControlCommand` 增量补充可选布尔字段 `sprint` 与 `emergency_stop`（默认 `False`，零破坏兼容）。
+- `core/input_ctrl/keyboard.py`：实现兼容 UE5 的 Win32 `SendInput` 硬件扫描码键盘驱动 `Win32KeyboardDriver`、线程安全防粘滞追踪器 `KeyStateTracker`（含幂等保护、`set_movement_keys` 差量切换与 `atexit` 全释放兜底），以及硬绑定 `SafetyGuard`/前台焦点/定位置信度停车的 `SafeInputExecutor`。
+- `core/input_ctrl/mouse.py`：实现 Win32 `SendInput` 鼠标驱动 `Win32MouseDriver`（相对位移 `move_relative`、限幅视角转向 `turn_yaw_deg` 与 `960x540` 客户区归一化点击 `click_at_norm`）。
+- `core/input_ctrl/__init__.py`：统一导出键鼠驱动与安全执行器公共接口。
+- `tests/test_p4_01_input_driver_and_safety.py`：6 项全 Mock 单测（AST 零依赖与禁 `PostMessage`/`SendMessage` 门禁、扫描码与差量移动、视角限幅与归一化点击、F12 急停/失焦/低置信度停车 3 种安全熔断与防粘滞释放）。
+
 ## [P3-04] 2026-12 — P3 离线规划仿真基准与双层动态规划端到端验收
 
 ### 新增

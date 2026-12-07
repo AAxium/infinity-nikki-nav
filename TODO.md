@@ -61,10 +61,18 @@
 - [x] **P3-04：P3 离线规划仿真基准与端到端验收**
   - 交付：`tools/eval_p3_planner.py`、`tests/test_p3_dynamic_planner.py`、`TEST_REPORT.md`
   - 验收：AST 验证 `core/` 与 `eval_p3_planner.py` 零禁用依赖；多材料基准 L1+L2 规划均值 `1.339 ms`（< 25 ms）、资源效率 `0.2434` 产出/秒、传送省时 `78.0%`、7 类重规划响应准确率 `100.0%`、滞回 0 震荡、不可达顺位降级通过；P3 共 17 项单测 + 全量 319 项回归全部通过。
-- [ ] **用户审批 P3 交付物并签发 P4 启动指令**（当前阻塞点）
+- [x] **用户审批 P3 交付物并签发 P4 启动指令**（已通过 `P3-VERIFY` 验收）
+
+---
+
+## P4 阶段任务队列：闭环导航控制与底层输入
+
+- [x] **P4-01：Win32 `SendInput` 硬件扫描码键鼠驱动与安全熔断执行器**
+  - 交付：`core/input_ctrl/{keyboard.py,mouse.py,__init__.py}`、`tests/test_p4_01_input_driver_and_safety.py`
+  - 验收：AST 验证零禁用依赖且严禁 `PostMessage`/`SendMessage`；扫描码构造与差量移动不断触、视角灵敏度限幅与客户区归一化点击、急停/失焦/低置信度停车 3 种工况自动 `release_all()` 防粘滞并拦截后续输入均通过；6 项新单测 + 319 项既有单测（全量 325 项）全部通过。
 
 ---
 
 ## P4–P5 后续里程碑（概览）
-- [ ] **P4**：PID 闭环路径跟随 + 偏航/脱困 + `SendInput` 控制器 + 控制台联动（`core/movement/`、`core/input_ctrl/controller.py`）
+- [ ] **P4（后续）**：PID 闭环航向纠偏 + 路径跟随 + 卡死/脱困状态机 + 控制台联动（`core/movement/`）
 - [ ] **P5**：17 状态动态采集任务引擎 + 资源确认与状态回写 + 端到端实机多点采集验收（`core/task/`）

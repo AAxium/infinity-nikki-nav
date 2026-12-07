@@ -1,0 +1,155 @@
+"""Windows 原生 SendInput 鼠标视角转向与客户区归一化点击驱动（零 ok / pynput 依赖）。"""
+from __future__ import annotations
+
+import ctypes
+import time
+from typing import Callable, Optional, Tuple
+
+from core.contracts import NORM_HEIGHT, NORM_WIDTH
+from core.input_ctrl.keyboard import (
+    INPUT,
+    INPUT_MOUSE,
+    MOUSEEVENTF_ABSOLUTE,
+    MOUSEEVENTF_LEFTDOWN,
+    MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_MOVE,
+    MOUSEEVENTF_RIGHTDOWN,
+    MOUSEEVENTF_RIGHTUP,
+    MOUSEEVENTF_VIRTUALDESK,
+    MOUSEINPUT,
+    SendInputFn,
+    default_send_input,
+)
+
+
+def default_virtual_screen_metrics() -> Tuple[int, int, int, int]:
+    """查询 Windows 虚拟桌面几何 (vx, vy, vw, vh) 用于绝对坐标归一化。"""
+    try:
+        u32 = ctypes.windll.user32
+        vx = int(u32.GetSystemMetrics(76))  # SM_XVIRTUALSCREEN
+        vy = int(u32.GetSystemMetrics(77))  # SM_YVIRTUALSCREEN
+        vw = int(u32.GetSystemMetrics(78))  # SM_CXVIRTUALSCREEN
+        vh = int(u32.GetSystemMetrics(79))  # SM_CYVIRTUALSCREEN
+        if vw > 0 and vh > 0:
+            return vx, vy, vw, vh
+    except Exception:
+        pass
+    return 0, 0, 1920, 1080
+
+
+class Win32MouseDriver:
+    """基于 Win32 SendInput 的平滑视角转向与归一化点击驱动。"""
+
+    def __init__(
+        self,
+        send_input_fn: Optional[SendInputFn] = None,
+        pixels_per_deg: float = 6.5,
+        max_step_pixels: int = 180,
+        virtual_screen_fn: Optional[Callable[[], Tuple[int, int, int, int]]] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ) -> None:
+        if float(pixels_per_deg) <= 0.0:
+            raise ValueError(f'pixels_per_deg 必须大于 0: {pixels_per_deg}')
+        if int(max_step_pixels) <= 0:
+            raise ValueError(f'max_step_pixels 必须大于 0: {max_step_pixels}')
+        self._send_input: SendInputFn = send_input_fn or default_send_input
+        self._pixels_per_deg: float = float(pixels_per_deg)
+        self._max_step_pixels: int = int(max_step_pixels)
+        self._virtual_screen_fn = virtual_screen_fn or default_virtual_screen_metrics
+        self._sleep = sleep_fn
+
+    @property
+    def pixels_per_deg(self) -> float:
+        return self._pixels_per_deg
+
+    @property
+    def max_step_pixels(self) -> int:
+        return self._max_step_pixels
+
+    def _dispatch(self, mi: MOUSEINPUT) -> int:
+        inp = INPUT(type=INPUT_MOUSE, mi=mi)
+        arr = (INPUT * 1)(inp)
+        return int(self._send_input(1, ctypes.byref(arr), ctypes.sizeof(INPUT)))
+
+    def move_relative(self, dx: int, dy: int = 0) -> int:
+        """发送相对鼠标位移（用于第三人称相机平滑转向）。"""
+        ix, iy = int(dx), int(dy)
+        if ix == 0 and iy == 0:
+            return 0
+        return self._dispatch(
+            MOUSEINPUT(dx=ix, dy=iy, mouseData=0, dwFlags=MOUSEEVENTF_MOVE, time=0, dwExtraInfo=0)
+        )
+
+    def turn_yaw_deg(
+        self,
+        yaw_delta_deg: float,
+        pixels_per_deg: Optional[float] = None,
+        max_step_pixels: Optional[int] = None,
+    ) -> int:
+        """按标定灵敏度将视角偏航角度增量转换为限幅相对像素位移并发送，返回实际发送 dx。"""
+        ppd = self._pixels_per_deg if pixels_per_deg is None else float(pixels_per_deg)
+        limit = self._max_step_pixels if max_step_pixels is None else int(max_step_pixels)
+        raw_dx = int(round(float(yaw_delta_deg) * ppd))
+        clamped_dx = max(-limit, min(limit, raw_dx))
+        if clamped_dx != 0:
+            self.move_relative(clamped_dx, 0)
+        return clamped_dx
+
+    @staticmethod
+    def norm_to_screen(
+        norm_x: float,
+        norm_y: float,
+        client_rect: Tuple[int, int, int, int],
+    ) -> Tuple[int, int]:
+        """将 960x540 归一化坐标精确映射至游戏客户区物理屏幕坐标。"""
+        left, top, right, bottom = (int(v) for v in client_rect)
+        width = right - left
+        height = bottom - top
+        if width <= 0 or height <= 0:
+            raise ValueError(f'无效客户区矩形: {client_rect}')
+        nx = max(0.0, min(float(NORM_WIDTH), float(norm_x)))
+        ny = max(0.0, min(float(NORM_HEIGHT), float(norm_y)))
+        sx = left + int(round((nx / float(NORM_WIDTH)) * width))
+        sy = top + int(round((ny / float(NORM_HEIGHT)) * height))
+        return sx, sy
+
+    def move_absolute_screen(self, screen_x: int, screen_y: int) -> Tuple[int, int]:
+        """移动鼠标至绝对屏幕坐标（经虚拟桌面 0..65535 归一化）。"""
+        vx, vy, vw, vh = self._virtual_screen_fn()
+        abs_x = int(round(((int(screen_x) - vx) * 65535.0) / max(1, vw - 1)))
+        abs_y = int(round(((int(screen_y) - vy) * 65535.0) / max(1, vh - 1)))
+        abs_x = max(0, min(65535, abs_x))
+        abs_y = max(0, min(65535, abs_y))
+        self._dispatch(
+            MOUSEINPUT(
+                dx=abs_x,
+                dy=abs_y,
+                mouseData=0,
+                dwFlags=MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                time=0,
+                dwExtraInfo=0,
+            )
+        )
+        return abs_x, abs_y
+
+    def click_at_norm(
+        self,
+        norm_x: float,
+        norm_y: float,
+        client_rect: Tuple[int, int, int, int],
+        button: str = 'left',
+        hold_sec: float = 0.03,
+    ) -> Tuple[int, int]:
+        """将 960x540 归一化坐标映射至游戏客户区并执行点击，返回实际物理屏幕坐标。"""
+        sx, sy = self.norm_to_screen(norm_x, norm_y, client_rect)
+        self.move_absolute_screen(sx, sy)
+        btn = str(button).strip().lower()
+        if btn == 'right':
+            down_flag, up_flag = MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP
+        else:
+            down_flag, up_flag = MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP
+        self._dispatch(MOUSEINPUT(dx=0, dy=0, mouseData=0, dwFlags=down_flag, time=0, dwExtraInfo=0))
+        if hold_sec > 0.0:
+            self._sleep(float(hold_sec))
+        self._dispatch(MOUSEINPUT(dx=0, dy=0, mouseData=0, dwFlags=up_flag, time=0, dwExtraInfo=0))
+        return sx, sy

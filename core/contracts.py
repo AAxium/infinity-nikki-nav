@@ -298,3 +298,5 @@ class ControlCommand:
     interact_key: Optional[str] = None
     max_duration_s: float = 0.25
     reason: str = ''
+    sprint: bool = False
+    emergency_stop: bool = False
