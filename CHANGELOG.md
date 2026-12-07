@@ -1,5 +1,13 @@
 # 变更日志（CHANGELOG）
 
+## [P2-02] 2026-12 — 地形通行代价网格、运行时动态障碍与传送点拓扑路网
+
+### 新增
+- `core/mapping/terrain.py`：实现 `TerrainType`（7 类地形及默认代价映射）、`DynamicObstacle`（软惩罚/硬阻断/TTL 过期）与 `TerrainMap`（坐标-栅格双向映射、越界与跨区不可通行拦截、不可通行掩膜与 BGR 色彩规则辅助构造、动态障碍生命周期与过期清理、高频通行/代价查询、Bresenham+精确圆交视线检测、JSON 序列化）。
+- `core/mapping/waypoints.py`：实现 `WaypointNode`、`WaypointEdge` 与 `WaypointGraph`（节点/边增删改查、区域/类型/解锁态过滤、同区域最近已解锁传送点查询 `find_nearest_teleport`、零固定顺序耦合的 `routes/_stations.json` 只读适配器 `from_legacy_stations`、JSON 文件持久化）。
+- `core/mapping/__init__.py`：导出 `TerrainType`、`DEFAULT_TERRAIN_COSTS`、`terrain_default_cost`、`DynamicObstacle`、`TerrainMap`、`WaypointNode`、`WaypointEdge`、`WaypointGraph`。
+- `tests/test_p2_02_terrain_and_waypoints.py`：7 项单测（全局 AST 零依赖检查、地形代价排序与越界/跨区拦截、视线检测、掩膜与色彩构造、动态障碍生命周期与 JSON 往返、传送点过滤与持久化、真实 `routes/_stations.json` 5 站台无序适配）。
+
 ## [P2-01] 2026-12 — 独立地图子系统双向坐标变换引擎与多区域注册中心
 
 ### 新增
