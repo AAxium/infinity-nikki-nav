@@ -257,6 +257,22 @@ class TargetCandidate:
     via_teleport_id: Optional[str] = None
     reason: str = ''
 
+    @property
+    def utility_score(self) -> float:
+        return float(self.score)
+
+    @property
+    def estimated_cost_sec(self) -> float:
+        return float(self.est_travel_s) + float(self.est_collect_s)
+
+    @property
+    def suggested_teleport_id(self) -> Optional[str]:
+        return self.via_teleport_id
+
+    @property
+    def selection_reason(self) -> str:
+        return self.reason
+
 
 @dataclass(frozen=True)
 class PlannedPath:

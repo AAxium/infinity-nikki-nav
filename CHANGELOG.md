@@ -1,5 +1,12 @@
 # 变更日志（CHANGELOG）
 
+## [P3-01] 2026-12 — 双层动态规划 Tier-1 目标选择器
+
+### 新增
+- `core/contracts.py`：向 `TargetCandidate` 增量补充只读别名属性 `utility_score`、`estimated_cost_sec`、`suggested_teleport_id`、`selection_reason`（向后兼容零破坏）。
+- `core/planner/target_selector.py` / `core/planner/__init__.py`：实现 `CollectionGoal`、`TargetSelectionPolicy`、`SelectionContext` 与 `TargetSelector`（多材料配额与满额过滤、有效产出截断、直达 vs 最近已解锁传送点快速可达估算、滞回防抖加成与受阻临时降权，与 Tier-2 网格寻路严格解耦）。
+- `tests/test_p3_01_target_selector.py`：5 项单测（AST 零禁用依赖与 Tier-1/2 解耦门禁、多材料配额与满额过滤、收益-成本权衡与传送加速、滞回防抖/受阻降权/失效重选）。
+
 ## [P2-04] 2026-12 — 历史路线去序迁移工具与 P2 阶段端到端整合验收
 
 ### 新增

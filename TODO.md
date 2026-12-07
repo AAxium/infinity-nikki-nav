@@ -43,11 +43,19 @@
 - [x] **P2-04：历史路线去序迁移工具与 P2 端到端整合验收**
   - 交付：`tools/migrate_legacy_routes.py`、`tests/test_p2_mapping_and_resource.py`、`TEST_REPORT.md`
   - 验收：AST 验证 `core/` 与迁移工具零禁用依赖；真实 `routes/` 提取 1 区域 / 5 传送点 / 29→28 去重无序资源点（零固定路线序号字段）；地图+障碍+传送点+资源库全链路联动与跨重启恢复通过；P2 共 21 项单测 + 全量 302 项回归全部通过。
-- [ ] **用户审批 P2 交付物并签发 P3 启动指令**（当前阻塞点）
+- [x] **用户审批 P2 交付物并签发 P3 启动指令**（已通过 `P2-VERIFY` 验收）
+
+---
+
+## P3 阶段任务队列：双层动态路线规划
+
+- [x] **P3-01：Tier-1 动态目标选择器（`core/planner/target_selector.py`）**
+  - 交付：`core/planner/{__init__.py,target_selector.py}`、`tests/test_p3_01_target_selector.py`
+  - 验收：AST 验证零禁用依赖且与 Tier-2 寻路器严格解耦；多材料配额紧迫度与满额过滤、传送点加速可达估算、滞回防抖与受阻降权、失效/采集后立即重选全部通过；5 项新单测 + 302 项既有单测（全量 307 项）全部通过。
 
 ---
 
 ## P3–P5 后续里程碑（概览）
-- [ ] **P3**：双层动态路线规划（L1 目标选择 + L2 加权 A* 寻路 + 动态重规划）（`core/planner/`）
+- [ ] **P3（后续）**：Tier-2 地形加权 A* 寻路与视线平滑 + 动态重规划控制器（`core/planner/pathfinder.py`、`core/planner/replanner.py`）
 - [ ] **P4**：PID 闭环路径跟随 + 偏航/脱困 + `SendInput` 控制器 + 控制台联动（`core/movement/`、`core/input_ctrl/controller.py`）
 - [ ] **P5**：17 状态动态采集任务引擎 + 资源确认与状态回写 + 端到端实机多点采集验收（`core/task/`）
