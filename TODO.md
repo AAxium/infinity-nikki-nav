@@ -76,9 +76,12 @@
 - [x] **P4-03：四级卡死脱困控制器与实时导航总协调器**
   - 交付：`core/movement/{recovery.py,controller.py}`、`tests/test_p4_03_recovery_and_controller.py`
   - 验收：AST 验证零禁用依赖；四级递进脱困（`TIER1_JUMP` → `TIER2_STRAFE` → `TIER3_BACKOFF` → `TIER4_BLOCKED_ESCALATE`）与前方硬障碍自动注入绕路、偏航实时重规划闭环收敛、失锁全键释放与大地图冷却单次限流全部通过；4 项新单测 + 330 项既有单测（全量 334 项）全部通过。
+- [x] **P4-04：P4 离线闭环导航仿真基准与端到端验收**
+  - 交付：`tools/eval_p4_movement.py`、`tests/test_p4_realtime_navigation.py`、`TEST_REPORT.md`
+  - 验收：AST 验证 `core/` 与 `eval_p4_movement.py` 零禁用依赖；路径到达率 `100.0%`（5/5）、异常恢复率 `100.0%`、低置信度与 F12 急停全键释放率 `100.0%`、冷却窗大地图打开受限 `1` 次、单步均值 `0.0396 ms`；P4 共 17 项单测 + 全量 336 项回归全部通过。
+- [ ] **用户审批 P4 交付物并签发 P5 启动指令**（当前阻塞点）
 
 ---
 
-## P4–P5 后续里程碑（概览）
-- [ ] **P4（收口验收）**：闭环导航仿真基准、控制台联动与 P4 阶段端到端验收（待签发）
+## P5 最终里程碑（概览）
 - [ ] **P5**：17 状态动态采集任务引擎 + 资源确认与状态回写 + 端到端实机多点采集验收（`core/task/`）
