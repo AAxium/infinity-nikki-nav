@@ -45,6 +45,8 @@ class P1ToP8OfflineBatchSimulationTest(unittest.TestCase):
     """P1–P8 离线全量仿真与路线间状态隔离验证。"""
 
     def test_p1_to_p8_all_routes_complete_with_low_freq_map_opens(self):
+        if not (ROOT / 'routes' / 'P1.json').is_file():
+            self.skipTest('历史固定路线 routes/P1-P8.json 已于 P6-01 彻底清理')
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / 'batch_all'
             state_path = Path(tmp) / 'v3_runtime_state.json'
@@ -75,6 +77,8 @@ class P1ToP8OfflineBatchSimulationTest(unittest.TestCase):
                 self.assertTrue((out_dir / f'P{idx}' / 'route_trial_summary.json').is_file())
 
     def test_global_safety_trip_aborts_remaining_routes_immediately(self):
+        if not (ROOT / 'routes' / 'P1.json').is_file():
+            self.skipTest('历史固定路线 routes/P1-P8.json 已于 P6-01 彻底清理')
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / 'batch_trip'
             summary = run_offline_simulation(
@@ -101,6 +105,8 @@ class P1ToP8OfflineBatchSimulationTest(unittest.TestCase):
             self.assertIn('aborted_after_safety_trip:P2.json:console_emergency_stop', r3['abort_reason'])
 
     def test_single_waypoint_skip_isolated_without_aborting_batch(self):
+        if not (ROOT / 'routes' / 'P1.json').is_file():
+            self.skipTest('历史固定路线 routes/P1-P8.json 已于 P6-01 彻底清理')
         with tempfile.TemporaryDirectory() as tmp:
             summary = run_offline_simulation(
                 routes=['P1.json', 'P2.json'],

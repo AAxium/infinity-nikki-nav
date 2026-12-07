@@ -126,12 +126,18 @@ class WalkKeysTest(unittest.TestCase):
 
 class RouteFileTest(unittest.TestCase):
     def test_calibrated_route_loads_with_waypoints(self):
-        # P1..P8 已按视频帧 + 实机总览标定，直接可跑。
-        path, route = load_route('P1.json')
-        self.assertEqual(path.name, 'P1.json')
-        self.assertEqual(route['status'], 'calibrated')
-        self.assertTrue(route['waypoints'])
-        self.assertIn('无界枢纽', route['station'])
+        payload = {
+            'name': 'P1 临时夹具', 'station': '无界枢纽', 'status': 'calibrated',
+            'waypoints': [[-283, 24], [-250, 30]], 'legs': [],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / 'P1.json'
+            p.write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
+            path, route = load_route(str(p))
+            self.assertEqual(path.name, 'P1.json')
+            self.assertEqual(route['status'], 'calibrated')
+            self.assertTrue(route['waypoints'])
+            self.assertIn('无界枢纽', route['station'])
 
     def test_uncalibrated_route_still_reports_video_hints(self):
         # 标定前的行为必须保留：没有航点时要把视频提示带进报错，而不是静默空跑。

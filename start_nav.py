@@ -1,10 +1,13 @@
 """无限暖暖独立动态采集系统命令行主入口（零 OK-script、零 PySide6、零 pynput 依赖）。
 
+彻底脱离历史固定路线 routes/P1-P8.json，默认基于 maps/wishfield/ 独立底图资产与视频学习数据库运行。
 用法示例：
+  - 从大世界跑图视频自主学习资源点与可通行走廊：
+      python start_nav.py --learn-video gameplay.mp4 --materials stardust,starlight_crystal --learn-only
   - 离线干跑冒烟（不触碰真实游戏窗口与硬件输入）：
       python start_nav.py --dry-run --goal stardust=2 --max-ticks 20
   - 实机窗口绑定运行：
-      python start_nav.py --goal stardust=10,starlight_crystal=5 --db data/nav.db --seed-routes routes
+      python start_nav.py --goal stardust=10,starlight_crystal=5 --db data/nav.db
 """
 from __future__ import annotations
 
@@ -45,7 +48,7 @@ def parse_goal_spec(spec: str) -> Dict[str, int]:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description='无限暖暖独立动态视觉导航与资源采集系统（零 OK-script / 零 PySide6）'
+        description='无限暖暖独立动态视觉导航与资源采集系统（零 OK-script / 零 PySide6 / 零固定路线）'
     )
     parser.add_argument(
         '--goal',
@@ -60,59 +63,59 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help='SQLite WAL 数据库路径（dry-run 默认使用 :memory:，除非显式传入）',
     )
     parser.add_argument(
-        '--seed-routes',
+        '--map-dir',
         type=str,
-        default='routes',
-        help='历史 routes/ 种子目录（空库时自动去序提取区域、传送点与独立资源点）',
+        default='maps/wishfield',
+        help='独立底图资产目录（含 _manifest.json / _map-frame.png / _stations.json）',
     )
     parser.add_argument(
-        '--region',
+        '--profiles',
         type=str,
-        default='wishfield',
-        help='默认区域 ID（默认 wishfield）',
+        default='configs/collectible_profiles.json',
+        help='3D 大世界采集物视觉特征 JSON 配置路径',
     )
     parser.add_argument(
-        '--max-ticks',
-        type=int,
-        default=0,
-        help='最大运行步数（0 表示不限制，dry-run 默认 200）',
+        '--learned-json',
+        type=str,
+        default='data/learned_world.json',
+        help='视频学习导出的独立资源点 JSON 路径（空库时自动加载）',
     )
     parser.add_argument(
-        '--max-duration',
-        type=float,
-        default=1800.0,
-        help='最大运行时长（秒）',
-    )
-    parser.add_argument(
-        '--dt',
-        type=float,
-        default=0.1,
-        help='单步时间步长（秒）',
-    )
-    parser.add_argument(
-        '--telemetry',
+        '--learn-video',
         type=str,
         default='',
-        help='遥测快照 JSON 输出路径（非 dry-run 默认 cache/nav_runtime_telemetry.json）',
+        help='可选：先从指定跑图录像执行纯大世界视觉学习，再保存至数据库',
     )
     parser.add_argument(
-        '--control-inbox',
+        '--materials',
         type=str,
-        default='',
-        help='控制台指令信箱路径（非 dry-run 默认 cache/nav_control_inbox.json）',
+        default='stardust,starlight_crystal',
+        help='配合 --learn-video 使用：要学习的材料列表',
     )
     parser.add_argument(
-        '--dry-run',
+        '--sample-fps',
+        type=float,
+        default=5.0,
+        help='配合 --learn-video 使用：视频抽帧帧率，默认 5.0 FPS',
+    )
+    parser.add_argument(
+        '--learn-only',
         action='store_true',
-        help='启用离线仿真干跑模式（零物理键鼠发送，不触碰真实窗口）',
+        help='配合 --learn-video 使用：完成视频学习并输出报告后直接退出',
     )
+    parser.add_argument('--region', type=str, default='wishfield', help='默认区域 ID（默认 wishfield）')
+    parser.add_argument('--max-ticks', type=int, default=0, help='最大运行步数（0 表示不限制，dry-run 默认 200）')
+    parser.add_argument('--max-duration', type=float, default=1800.0, help='最大运行时长（秒）')
+    parser.add_argument('--dt', type=float, default=0.1, help='单步时间步长（秒）')
+    parser.add_argument('--telemetry', type=str, default='', help='遥测快照 JSON 输出路径')
+    parser.add_argument('--control-inbox', type=str, default='', help='控制台指令信箱路径')
+    parser.add_argument('--dry-run', action='store_true', help='启用离线仿真干跑模式（零物理键鼠发送）')
     return parser
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
-    target_counts = parse_goal_spec(args.goal)
 
     dry_run = bool(args.dry_run)
     if dry_run and args.db == 'data/nav.db':
@@ -120,22 +123,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     else:
         db_path = Path(args.db)
 
-    telemetry_path: Optional[Path]
-    if args.telemetry:
-        telemetry_path = Path(args.telemetry)
-    else:
-        telemetry_path = None if dry_run else Path('cache/nav_runtime_telemetry.json')
+    telemetry_path: Optional[Path] = (
+        Path(args.telemetry) if args.telemetry else (None if dry_run else Path('cache/nav_runtime_telemetry.json'))
+    )
+    inbox_path: Optional[Path] = (
+        Path(args.control_inbox) if args.control_inbox else (None if dry_run else Path('cache/nav_control_inbox.json'))
+    )
+    learned_json = Path(args.learned_json) if args.learned_json else None
 
-    inbox_path: Optional[Path]
-    if args.control_inbox:
-        inbox_path = Path(args.control_inbox)
-    else:
-        inbox_path = None if dry_run else Path('cache/nav_control_inbox.json')
-
-    seed_dir = Path(args.seed_routes) if args.seed_routes else None
     cfg = AppRuntimeConfig(
         db_path=db_path,
-        routes_seed_dir=seed_dir,
+        map_dir=Path(args.map_dir),
+        profiles_path=Path(args.profiles) if args.profiles else None,
+        learned_world_json=learned_json,
         region_id=args.region,
         telemetry_path=telemetry_path,
         control_inbox_path=inbox_path,
@@ -145,6 +145,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
 
     with AutonomousCollectorApp(cfg) as app:
+        if args.learn_video:
+            mats = tuple(m.strip() for m in args.materials.split(',') if m.strip())
+            report = app.learn_from_video(
+                Path(args.learn_video),
+                materials=mats,
+                sample_fps=float(args.sample_fps),
+                export_json_path=learned_json,
+            )
+            print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+            if args.learn_only:
+                return 0
+
+        target_counts = parse_goal_spec(args.goal)
         if not dry_run and not app.has_game_window():
             print('未检测到运行中的无限暖暖游戏窗口，已安全退出（未发送任何键鼠输入）。')
             return 0

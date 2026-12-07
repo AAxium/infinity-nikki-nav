@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
+from pathlib import Path
 import time
 from typing import Dict, List, Optional, Tuple
 
@@ -262,4 +264,125 @@ class CollectibleDetector:
             bbox_norm=bbox,
             processing_ms=(time.perf_counter() - t0) * 1000.0,
             reason='detected' if detected else 'not_found',
+        )
+
+    @classmethod
+    def from_profiles_json(
+        cls,
+        json_path: str | Path,
+        config: Optional[CollectibleDetectorConfig] = None,
+    ) -> 'CollectibleDetector':
+        """从 JSON 配置文件加载多材料视觉特征并构造 CollectibleDetector。"""
+        profiles = load_profiles_from_json(json_path)
+        return cls(config=config, profiles=profiles)
+
+
+def load_profiles_from_json(json_path: str | Path) -> Dict[str, MaterialVisualProfile]:
+    """从 configs/collectible_profiles.json 加载可配置采集物视觉特征（缺省合并内置默认集）。"""
+    merged: Dict[str, MaterialVisualProfile] = dict(DEFAULT_MATERIAL_PROFILES)
+    path = Path(json_path)
+    if not path.is_file():
+        return merged
+    raw = json.loads(path.read_text(encoding='utf-8'))
+    items = raw.get('profiles') if isinstance(raw, dict) else None
+    if not isinstance(items, dict):
+        return merged
+    for mat_name, cfg in items.items():
+        if not isinstance(cfg, dict):
+            continue
+        low = cfg.get('hsv_low')
+        high = cfg.get('hsv_high')
+        if not (isinstance(low, list) and len(low) == 3 and isinstance(high, list) and len(high) == 3):
+            continue
+        merged[str(mat_name)] = MaterialVisualProfile(
+            material_type=str(mat_name),
+            hsv_low=(int(low[0]), int(low[1]), int(low[2])),
+            hsv_high=(int(high[0]), int(high[1]), int(high[2])),
+            min_area_px=float(cfg.get('min_area_px', 24.0)),
+            max_area_px=float(cfg.get('max_area_px', 6000.0)),
+            min_v_peak=int(cfg.get('min_v_peak', 180)),
+        )
+    return merged
+
+
+@dataclass(frozen=True)
+class PickupEventSignal:
+    """帧间拾取事件信号：当 3D 大世界 F 键交互提示出现后在确认窗口内消失时触发。"""
+
+    triggered: bool
+    material_type: Optional[str]
+    confidence: float
+    prompt_frames: int
+    reason: str = ''
+
+
+class PickupEventTracker:
+    """跟踪连续帧的 3D 主画面拾取提示，输出高置信度拾取完成事件。"""
+
+    def __init__(self, min_prompt_frames: int = 1, confirm_absent_frames: int = 1) -> None:
+        self._min_prompt_frames = max(1, int(min_prompt_frames))
+        self._confirm_absent_frames = max(1, int(confirm_absent_frames))
+        self._active_prompt_frames: int = 0
+        self._absent_after_prompt: int = 0
+        self._last_material: Optional[str] = None
+        self._peak_conf: float = 0.0
+
+    def reset(self) -> None:
+        self._active_prompt_frames = 0
+        self._absent_after_prompt = 0
+        self._last_material = None
+        self._peak_conf = 0.0
+
+    def update(
+        self,
+        det: CollectibleDetection,
+        fallback_material: Optional[str] = None,
+    ) -> PickupEventSignal:
+        """输入当前帧检测结果；若检测到 F 提示出现后消失则返回 triggered=True。"""
+        if det.prompt_visible:
+            self._active_prompt_frames += 1
+            self._absent_after_prompt = 0
+            if det.material_type:
+                self._last_material = det.material_type
+            elif self._last_material is None and fallback_material:
+                self._last_material = fallback_material
+            self._peak_conf = max(self._peak_conf, float(det.confidence))
+            return PickupEventSignal(
+                triggered=False,
+                material_type=self._last_material,
+                confidence=self._peak_conf,
+                prompt_frames=self._active_prompt_frames,
+                reason='prompt_active',
+            )
+
+        if self._active_prompt_frames >= self._min_prompt_frames:
+            self._absent_after_prompt += 1
+            if self._absent_after_prompt >= self._confirm_absent_frames:
+                mat = self._last_material or fallback_material
+                conf = max(0.92, min(0.99, self._peak_conf))
+                pf = self._active_prompt_frames
+                self.reset()
+                return PickupEventSignal(
+                    triggered=True,
+                    material_type=mat,
+                    confidence=round(conf, 4),
+                    prompt_frames=pf,
+                    reason='prompt_disappeared_pickup_confirmed',
+                )
+            return PickupEventSignal(
+                triggered=False,
+                material_type=self._last_material,
+                confidence=self._peak_conf,
+                prompt_frames=self._active_prompt_frames,
+                reason='awaiting_disappear_confirm',
+            )
+
+        # 未达到有效提示帧数就消失，重置
+        self.reset()
+        return PickupEventSignal(
+            triggered=False,
+            material_type=None,
+            confidence=0.0,
+            prompt_frames=0,
+            reason='idle',
         )

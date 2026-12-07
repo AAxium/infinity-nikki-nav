@@ -100,5 +100,13 @@
 
 ---
 
+## P6 阶段任务队列：纯 3D 大世界视频视觉学习（彻底告别固定路线）
+
+- [x] **P6-01：彻底删除 `routes/P1–P8.json`、迁移 `maps/wishfield/` 并构建纯大世界视频学习引擎**
+  - 交付：`maps/wishfield/{_map-frame.png,_manifest.json,_stations.json}`、`configs/collectible_profiles.json`、`core/vision/{video_learner.py,collectible_detector.py,__init__.py}`、`tools/learn_from_video.py`、`core/app.py`、`start_nav.py`、`tests/test_p6_01_video_open_world_learning.py`
+  - 验收：`routes/P1.json`–`P8.json` 全部删除；AST 验证 `core/` + `start_nav.py` + `tools/learn_from_video.py` 零禁用依赖；合成 `.mp4` 跑图录像闭环验证小地图定位、3D 主画面 `F` 提示消失高置信度拾取锚定、视野多帧发现、`TerrainType.ROAD` 走廊学习、数据库与 `learned_world.json` 持久化及 `start_nav.py --learn-video --learn-only` CLI 全部通过；全量 355 项单测通过。
+
+---
+
 ## 最终总验收与实机联调
-- [ ] **用户最终总验收签字 & 真实游戏窗口实机在线联调**（运行 `python start_nav.py --goal stardust=3` 核验实机定位、采集与 `F12`/`End` 急停）
+- [ ] **导入真实跑图录像执行视频学习 & 真实游戏窗口实机在线联调**（运行 `python start_nav.py --learn-video <video.mp4> --learn-only` 后运行 `python start_nav.py --goal stardust=3`）

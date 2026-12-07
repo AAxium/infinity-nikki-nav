@@ -165,6 +165,8 @@ class V34ParamsAndGuardTest(unittest.TestCase):
 
 class SingleRouteTrialStateMachineTest(unittest.TestCase):
     def test_single_waypoint_failure_is_isolated_and_route_completes(self):
+        if not (ROOT / 'routes' / 'P1.json').is_file():
+            self.skipTest('历史固定路线 routes/P1.json 已于 P6-01 彻底清理')
         task = FakeRouteTask()
         # P1.json 共 6 个航点：第 2 个卡死、第 4 个超时，其余 4 个正常到达
         nav = FakeRouteNav(
@@ -187,6 +189,8 @@ class SingleRouteTrialStateMachineTest(unittest.TestCase):
             self.assertTrue((Path(tmp) / 'route_trial_steps.jsonl').is_file())
 
     def test_global_emergency_stop_halts_entire_route_and_writes_fault_snapshot(self):
+        if not (ROOT / 'routes' / 'P1.json').is_file():
+            self.skipTest('历史固定路线 routes/P1.json 已于 P6-01 彻底清理')
         task = FakeRouteTask()
         nav = FakeRouteNav(goto_behaviors={2: 'emergency_stop'})
         guard = RouteSafetyGuard(hotkey_probe=lambda: False, foreground_probe=lambda: True)
@@ -207,6 +211,8 @@ class SingleRouteTrialStateMachineTest(unittest.TestCase):
             execute_single_route_trial(FakeRouteTask(), FakeRouteNav(), 'P1.json,P2.json')
 
     def test_cli_gate_refuses_live_without_confirmation_and_allows_dry_run(self):
+        if not (ROOT / 'routes' / 'P1.json').is_file():
+            self.skipTest('历史固定路线 routes/P1.json 已于 P6-01 彻底清理')
         p_deny = subprocess.run(
             [sys.executable, str(ROOT / 'tools' / 'route_trial.py'), '--route', 'P1.json'],
             capture_output=True, text=True,

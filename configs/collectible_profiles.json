@@ -1,0 +1,27 @@
+{
+  "schema_version": "collectible_profiles_v1",
+  "description": "3D 大世界可采集材料 HSV 与轮廓几何视觉特征配置（纯 OpenCV，不依赖大地图标记）",
+  "profiles": {
+    "stardust": {
+      "hsv_low": [125, 65, 165],
+      "hsv_high": [172, 255, 255],
+      "min_area_px": 24.0,
+      "max_area_px": 6000.0,
+      "min_v_peak": 180
+    },
+    "starlight_crystal": {
+      "hsv_low": [85, 70, 175],
+      "hsv_high": [122, 255, 255],
+      "min_area_px": 24.0,
+      "max_area_px": 6000.0,
+      "min_v_peak": 185
+    },
+    "blossoms": {
+      "hsv_low": [16, 85, 170],
+      "hsv_high": [38, 255, 255],
+      "min_area_px": 24.0,
+      "max_area_px": 6000.0,
+      "min_v_peak": 175
+    }
+  }
+}

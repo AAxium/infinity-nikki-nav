@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 
@@ -45,16 +46,41 @@ class P2EndToEndPurityAstTest(unittest.TestCase):
         self.assertEqual(violations, [], f'发现禁用依赖: {violations}')
 
 
+def _create_temp_legacy_routes_fixture(base_tmp: Path) -> Path:
+    """在临时目录构造迁移器单元测试用夹具（复用 maps/wishfield/ 真实底图与传送柱）。"""
+    fixture_dir = base_tmp / 'legacy_routes_fixture'
+    fixture_dir.mkdir(parents=True, exist_ok=True)
+    wishfield = REPO_ROOT / 'maps' / 'wishfield'
+    for fname in ('_manifest.json', '_stations.json', '_map-frame.png'):
+        shutil.copy2(wishfield / fname, fixture_dir / fname)
+    # 写入 8 份模拟旧路线文件（含 1 处重复点用于验证空间去重）
+    points = [
+        (145.0, 20.0, '星光微尘'), (155.0, 28.0, '星光微尘'), (145.5, 20.5, '星光微尘'),
+        (165.0, 35.0, '星之魄'), (180.0, 45.0, '星光微尘'), (195.0, 55.0, '星之魄'),
+        (-120.0, 40.0, '星光微尘'), (-250.0, 20.0, '星之魄'),
+    ]
+    for idx, (x, y, label) in enumerate(points, start=1):
+        payload = {
+            'region': '测试区',
+            'status': 'calibrated',
+            'waypoints': [[x, y]],
+            'legs': [{'action': 'collect', 'at': [x, y], 'label': label, 'hint': ''}],
+        }
+        (fixture_dir / f'P{idx}.json').write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
+    return fixture_dir
+
+
 class P2MappingAndResourceIntegrationTest(unittest.TestCase):
     """P2 全链路联调：历史路线去序迁移 + 持久化恢复 + 地图/动态障碍/资源联动。"""
 
     def test_real_legacy_routes_migration_and_restart_recovery(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
+            fixture_dir = _create_temp_legacy_routes_fixture(Path(tmpdir))
             out_dir = Path(tmpdir) / 'seed'
             db_path = Path(tmpdir) / 'nav.db'
 
             summary = seed_database_and_json(
-                routes_dir=REPO_ROOT / 'routes',
+                routes_dir=fixture_dir,
                 output_dir=out_dir,
                 db_path=db_path,
                 region_id='wishfield',
@@ -95,11 +121,12 @@ class P2MappingAndResourceIntegrationTest(unittest.TestCase):
 
     def test_map_terrain_waypoint_and_resource_dynamic_loop(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
+            fixture_dir = _create_temp_legacy_routes_fixture(Path(tmpdir))
             out_dir = Path(tmpdir) / 'seed'
             db_path = Path(tmpdir) / 'nav.db'
 
             seed_database_and_json(
-                routes_dir=REPO_ROOT / 'routes',
+                routes_dir=fixture_dir,
                 output_dir=out_dir,
                 db_path=db_path,
                 region_id='wishfield',

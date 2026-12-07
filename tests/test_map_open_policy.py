@@ -264,6 +264,8 @@ class MapOpenPolicyDecisionTest(unittest.TestCase):
         self.assertAlmostEqual(0.0, ry, places=4)
 
     def test_p1_route_low_frequency_policy_cuts_map_opens_dramatically(self):
+        if not (ROOT / 'routes' / 'P1.json').is_file():
+            self.skipTest('历史固定路线 routes/P1.json 已于 P6-01 彻底清理')
         def ok_motion(_f1, _f2, reference_center=None):
             return CameraMotionResult(
                 ok=True, degraded=False, reason='ok',

@@ -77,15 +77,26 @@ from core.task import (
     TaskState,
     TaskTelemetrySnapshot,
 )
-from core.vision import CollectibleDetector, VisionPipeline
+from core.vision import (
+    CollectibleDetector,
+    MapCoordinateTransform,
+    OpenWorldVideoLearner,
+    VideoLearningConfig,
+    VideoLearningReport,
+    VisionPipeline,
+)
 
 
 @dataclass(frozen=True)
 class AppRuntimeConfig:
-    """独立运行时装配配置。"""
+    """独立运行时装配配置（彻底脱离 routes/ 历史固定路线，基于 maps/ 独立底图与视频学习库）。"""
 
     db_path: Path = Path('data/nav.db')
-    routes_seed_dir: Optional[Path] = Path('routes')
+    map_dir: Path = Path('maps/wishfield')
+    routes_seed_dir: Optional[Path] = None
+    profiles_path: Optional[Path] = Path('configs/collectible_profiles.json')
+    learned_world_json: Optional[Path] = Path('data/learned_world.json')
+    terrain_json_path: Optional[Path] = None
     region_id: str = 'wishfield'
     window_title_keywords: Tuple[str, ...] = ('无限暖暖', '暖暖')
     telemetry_path: Optional[Path] = Path('cache/nav_runtime_telemetry.json')
@@ -343,20 +354,20 @@ class AutonomousCollectorApp:
         return dict(self._seed_stats)
 
     def _load_region_and_seeds(self, rm: ResourceManager) -> Tuple[RegionRegistry, Dict[str, TerrainMap], Dict[str, WaypointGraph]]:
-        seed_dir = self._config.routes_seed_dir
-        registry: Optional[RegionRegistry] = None
+        map_dir = Path(self._config.map_dir)
+        manifest_path = map_dir / '_manifest.json'
+        stations_path = map_dir / '_stations.json'
+        registry = RegionRegistry()
         waypoint_graphs: Dict[str, WaypointGraph] = {}
-        seed_resources: List[ResourceNode] = []
 
-        if seed_dir is not None and (Path(seed_dir) / '_manifest.json').is_file():
-            from tools.migrate_legacy_routes import extract_legacy_seed
-
-            extracted = extract_legacy_seed(seed_dir, region_id=self._config.region_id)
-            registry = extracted['region_registry']
-            wg = extracted['waypoint_graph']
+        if manifest_path.is_file():
+            region = RegionRegistry.from_legacy_manifest(manifest_path, region_id=self._config.region_id)
+            registry.register_region(region, set_active=True)
+            if stations_path.is_file():
+                wg = WaypointGraph.from_legacy_stations(stations_path, region=region)
+            else:
+                wg = WaypointGraph()
             waypoint_graphs[self._config.region_id] = wg
-            seed_resources = list(extracted['resources'])
-            self._seed_stats = dict(extracted['stats'])
         else:
             region = RegionDescriptor(
                 region_id=self._config.region_id,
@@ -366,28 +377,89 @@ class AutonomousCollectorApp:
                 bounds=WorldBounds(0.0, 0.0, 200.0, 200.0),
                 transform=CoordinateTransform.from_linear(1.0, 1.0, 0.0, 0.0),
             )
-            registry = RegionRegistry()
             registry.register_region(region, set_active=True)
-            waypoint_graphs[self._config.region_id] = WaypointGraph(region_id=self._config.region_id)
-            self._seed_stats = {'regions_count': 1, 'waypoints_count': 0, 'deduplicated_resources': 0}
+            waypoint_graphs[self._config.region_id] = WaypointGraph()
 
-        # 仅当数据库当前为空时自动注入去序资源种子
-        existing_nodes = rm.query_nodes(region_id=self._config.region_id)
-        if not existing_nodes and seed_resources:
+        # 若调用方显式传入了临时测试夹具 routes_seed_dir，则兼容提取其去序种子（默认 None，生产环境绝不依赖 routes/）
+        if (
+            not rm.query_nodes(region_id=self._config.region_id)
+            and self._config.routes_seed_dir is not None
+            and (Path(self._config.routes_seed_dir) / '_manifest.json').is_file()
+        ):
+            from tools.migrate_legacy_routes import extract_legacy_seed
+
+            extracted = extract_legacy_seed(self._config.routes_seed_dir, region_id=self._config.region_id)
             now_ts = time.time()
-            for node in seed_resources:
+            for node in extracted['resources']:
                 rm.upsert_node(node, now_ts=now_ts)
-            self._seed_stats['seeded_into_db'] = len(seed_resources)
-        else:
-            self._seed_stats['seeded_into_db'] = 0
+            self._seed_stats = dict(extracted['stats'])
+            self._seed_stats['seeded_into_db'] = len(extracted['resources'])
+            terrain_maps_compat: Dict[str, TerrainMap] = {}
+            for reg in extracted['region_registry'].list_regions():
+                terrain_maps_compat[reg.region_id] = TerrainMap.create_passable_default(
+                    reg,
+                    cell_size_world=self._config.cell_size_world,
+                    default_terrain=TerrainType.ROAD,
+                )
+            return extracted['region_registry'], terrain_maps_compat, {self._config.region_id: extracted['waypoint_graph']}
+
+        # 若数据库为空且存在视频学习导出的 learned_world.json，则自动导入已学习的资源点
+        loaded_from_learned = 0
+        existing_nodes = rm.query_nodes(region_id=self._config.region_id)
+        if not existing_nodes and self._config.learned_world_json is not None:
+            lpath = Path(self._config.learned_world_json)
+            if lpath.is_file():
+                try:
+                    raw = json.loads(lpath.read_text(encoding='utf-8'))
+                    items = raw.get('resources') if isinstance(raw, dict) else None
+                    if isinstance(items, list):
+                        now_ts = time.time()
+                        for item in items:
+                            if not isinstance(item, dict):
+                                continue
+                            rm.upsert_node(
+                                ResourceNode(
+                                    node_id=str(item['node_id']),
+                                    material_type=str(item['material_type']),
+                                    coord=WorldCoord(
+                                        region_id=str(item.get('region_id') or self._config.region_id),
+                                        x=float(item['x']),
+                                        y=float(item['y']),
+                                    ),
+                                    est_qty=int(item.get('est_qty', 1)),
+                                    confidence=float(item.get('confidence', 0.85)),
+                                    source=str(item.get('source', 'video_open_world')),
+                                ),
+                                now_ts=now_ts,
+                            )
+                            loaded_from_learned += 1
+                except Exception:
+                    pass
+
+        total_db_nodes = len(rm.query_nodes(region_id=self._config.region_id))
+        self._seed_stats = {
+            'regions_count': len(registry.list_regions()),
+            'waypoints_count': len(waypoint_graphs[self._config.region_id]),
+            'loaded_from_learned_json': loaded_from_learned,
+            'db_resource_nodes': total_db_nodes,
+        }
 
         terrain_maps: Dict[str, TerrainMap] = {}
-        for region in registry.list_regions():
-            terrain_maps[region.region_id] = TerrainMap.create_passable_default(
-                region,
-                cell_size_world=self._config.cell_size_world,
-                default_terrain=TerrainType.ROAD,
-            )
+        for reg in registry.list_regions():
+            if (
+                reg.region_id == self._config.region_id
+                and self._config.terrain_json_path is not None
+                and Path(self._config.terrain_json_path).is_file()
+            ):
+                terrain_maps[reg.region_id] = TerrainMap.from_dict(
+                    json.loads(Path(self._config.terrain_json_path).read_text(encoding='utf-8'))
+                )
+            else:
+                terrain_maps[reg.region_id] = TerrainMap.create_passable_default(
+                    reg,
+                    cell_size_world=self._config.cell_size_world,
+                    default_terrain=TerrainType.ROAD,
+                )
         return registry, terrain_maps, waypoint_graphs
 
     def initialize(self) -> None:
@@ -419,7 +491,7 @@ class AutonomousCollectorApp:
             self._keyboard = Win32KeyboardDriver(register_atexit=True)
             self._mouse = Win32MouseDriver(pixels_per_deg=6.0)
             if self._config.enable_hotkey_monitor:
-                self._safety_guard.start_monitor()
+                self._safety_guard.start_monitoring()
 
         self._executor = SafeInputExecutor(
             safety_guard=self._safety_guard,
@@ -464,8 +536,11 @@ class AutonomousCollectorApp:
             config=NavControllerConfig(map_check_cooldown_sec=15.0, max_map_opens_per_task=5),
         )
 
-        # 4. P5-01 采集物检测与交互执行器
-        self._detector = CollectibleDetector()
+        # 4. P5-01 采集物检测与交互执行器（优先加载 configs/collectible_profiles.json）
+        if self._config.profiles_path is not None and Path(self._config.profiles_path).is_file():
+            self._detector = CollectibleDetector.from_profiles_json(self._config.profiles_path)
+        else:
+            self._detector = CollectibleDetector()
         self._collector = CollectionInteractor(
             detector=self._detector,
             executor=self._executor,
@@ -515,8 +590,11 @@ class AutonomousCollectorApp:
             if map_img is None:
                 map_img = np.zeros((256, 256, 3), dtype=np.uint8)
             self._vision_pipeline = VisionPipeline(
-                base_map_bgr=map_img,
-                region_id=self._config.region_id,
+                region_map=map_img,
+                transform=MapCoordinateTransform(
+                    region_id=self._config.region_id,
+                    origin_px=(-float(active_reg.bounds.min_x), -float(active_reg.bounds.min_y)),
+                ),
             )
 
         # 6. P5-02 17 状态动态采集任务引擎
@@ -553,6 +631,59 @@ class AutonomousCollectorApp:
         except WindowNotFoundError:
             self._window_found = False
             return False
+
+    def learn_from_video(
+        self,
+        video_path: str | Path,
+        *,
+        materials: Tuple[str, ...] = ('stardust', 'starlight_crystal'),
+        sample_fps: float = 5.0,
+        merge_radius: float = 4.0,
+        export_json_path: Optional[str | Path] = None,
+        terrain_json_path: Optional[str | Path] = None,
+    ) -> VideoLearningReport:
+        """基于 3D 大世界视觉识别从跑图录像自主学习资源点与可通行走廊并写入当前数据库。"""
+        self.initialize()
+        assert self._resource_manager is not None
+        assert self._detector is not None
+        terrain = self._terrain_maps[self._config.region_id]
+        vision = self._vision_pipeline
+        if vision is None:
+            active_reg = self._region_registry.get_region(self._config.region_id)
+            map_img = None
+            if active_reg.base_map_path and Path(active_reg.base_map_path).is_file():
+                map_img = cv2.imdecode(np.fromfile(active_reg.base_map_path, dtype=np.uint8), cv2.IMREAD_COLOR)
+            if map_img is None:
+                map_img = np.zeros((256, 256, 3), dtype=np.uint8)
+            vision = VisionPipeline(
+                region_map=map_img,
+                transform=MapCoordinateTransform(
+                    region_id=self._config.region_id,
+                    origin_px=(-float(active_reg.bounds.min_x), -float(active_reg.bounds.min_y)),
+                ),
+            )
+
+        learner = OpenWorldVideoLearner(
+            resource_manager=self._resource_manager,
+            terrain_map=terrain,
+            detector=self._detector,
+            vision_pipeline=vision,
+            config=VideoLearningConfig(
+                region_id=self._config.region_id,
+                sample_fps=float(sample_fps),
+                target_materials=tuple(materials),
+                merge_radius=float(merge_radius),
+            ),
+        )
+        report = learner.learn_from_video(
+            video_path,
+            export_json_path=export_json_path or self._config.learned_world_json,
+            terrain_json_path=terrain_json_path or self._config.terrain_json_path,
+        )
+        self._seed_stats['db_resource_nodes'] = len(
+            self._resource_manager.query_nodes(region_id=self._config.region_id)
+        )
+        return report
 
     def _write_telemetry(self, snap: TaskTelemetrySnapshot) -> None:
         self._last_snapshot = snap
@@ -752,7 +883,7 @@ class AutonomousCollectorApp:
                 pass
         if self._safety_guard is not None:
             try:
-                self._safety_guard.stop_monitor()
+                self._safety_guard.stop_monitoring()
             except Exception:
                 pass
         if self._capturer is not None:

@@ -1,5 +1,17 @@
 # 变更日志（CHANGELOG）
 
+## [P6-01] 2026-12 — 彻底删除历史固定路线与纯 3D 大世界视频视觉学习引擎
+
+### 删除与迁移
+- 删除全部 8 份历史固定路线文件：`routes/P1.json` ~ `routes/P8.json`。
+- 将底图与流转之柱基础资产（`_map-frame.png`、`_manifest.json`、`_stations.json`）迁移至独立目录 `maps/wishfield/`，`core/app.py` 与 `start_nav.py` 默认彻底脱离 `routes/`。
+
+### 新增与增强
+- `configs/collectible_profiles.json` + `core/vision/collectible_detector.py`：新增可配置的 3D 大世界采集物 HSV/几何特征配置加载（`load_profiles_from_json` / `CollectibleDetector.from_profiles_json`）与帧间拾取事件追踪器 `PickupEventTracker`（`PickupEventSignal`）。
+- `core/vision/video_learner.py` / `core/vision/__init__.py`：实现零大地图标记依赖的 `OpenWorldVideoLearner`（`VideoLearningConfig` / `VideoLearningReport`），通过左上角小地图定位学习 `TerrainType.ROAD` 可通行走廊，并通过 3D 主画面视觉识别与 `F` 提示消失锚定高置信度资源点、空间聚类入库及导出 `learned_world.json`。
+- `tools/learn_from_video.py`、`core/app.py`、`start_nav.py`：新增独立视频学习命令行工具与 `start_nav.py --learn-video` 集成模式。
+- `tests/test_p6_01_video_open_world_learning.py`：3 项单测（AST 零依赖门禁、旧路线删除与 `maps/wishfield/` 完整性、合成 `.mp4` 跑图录像大世界学习与 CLI 闭环）；同步平滑迁移受旧路线删除影响的 5 份单测夹具，全量 355 项单测 100% 通过。
+
 ## [P5-04] 2026-12 — P5 端到端全链路仿真基准、十项核心指标总决算与最终收官
 
 ### 新增

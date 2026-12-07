@@ -50,10 +50,27 @@ class AutonomousCollectorAppTest(unittest.TestCase):
             db_path = tmp / 'nav_test.db'
             telemetry_path = tmp / 'telemetry.json'
             inbox_path = tmp / 'inbox.json'
+            learned_json = tmp / 'learned_world.json'
+            learned_json.write_text(
+                json.dumps(
+                    {
+                        'schema_version': 'learned_world_v1',
+                        'region_id': 'wishfield',
+                        'resources': [
+                            {'node_id': 'lw_sd_1', 'material_type': 'stardust', 'region_id': 'wishfield', 'x': 150.0, 'y': 20.0, 'est_qty': 1, 'confidence': 0.94, 'source': 'video_open_world_pickup'},
+                            {'node_id': 'lw_sd_2', 'material_type': 'stardust', 'region_id': 'wishfield', 'x': 165.0, 'y': 20.0, 'est_qty': 1, 'confidence': 0.92, 'source': 'video_open_world_pickup'},
+                            {'node_id': 'lw_sc_1', 'material_type': 'starlight_crystal', 'region_id': 'wishfield', 'x': 180.0, 'y': 20.0, 'est_qty': 1, 'confidence': 0.91, 'source': 'video_open_world_pickup'},
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding='utf-8',
+            )
 
             cfg = AppRuntimeConfig(
                 db_path=db_path,
-                routes_seed_dir=REPO_ROOT / 'routes',
+                map_dir=REPO_ROOT / 'maps' / 'wishfield',
+                learned_world_json=learned_json,
                 region_id='wishfield',
                 telemetry_path=telemetry_path,
                 control_inbox_path=inbox_path,
@@ -62,8 +79,8 @@ class AutonomousCollectorAppTest(unittest.TestCase):
             with AutonomousCollectorApp(cfg) as app:
                 self.assertEqual(app.seed_stats.get('regions_count'), 1)
                 self.assertEqual(app.seed_stats.get('waypoints_count'), 5)
-                self.assertEqual(app.seed_stats.get('deduplicated_resources'), 28)
-                self.assertEqual(app.seed_stats.get('seeded_into_db'), 28)
+                self.assertEqual(app.seed_stats.get('loaded_from_learned_json'), 3)
+                self.assertEqual(app.seed_stats.get('db_resource_nodes'), 3)
 
                 app.start_collection(target_counts={'stardust': 2})
                 snap = None
@@ -76,7 +93,7 @@ class AutonomousCollectorAppTest(unittest.TestCase):
                 self.assertTrue(raw['dry_run'])
                 self.assertEqual(raw['target_counts'], {'stardust': 2})
                 self.assertIn(raw['state'], {s.value for s in TaskState})
-                self.assertEqual(raw['seed_stats']['deduplicated_resources'], 28)
+                self.assertEqual(raw['seed_stats']['db_resource_nodes'], 3)
 
             # 关闭后键鼠零粘滞，临时库文件仅在 tmpdir 内
             self.assertEqual(app.safe_input.keyboard.tracker.pressed_keys, set())
@@ -95,9 +112,24 @@ class AutonomousCollectorAppTest(unittest.TestCase):
             self.assertFalse(default_payload['autonomous_nav']['available'])
             self.assertEqual(default_payload['autonomous_nav']['state'], 'IDLE')
 
+            learned_json = tmp / 'learned_bridge.json'
+            learned_json.write_text(
+                json.dumps(
+                    {
+                        'schema_version': 'learned_world_v1',
+                        'region_id': 'wishfield',
+                        'resources': [
+                            {'node_id': 'lb_1', 'material_type': 'stardust', 'region_id': 'wishfield', 'x': 180.0, 'y': 20.0, 'est_qty': 1, 'confidence': 0.94, 'source': 'video_open_world_pickup'},
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding='utf-8',
+            )
             cfg = AppRuntimeConfig(
                 db_path=tmp / 'nav_bridge.db',
-                routes_seed_dir=REPO_ROOT / 'routes',
+                map_dir=REPO_ROOT / 'maps' / 'wishfield',
+                learned_world_json=learned_json,
                 region_id='wishfield',
                 telemetry_path=telemetry_path,
                 control_inbox_path=inbox_path,
@@ -144,28 +176,48 @@ class StartNavCliTest(unittest.TestCase):
     """独立命令行入口 start_nav.py 离线干跑冒烟测试。"""
 
     def test_cli_dry_run_exits_zero_and_prints_telemetry_json(self) -> None:
-        proc = subprocess.run(
-            [
-                sys.executable,
-                str(REPO_ROOT / 'start_nav.py'),
-                '--dry-run',
-                '--goal',
-                'stardust=2',
-                '--max-ticks',
-                '10',
-            ],
-            cwd=str(REPO_ROOT),
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
-            timeout=30,
-        )
-        self.assertEqual(proc.returncode, 0, f'CLI 异常退出: stderr={proc.stderr}')
-        payload = json.loads(proc.stdout)
-        self.assertTrue(payload['dry_run'])
-        self.assertEqual(payload['target_counts'], {'stardust': 2})
-        self.assertEqual(payload['seed_stats']['deduplicated_resources'], 28)
-        self.assertIn(payload['state'], {s.value for s in TaskState})
+        with tempfile.TemporaryDirectory() as tmpdir:
+            learned_json = Path(tmpdir) / 'cli_seed.json'
+            learned_json.write_text(
+                json.dumps(
+                    {
+                        'schema_version': 'learned_world_v1',
+                        'region_id': 'wishfield',
+                        'resources': [
+                            {'node_id': 'cli_1', 'material_type': 'stardust', 'region_id': 'wishfield', 'x': 150.0, 'y': 20.0, 'est_qty': 1, 'confidence': 0.94, 'source': 'video_open_world_pickup'},
+                            {'node_id': 'cli_2', 'material_type': 'stardust', 'region_id': 'wishfield', 'x': 168.0, 'y': 20.0, 'est_qty': 1, 'confidence': 0.92, 'source': 'video_open_world_pickup'},
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding='utf-8',
+            )
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / 'start_nav.py'),
+                    '--dry-run',
+                    '--goal',
+                    'stardust=2',
+                    '--max-ticks',
+                    '10',
+                    '--learned-json',
+                    str(learned_json),
+                ],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                timeout=30,
+            )
+            self.assertEqual(proc.returncode, 0, f'CLI 异常退出: stderr={proc.stderr}')
+            payload = json.loads(proc.stdout)
+            self.assertTrue(payload['dry_run'])
+            self.assertEqual(payload['target_counts'], {'stardust': 2})
+            self.assertEqual(payload['seed_stats']['regions_count'], 1)
+            self.assertEqual(payload['seed_stats']['waypoints_count'], 5)
+            self.assertEqual(payload['seed_stats']['db_resource_nodes'], 2)
+            self.assertIn(payload['state'], {s.value for s in TaskState})
 
 
 if __name__ == '__main__':

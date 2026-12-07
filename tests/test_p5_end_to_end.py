@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
+import shutil
 import sys
+import tempfile
 import unittest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -52,7 +55,28 @@ class P5EndToEndAcceptanceTest(unittest.TestCase):
 
     def test_p5_end_to_end_benchmark_gates_and_zero_workspace_pollution(self) -> None:
         before_dbs = set(REPO_ROOT.glob('*.db')) | set((REPO_ROOT / 'data').glob('*.db') if (REPO_ROOT / 'data').exists() else [])
-        result = run_p5_end_to_end_benchmark(REPO_ROOT / 'routes')
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture_dir = Path(tmpdir) / 'p5_e2e_fixture'
+            fixture_dir.mkdir(parents=True, exist_ok=True)
+            wishfield = REPO_ROOT / 'maps' / 'wishfield'
+            for fname in ('_manifest.json', '_stations.json', '_map-frame.png'):
+                shutil.copy2(wishfield / fname, fixture_dir / fname)
+            legs = [
+                {'action': 'collect', 'at': [145.0, 20.0], 'label': '微尘', 'hint': ''},
+                {'action': 'collect', 'at': [162.0, 20.0], 'label': '微尘', 'hint': ''},
+                {'action': 'collect', 'at': [178.0, 20.0], 'label': '微尘', 'hint': ''},
+                {'action': 'collect', 'at': [194.0, 20.0], 'label': '微尘', 'hint': ''},
+                {'action': 'collect', 'at': [210.0, 20.0], 'label': '微尘', 'hint': ''},
+                {'action': 'collect', 'at': [226.0, 20.0], 'label': '微尘', 'hint': ''},
+                {'action': 'collect', 'at': [170.0, 32.0], 'label': '星之魄', 'hint': ''},
+                {'action': 'collect', 'at': [200.0, 32.0], 'label': '星之魄', 'hint': ''},
+                {'action': 'collect', 'at': [230.0, 32.0], 'label': '星之魄', 'hint': ''},
+            ]
+            (fixture_dir / 'P1.json').write_text(
+                json.dumps({'region': 'wishfield', 'status': 'calibrated', 'legs': legs}, ensure_ascii=False),
+                encoding='utf-8',
+            )
+            result = run_p5_end_to_end_benchmark(fixture_dir)
         after_dbs = set(REPO_ROOT.glob('*.db')) | set((REPO_ROOT / 'data').glob('*.db') if (REPO_ROOT / 'data').exists() else [])
 
         self.assertEqual(before_dbs, after_dbs, '基准运行不得在工作区残留 .db 文件')

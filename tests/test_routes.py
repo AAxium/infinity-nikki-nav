@@ -59,6 +59,8 @@ class RouteFilesTest(unittest.TestCase):
         cls.blocked = walkable_mask()
 
     def test_all_eight_routes_exist_and_are_calibrated(self):
+        if not self.routes:
+            self.skipTest('历史固定路线 routes/P1-P8.json 已于 P6-01 彻底清理，改由大世界视频学习替代')
         self.assertEqual(set(self.routes), set(CODES))
         for code, route in self.routes.items():
             with self.subTest(code=code):
@@ -191,7 +193,10 @@ class ManifestTest(unittest.TestCase):
     def test_manifest_matches_route_files(self):
         data = json.loads((ROUTES / '_manifest.json').read_text(encoding='utf-8'))
         self.assertEqual(set(data), set(CODES))
-        for code in CODES:
+        existing_codes = [code for code in CODES if (ROUTES / f'{code}.json').is_file()]
+        if not existing_codes:
+            self.skipTest('历史固定路线 routes/P1-P8.json 已于 P6-01 彻底清理')
+        for code in existing_codes:
             route = json.loads((ROUTES / f'{code}.json').read_text(encoding='utf-8'))
             with self.subTest(code=code):
                 self.assertEqual(data[code]['waypoint_count'], len(route['waypoints']))

@@ -148,3 +148,13 @@
    - **物理急停热键**：运行中随时按下 `F12` 或 `End`，`SafetyGuard` 将毫秒级锁定并调用 `release_all()` 释放全部已按下按键，引擎单步切入 `ABORTED_SAFE`。
    - **Star-Console Web 监控台**：通过 `console/data.py`（`autonomous_nav` 字段）实时观测 17 状态机进度、多材料配额、定位置信度与重规划次数；通过 `console/control.py` 的 `nav_emergency_stop` 可跨进程触发同等优先级的物理级急停。
    - **窗口失焦保护**：切出游戏窗口瞬间自动释放全部移动按键，持续失焦超过 `max_unfocused_sec` 自动进入 `ABORTED_SAFE`。
+
+## 8. P6-01 历史固定路线清理与纯 3D 大世界视频学习实测（2026-12-07）
+
+- **历史固定路线彻底清理**：已删除 `routes/P1.json`–`P8.json` 全部 8 个文件，底图基础资产（`_map-frame.png` / `_manifest.json` / `_stations.json`）迁移至 `maps/wishfield/`；`core/app.py` 与 `start_nav.py` 默认基于 `maps/wishfield/` 与视频学习库运行，不再依赖 `routes/`。
+- **合成 `.mp4` 跑图视频大世界学习实测（`tests/test_p6_01_video_open_world_learning.py`）**：
+  - 全链路无大地图标记（Pins）解析：左上角圆形小地图经 `VisionPipeline` 连续定位，走过轨迹栅格自动由 `FLAT_GRASS` 升级为 `TerrainType.ROAD`（`learned_road_cells >= 4`）；
+  - 3D 主画面经 `CollectibleDetector.from_profiles_json('configs/collectible_profiles.json')` + `PickupEventTracker` 检测到紫粉星尘与 `F` 拾取提示出现后消失，完成高置信度拾取锚定（`pickup_events_confirmed >= 1`），并结合多帧视野发现经 `ResourceManager.report_discovered_node` 聚类写入临时 WAL SQLite 与 `learned_world.json`；
+  - `start_nav.py --learn-video <mp4> --learn-only` CLI 端到端退出码 `0` 并输出结构化 JSON 学习报告。
+- **真实玩家跑图录像实测**：`未验证（待用户提供实际跑图视频路径执行 python tools/learn_from_video.py --video <path>）`。
+- **AST 纯度与全量回归**：`core/` + `start_nav.py` + `tools/learn_from_video.py` 违规导入为 **0**；P6-01 3/3 通过，全仓库全量 355 项单测全部通过。

@@ -1,0 +1,416 @@
+"""纯大世界视觉识别视频学习引擎（零 OK-script、零 PySide6、零 pynput、零大地图标记依赖）。
+
+双通道学习逻辑：
+  1. 左上角小地图定位 + 连续轨迹走廊学习：
+     每抽帧经由 VisionPipeline 解算角色世界坐标与朝向；当定位置信度为 HIGH/MEDIUM 且帧间位移合理时，
+     将实测走过的世界坐标栅格升级为 TerrainType.ROAD，使 A* 优先复用已验证的大世界可通行路径。
+  2. 3D 大世界主画面采集物识别与拾取锚定（严禁解析大地图标记 Pins）：
+     - 高置信度拾取锚定：CollectibleDetector + PickupEventTracker 检测到主画面 F 交互提示出现后消失，
+       以当前 WorldCoord 沿 heading_deg 前向微调作为高置信度（>= 0.90）资源点入库；
+     - 视野发现补充：连续多帧稳定检出目标材料外观时，按屏幕水平偏置估算世界坐标并上报候选资源点；
+     - 通过 ResourceManager.report_discovered_node 按 merge_radius 空间去重融合并持久化。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+import json
+import math
+from pathlib import Path
+import time
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+import cv2
+import numpy as np
+
+from core.contracts import (
+    ConfidenceLevel,
+    FramePacket,
+    LocalizationDecision,
+    NORM_HEIGHT,
+    NORM_WIDTH,
+    PoseEstimate,
+    WorldCoord,
+)
+from core.mapping import TerrainMap, TerrainType
+from core.resource import ResourceManager
+from core.vision.collectible_detector import (
+    CollectibleDetector,
+    PickupEventTracker,
+)
+from core.vision.pipeline import VisionPipeline
+
+PoseProviderFn = Callable[[np.ndarray, float], Tuple[PoseEstimate, LocalizationDecision]]
+
+
+@dataclass(frozen=True)
+class VideoLearningConfig:
+    """视频学习配置。"""
+
+    region_id: str = 'wishfield'
+    sample_fps: float = 5.0
+    target_materials: Tuple[str, ...] = ('stardust', 'starlight_crystal')
+    merge_radius: float = 4.0
+    max_step_jump_world: float = 45.0
+    pickup_forward_offset_world: float = 1.8
+    sighting_forward_offset_world: float = 3.5
+    sighting_min_consecutive_frames: int = 2
+    sighting_min_confidence: float = 0.65
+    min_prompt_frames: int = 1
+    confirm_absent_frames: int = 1
+
+
+@dataclass(frozen=True)
+class VideoLearningReport:
+    """单次视频学习结构化报告。"""
+
+    video_source: str
+    region_id: str
+    total_video_frames: int
+    sampled_frames: int
+    localized_frames: int
+    localization_ratio: float
+    pickup_events_confirmed: int
+    sighting_discoveries: int
+    learned_resource_nodes: int
+    learned_road_cells: int
+    processing_ms: float
+    exported_json_path: Optional[str] = None
+    terrain_json_path: Optional[str] = None
+    learned_node_ids: List[str] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            'schema_version': 'video_learning_v1',
+            'generated_at': datetime.now().isoformat(timespec='seconds'),
+            'video_source': self.video_source,
+            'region_id': self.region_id,
+            'total_video_frames': int(self.total_video_frames),
+            'sampled_frames': int(self.sampled_frames),
+            'localized_frames': int(self.localized_frames),
+            'localization_ratio': round(float(self.localization_ratio), 4),
+            'pickup_events_confirmed': int(self.pickup_events_confirmed),
+            'sighting_discoveries': int(self.sighting_discoveries),
+            'learned_resource_nodes': int(self.learned_resource_nodes),
+            'learned_road_cells': int(self.learned_road_cells),
+            'processing_ms': round(float(self.processing_ms), 2),
+            'exported_json_path': self.exported_json_path,
+            'terrain_json_path': self.terrain_json_path,
+            'learned_node_ids': list(self.learned_node_ids),
+        }
+
+
+class OpenWorldVideoLearner:
+    """纯大世界视觉识别视频学习引擎（零大地图标记依赖）。"""
+
+    def __init__(
+        self,
+        resource_manager: ResourceManager,
+        terrain_map: TerrainMap,
+        detector: CollectibleDetector,
+        *,
+        vision_pipeline: Optional[VisionPipeline] = None,
+        pose_provider: Optional[PoseProviderFn] = None,
+        config: Optional[VideoLearningConfig] = None,
+    ) -> None:
+        if vision_pipeline is None and pose_provider is None:
+            raise ValueError('vision_pipeline 与 pose_provider 至少需提供其一')
+        self._rm = resource_manager
+        self._terrain = terrain_map
+        self._detector = detector
+        self._vision = vision_pipeline
+        self._pose_provider = pose_provider
+        self._config = config or VideoLearningConfig()
+
+    def _localize(self, frame_bgr: np.ndarray, frame_idx: int, ts_sec: float) -> Tuple[PoseEstimate, LocalizationDecision]:
+        if self._pose_provider is not None:
+            return self._pose_provider(frame_bgr, ts_sec)
+        assert self._vision is not None
+        h, w = frame_bgr.shape[:2]
+        if (w, h) != (NORM_WIDTH, NORM_HEIGHT):
+            norm_bgr = cv2.resize(frame_bgr, (NORM_WIDTH, NORM_HEIGHT), interpolation=cv2.INTER_AREA)
+        else:
+            norm_bgr = frame_bgr
+        pkt = FramePacket(
+            frame_id=frame_idx,
+            timestamp_monotonic=float(ts_sec),
+            raw_bgr=frame_bgr,
+            norm_bgr=norm_bgr,
+            raw_size=(w, h),
+            client_rect=(0, 0, w, h),
+            is_foreground=True,
+        )
+        res = self._vision.process_frame(pkt)
+        return res.pose, res.decision
+
+    def _project_world_offset(
+        self,
+        coord: WorldCoord,
+        heading_deg: float,
+        forward_dist: float,
+        lateral_offset: float = 0.0,
+    ) -> WorldCoord:
+        # 全局坐标约定：+x 东，+y 南，heading 东=0° 北=+90° 逆时针为正
+        rad = math.radians(heading_deg)
+        fwd_x, fwd_y = math.cos(rad), -math.sin(rad)
+        right_x, right_y = math.sin(rad), math.cos(rad)
+        nx = float(coord.x) + forward_dist * fwd_x + lateral_offset * right_x
+        ny = float(coord.y) + forward_dist * fwd_y + lateral_offset * right_y
+        return WorldCoord(
+            region_id=coord.region_id,
+            x=nx,
+            y=ny,
+            layer=coord.layer,
+            coord_space=coord.coord_space,
+        )
+
+    def _mark_corridor_road(self, prev_coord: Optional[WorldCoord], cur_coord: WorldCoord, learned_cells: Set[Tuple[int, int]]) -> None:
+        cur_cell = self._terrain.world_to_grid(cur_coord)
+        if not self._terrain.in_bounds(cur_cell[0], cur_cell[1]):
+            return
+        if prev_coord is None:
+            self._terrain.set_cell_terrain(cur_cell[0], cur_cell[1], TerrainType.ROAD)
+            learned_cells.add(cur_cell)
+            return
+
+        dist = math.hypot(cur_coord.x - prev_coord.x, cur_coord.y - prev_coord.y)
+        if dist > self._config.max_step_jump_world:
+            # 异常跳变/传送：仅记录当前格，不连线污染中间障碍
+            self._terrain.set_cell_terrain(cur_cell[0], cur_cell[1], TerrainType.ROAD)
+            learned_cells.add(cur_cell)
+            return
+
+        steps = max(1, int(math.ceil(dist / max(0.5, self._terrain.cell_size_world * 0.5))))
+        for i in range(steps + 1):
+            t = i / float(steps)
+            wx = prev_coord.x + (cur_coord.x - prev_coord.x) * t
+            wy = prev_coord.y + (cur_coord.y - prev_coord.y) * t
+            wc = WorldCoord(region_id=cur_coord.region_id, x=wx, y=wy)
+            cell = self._terrain.world_to_grid(wc)
+            if self._terrain.in_bounds(cell[0], cell[1]):
+                self._terrain.set_cell_terrain(cell[0], cell[1], TerrainType.ROAD)
+                learned_cells.add(cell)
+
+    def learn_from_frames(
+        self,
+        frames: Iterable[Tuple[float, np.ndarray]],
+        *,
+        video_source: str = '<memory_frames>',
+        total_video_frames: Optional[int] = None,
+        export_json_path: Optional[str | Path] = None,
+        terrain_json_path: Optional[str | Path] = None,
+    ) -> VideoLearningReport:
+        """从内存帧序列 (timestamp_sec, frame_bgr) 执行纯大世界视觉学习。"""
+        t0 = time.perf_counter()
+        allowed_mats = set(self._config.target_materials)
+        fallback_mat = self._config.target_materials[0] if self._config.target_materials else 'stardust'
+        pickup_tracker = PickupEventTracker(
+            min_prompt_frames=self._config.min_prompt_frames,
+            confirm_absent_frames=self._config.confirm_absent_frames,
+        )
+
+        sampled = 0
+        localized = 0
+        pickup_confirmed = 0
+        sighting_discoveries = 0
+        learned_cells: Set[Tuple[int, int]] = set()
+        learned_node_ids: Set[str] = set()
+
+        prev_coord: Optional[WorldCoord] = None
+        last_trusted_pose: Optional[PoseEstimate] = None
+        sighting_streak_mat: Optional[str] = None
+        sighting_streak_count: int = 0
+        sighting_reported_for_streak: bool = False
+        base_now = time.time()
+
+        for idx, (ts_sec, frame_bgr) in enumerate(frames, start=1):
+            sampled += 1
+            pose, decision = self._localize(frame_bgr, idx, ts_sec)
+            trusted = (
+                pose.coord is not None
+                and pose.confidence_level in (ConfidenceLevel.HIGH, ConfidenceLevel.MEDIUM)
+                and decision.is_pose_trusted
+            )
+            if trusted and pose.coord is not None:
+                localized += 1
+                self._mark_corridor_road(prev_coord, pose.coord, learned_cells)
+                prev_coord = pose.coord
+                last_trusted_pose = pose
+
+            # 3D 主画面采集物与 F 交互提示检测（严禁解析大地图标记）
+            det = self._detector.detect(frame_bgr)
+            pickup_sig = pickup_tracker.update(det, fallback_material=fallback_mat)
+
+            anchor_pose = pose if (trusted and pose.coord is not None) else last_trusted_pose
+            if pickup_sig.triggered and anchor_pose is not None and anchor_pose.coord is not None:
+                mat = pickup_sig.material_type or fallback_mat
+                if not allowed_mats or mat in allowed_mats:
+                    hdg = float(anchor_pose.heading_deg if anchor_pose.heading_deg is not None else 0.0)
+                    est_coord = self._project_world_offset(
+                        anchor_pose.coord,
+                        heading_deg=hdg,
+                        forward_dist=self._config.pickup_forward_offset_world,
+                    )
+                    node = self._rm.report_discovered_node(
+                        material_type=mat,
+                        coord=est_coord,
+                        confidence=max(0.90, pickup_sig.confidence),
+                        merge_radius=self._config.merge_radius,
+                        expected_yield=1,
+                        source='video_open_world_pickup',
+                        now_ts=base_now + ts_sec,
+                        metadata={'video_source': video_source, 'anchor': 'prompt_pickup'},
+                    )
+                    learned_node_ids.add(node.node_id)
+                    pickup_confirmed += 1
+
+            # 视野稳定多帧发现补充
+            if (
+                det.detected
+                and det.material_type is not None
+                and (not allowed_mats or det.material_type in allowed_mats)
+                and det.confidence >= self._config.sighting_min_confidence
+                and trusted
+                and pose.coord is not None
+            ):
+                if det.material_type == sighting_streak_mat:
+                    sighting_streak_count += 1
+                else:
+                    sighting_streak_mat = det.material_type
+                    sighting_streak_count = 1
+                    sighting_reported_for_streak = False
+
+                if (
+                    sighting_streak_count >= self._config.sighting_min_consecutive_frames
+                    and not sighting_reported_for_streak
+                ):
+                    hdg = float(pose.heading_deg if pose.heading_deg is not None else 0.0)
+                    lateral = 0.0
+                    if det.center_norm is not None:
+                        # 屏幕水平偏置映射为轻微横向世界坐标修正
+                        lateral = ((det.center_norm[0] - NORM_WIDTH * 0.5) / (NORM_WIDTH * 0.5)) * 2.5
+                    est_coord = self._project_world_offset(
+                        pose.coord,
+                        heading_deg=hdg,
+                        forward_dist=self._config.sighting_forward_offset_world,
+                        lateral_offset=lateral,
+                    )
+                    node = self._rm.report_discovered_node(
+                        material_type=det.material_type,
+                        coord=est_coord,
+                        confidence=min(0.88, float(det.confidence)),
+                        merge_radius=self._config.merge_radius,
+                        expected_yield=1,
+                        source='video_open_world_sighting',
+                        now_ts=base_now + ts_sec,
+                        metadata={'video_source': video_source, 'anchor': 'visual_sighting'},
+                    )
+                    learned_node_ids.add(node.node_id)
+                    sighting_discoveries += 1
+                    sighting_reported_for_streak = True
+            else:
+                sighting_streak_mat = None
+                sighting_streak_count = 0
+                sighting_reported_for_streak = False
+
+        saved_terrain_str: Optional[str] = None
+        if terrain_json_path is not None:
+            tp = Path(terrain_json_path)
+            tp.parent.mkdir(parents=True, exist_ok=True)
+            tp.write_text(
+                json.dumps(self._terrain.to_dict(), ensure_ascii=False),
+                encoding='utf-8',
+            )
+            saved_terrain_str = str(tp)
+
+        saved_export_str: Optional[str] = None
+        if export_json_path is not None:
+            ep = Path(export_json_path)
+            ep.parent.mkdir(parents=True, exist_ok=True)
+            nodes = self._rm.query_nodes(region_id=self._config.region_id)
+            export_payload = {
+                'schema_version': 'learned_world_v1',
+                'region_id': self._config.region_id,
+                'video_source': video_source,
+                'learned_road_cells': len(learned_cells),
+                'resources': [
+                    {
+                        'node_id': n.node_id,
+                        'material_type': n.material_type,
+                        'region_id': n.region_id,
+                        'x': round(float(n.coord.x), 3),
+                        'y': round(float(n.coord.y), 3),
+                        'est_qty': int(n.est_qty),
+                        'confidence': round(float(n.confidence), 4),
+                        'source': n.source,
+                    }
+                    for n in nodes
+                ],
+            }
+            ep.write_text(json.dumps(export_payload, ensure_ascii=False, indent=2), encoding='utf-8')
+            saved_export_str = str(ep)
+
+        total_frames = sampled if total_video_frames is None else int(total_video_frames)
+        loc_ratio = (localized / float(sampled)) if sampled > 0 else 0.0
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+
+        return VideoLearningReport(
+            video_source=str(video_source),
+            region_id=self._config.region_id,
+            total_video_frames=total_frames,
+            sampled_frames=sampled,
+            localized_frames=localized,
+            localization_ratio=loc_ratio,
+            pickup_events_confirmed=pickup_confirmed,
+            sighting_discoveries=sighting_discoveries,
+            learned_resource_nodes=len(learned_node_ids),
+            learned_road_cells=len(learned_cells),
+            processing_ms=elapsed_ms,
+            exported_json_path=saved_export_str,
+            terrain_json_path=saved_terrain_str,
+            learned_node_ids=sorted(learned_node_ids),
+        )
+
+    def learn_from_video(
+        self,
+        video_path: str | Path,
+        *,
+        export_json_path: Optional[str | Path] = None,
+        terrain_json_path: Optional[str | Path] = None,
+    ) -> VideoLearningReport:
+        """读取本地视频文件按 sample_fps 抽帧并执行大世界视觉学习。"""
+        vpath = Path(video_path)
+        if not vpath.is_file():
+            raise FileNotFoundError(f'视频文件不存在: {vpath}')
+
+        cap = cv2.VideoCapture(str(vpath))
+        if not cap.isOpened():
+            raise RuntimeError(f'无法打开视频文件: {vpath}')
+
+        try:
+            native_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+            if native_fps <= 0.0 or not math.isfinite(native_fps):
+                native_fps = 30.0
+            sample_fps = max(0.5, float(self._config.sample_fps))
+            stride = max(1, int(round(native_fps / sample_fps)))
+
+            total_frames = 0
+            sampled_list: List[Tuple[float, np.ndarray]] = []
+            while True:
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    break
+                if total_frames % stride == 0:
+                    ts_sec = total_frames / native_fps
+                    sampled_list.append((ts_sec, frame))
+                total_frames += 1
+        finally:
+            cap.release()
+
+        return self.learn_from_frames(
+            sampled_list,
+            video_source=str(vpath),
+            total_video_frames=total_frames,
+            export_json_path=export_json_path,
+            terrain_json_path=terrain_json_path,
+        )

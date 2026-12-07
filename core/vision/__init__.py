@@ -45,6 +45,14 @@ from core.vision.collectible_detector import (
     CollectibleDetector,
     CollectibleDetectorConfig,
     MaterialVisualProfile,
+    PickupEventSignal,
+    PickupEventTracker,
+    load_profiles_from_json,
+)
+from core.vision.video_learner import (
+    OpenWorldVideoLearner,
+    VideoLearningConfig,
+    VideoLearningReport,
 )
 from core.vision.minimap_preprocess import MinimapConfig, MinimapPreprocessor
 
@@ -86,4 +94,10 @@ __all__ = [
     'CollectibleDetectorConfig',
     'CollectibleDetection',
     'CollectibleDetector',
+    'load_profiles_from_json',
+    'PickupEventSignal',
+    'PickupEventTracker',
+    'VideoLearningConfig',
+    'VideoLearningReport',
+    'OpenWorldVideoLearner',
 ]
