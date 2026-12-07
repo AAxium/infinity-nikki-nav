@@ -1,0 +1,278 @@
+"""采集交互与结果确认执行器（零 OK-script、零 pynput 依赖）。
+
+状态闭环：
+  1. 前置安全门控（急停 / 失焦 / 低置信度立即释放全键并返回 HALTED_BY_SAFETY）
+  2. 多帧存在性核验：连续 presence_check_frames 帧无目标且无提示 -> mark_unavailable(VISUAL_DEPLETED)
+  3. 静止单次 F 键交互（带冷却防连按）-> 多帧确认目标与提示消失或收到拾取反馈 -> mark_collected + 流水落库
+  4. 达到 max_interact_attempts 仍未确认 -> mark_unavailable(INTERACTION_TIMEOUT) 避免死循环
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+import time
+from typing import Optional
+
+import numpy as np
+
+from core.contracts import ControlCommand
+from core.input_ctrl.keyboard import SafeInputExecutor
+from core.resource.manager import ResourceManager
+from core.storage.db import NavDatabase
+from core.vision.collectible_detector import CollectibleDetection, CollectibleDetector
+
+
+class CollectionOutcomeStatus(str, Enum):
+    """单次采集交互确认结果状态。"""
+
+    SUCCESS = 'SUCCESS'
+    UNAVAILABLE_DEPLETED = 'UNAVAILABLE_DEPLETED'
+    INTERACTION_RETRYING = 'INTERACTION_RETRYING'
+    INTERACTION_TIMEOUT = 'INTERACTION_TIMEOUT'
+    HALTED_BY_SAFETY = 'HALTED_BY_SAFETY'
+
+
+@dataclass(frozen=True)
+class CollectorConfig:
+    """采集交互与结果确认参数配置。"""
+
+    interact_key: str = 'F'
+    presence_check_frames: int = 2
+    max_interact_attempts: int = 3
+    interact_cooldown_sec: float = 0.6
+    unavailable_retry_after_sec: float = 300.0
+
+    def __post_init__(self) -> None:
+        if int(self.presence_check_frames) <= 0:
+            raise ValueError(f'presence_check_frames 必须大于 0: {self.presence_check_frames}')
+        if int(self.max_interact_attempts) <= 0:
+            raise ValueError(f'max_interact_attempts 必须大于 0: {self.max_interact_attempts}')
+        if float(self.interact_cooldown_sec) < 0.0:
+            raise ValueError(f'interact_cooldown_sec 不能为负: {self.interact_cooldown_sec}')
+
+
+@dataclass(frozen=True)
+class CollectionStepResult:
+    """单步采集交互执行输出契约。"""
+
+    status: CollectionOutcomeStatus
+    node_id: str
+    material_type: str
+    attempt_count: int
+    actual_yield: int
+    detection: Optional[CollectibleDetection]
+    message: str = ''
+
+
+class CollectionInteractor:
+    """到达资源点后的视觉核验、受控 F 键交互与数据库回写闭环执行器。"""
+
+    def __init__(
+        self,
+        detector: CollectibleDetector,
+        executor: SafeInputExecutor,
+        resource_manager: ResourceManager,
+        db: Optional[NavDatabase] = None,
+        config: Optional[CollectorConfig] = None,
+    ) -> None:
+        self._detector: CollectibleDetector = detector
+        self._executor: SafeInputExecutor = executor
+        self._resource_manager: ResourceManager = resource_manager
+        self._db: Optional[NavDatabase] = db or resource_manager.db
+        self._config: CollectorConfig = config or CollectorConfig()
+
+        self._active_node_id: Optional[str] = None
+        self._absent_frames: int = 0
+        self._attempt_count: int = 0
+        self._last_interact_ts: float = -1e9
+
+    @property
+    def config(self) -> CollectorConfig:
+        return self._config
+
+    def reset(self) -> None:
+        self._active_node_id = None
+        self._absent_frames = 0
+        self._attempt_count = 0
+        self._last_interact_ts = -1e9
+
+    def _safe_mark_collected(self, node_id: str, actual_yield: int, now_ts: float) -> None:
+        if self._resource_manager.get_node(node_id) is not None:
+            self._resource_manager.mark_collected(
+                node_id=node_id,
+                actual_yield=int(actual_yield),
+                now_ts=float(now_ts),
+                notes='confirmed_pickup',
+            )
+
+    def _safe_mark_unavailable(self, node_id: str, reason: str, now_ts: float) -> None:
+        if self._resource_manager.get_node(node_id) is not None:
+            self._resource_manager.mark_unavailable(
+                node_id=node_id,
+                reason=reason,
+                now_ts=float(now_ts),
+                retry_after_sec=self._config.unavailable_retry_after_sec,
+            )
+
+    def step(
+        self,
+        node_id: str,
+        material_type: str,
+        frame_bgr: np.ndarray,
+        *,
+        expected_yield: int = 1,
+        is_foreground: bool = True,
+        should_halt_movement: bool = False,
+        now_ts: Optional[float] = None,
+        pickup_feedback_detected: bool = False,
+    ) -> CollectionStepResult:
+        """执行单帧采集核验、受控交互或结果确认，并自动回写资源数据库。"""
+        ts = float(time.time() if now_ts is None else now_ts)
+
+        # 1. 前置安全门控（急停 / 失焦 / 低置信度立即释放全键并阻断交互）
+        allowed, guard_reason = self._executor.enforce_guard(
+            is_foreground=is_foreground,
+            should_halt_movement=should_halt_movement,
+        )
+        if not allowed:
+            return CollectionStepResult(
+                status=CollectionOutcomeStatus.HALTED_BY_SAFETY,
+                node_id=node_id,
+                material_type=material_type,
+                attempt_count=self._attempt_count,
+                actual_yield=0,
+                detection=None,
+                message=f'safety_blocked:{guard_reason}',
+            )
+
+        # 切换新点位时重置会话状态
+        if self._active_node_id != node_id:
+            self.reset()
+            self._active_node_id = node_id
+
+        # 静止交互：先确保移动按键完全释放，避免边走边按 F 走过头
+        self._executor.keyboard.release_all()
+
+        det = self._detector.detect(frame_bgr, target_material=material_type)
+
+        # 2. 已触发过交互 -> 确认结果或冷却后重试/超时放弃
+        if self._attempt_count > 0:
+            if pickup_feedback_detected or (not det.detected and not det.prompt_visible):
+                attempts = self._attempt_count
+                self._safe_mark_collected(node_id, actual_yield=expected_yield, now_ts=ts)
+                self.reset()
+                return CollectionStepResult(
+                    status=CollectionOutcomeStatus.SUCCESS,
+                    node_id=node_id,
+                    material_type=material_type,
+                    attempt_count=attempts,
+                    actual_yield=int(expected_yield),
+                    detection=det,
+                    message='pickup_confirmed',
+                )
+
+            if (ts - self._last_interact_ts) < self._config.interact_cooldown_sec:
+                return CollectionStepResult(
+                    status=CollectionOutcomeStatus.INTERACTION_RETRYING,
+                    node_id=node_id,
+                    material_type=material_type,
+                    attempt_count=self._attempt_count,
+                    actual_yield=0,
+                    detection=det,
+                    message='waiting_interact_cooldown',
+                )
+
+            if self._attempt_count >= self._config.max_interact_attempts:
+                attempts = self._attempt_count
+                self._safe_mark_unavailable(node_id, reason='INTERACTION_TIMEOUT', now_ts=ts)
+                self.reset()
+                return CollectionStepResult(
+                    status=CollectionOutcomeStatus.INTERACTION_TIMEOUT,
+                    node_id=node_id,
+                    material_type=material_type,
+                    attempt_count=attempts,
+                    actual_yield=0,
+                    detection=det,
+                    message='max_interact_attempts_exceeded',
+                )
+
+            ok, exec_reason = self._executor.execute_command(
+                ControlCommand(interact_key=self._config.interact_key, reason='collect_retry'),
+                is_foreground=is_foreground,
+                should_halt_movement=False,
+            )
+            if not ok:
+                return CollectionStepResult(
+                    status=CollectionOutcomeStatus.HALTED_BY_SAFETY,
+                    node_id=node_id,
+                    material_type=material_type,
+                    attempt_count=self._attempt_count,
+                    actual_yield=0,
+                    detection=det,
+                    message=f'safety_blocked:{exec_reason}',
+                )
+            self._attempt_count += 1
+            self._last_interact_ts = ts
+            return CollectionStepResult(
+                status=CollectionOutcomeStatus.INTERACTION_RETRYING,
+                node_id=node_id,
+                material_type=material_type,
+                attempt_count=self._attempt_count,
+                actual_yield=0,
+                detection=det,
+                message=f'interact_retry_{self._attempt_count}',
+            )
+
+        # 3. 尚未交互 -> 存在性核验
+        if det.detected or det.prompt_visible:
+            self._absent_frames = 0
+            ok, exec_reason = self._executor.execute_command(
+                ControlCommand(interact_key=self._config.interact_key, reason='collect_interact'),
+                is_foreground=is_foreground,
+                should_halt_movement=False,
+            )
+            if not ok:
+                return CollectionStepResult(
+                    status=CollectionOutcomeStatus.HALTED_BY_SAFETY,
+                    node_id=node_id,
+                    material_type=material_type,
+                    attempt_count=0,
+                    actual_yield=0,
+                    detection=det,
+                    message=f'safety_blocked:{exec_reason}',
+                )
+            self._attempt_count = 1
+            self._last_interact_ts = ts
+            return CollectionStepResult(
+                status=CollectionOutcomeStatus.INTERACTION_RETRYING,
+                node_id=node_id,
+                material_type=material_type,
+                attempt_count=1,
+                actual_yield=0,
+                detection=det,
+                message='interact_dispatched',
+            )
+
+        self._absent_frames += 1
+        if self._absent_frames >= self._config.presence_check_frames:
+            self._safe_mark_unavailable(node_id, reason='VISUAL_DEPLETED', now_ts=ts)
+            self.reset()
+            return CollectionStepResult(
+                status=CollectionOutcomeStatus.UNAVAILABLE_DEPLETED,
+                node_id=node_id,
+                material_type=material_type,
+                attempt_count=0,
+                actual_yield=0,
+                detection=det,
+                message='visual_depleted_confirmed',
+            )
+
+        return CollectionStepResult(
+            status=CollectionOutcomeStatus.INTERACTION_RETRYING,
+            node_id=node_id,
+            material_type=material_type,
+            attempt_count=0,
+            actual_yield=0,
+            detection=det,
+            message=f'presence_check_absent_{self._absent_frames}',
+        )

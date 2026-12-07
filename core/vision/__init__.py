@@ -39,6 +39,13 @@ from core.vision.minimap_locator import (
     MapCoordinateTransform,
     MinimapLocator,
 )
+from core.vision.collectible_detector import (
+    DEFAULT_MATERIAL_PROFILES,
+    CollectibleDetection,
+    CollectibleDetector,
+    CollectibleDetectorConfig,
+    MaterialVisualProfile,
+)
 from core.vision.minimap_preprocess import MinimapConfig, MinimapPreprocessor
 
 __all__ = [
@@ -74,4 +81,9 @@ __all__ = [
     'ACTION_ESCALATE_CRITICAL_LOST',
     'VisionFrameResult',
     'VisionPipeline',
+    'MaterialVisualProfile',
+    'DEFAULT_MATERIAL_PROFILES',
+    'CollectibleDetectorConfig',
+    'CollectibleDetection',
+    'CollectibleDetector',
 ]

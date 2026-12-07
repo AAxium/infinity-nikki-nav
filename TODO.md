@@ -79,9 +79,17 @@
 - [x] **P4-04：P4 离线闭环导航仿真基准与端到端验收**
   - 交付：`tools/eval_p4_movement.py`、`tests/test_p4_realtime_navigation.py`、`TEST_REPORT.md`
   - 验收：AST 验证 `core/` 与 `eval_p4_movement.py` 零禁用依赖；路径到达率 `100.0%`（5/5）、异常恢复率 `100.0%`、低置信度与 F12 急停全键释放率 `100.0%`、冷却窗大地图打开受限 `1` 次、单步均值 `0.0396 ms`；P4 共 17 项单测 + 全量 336 项回归全部通过。
-- [ ] **用户审批 P4 交付物并签发 P5 启动指令**（当前阻塞点）
+- [x] **用户审批 P4 交付物并签发 P5 启动指令**（已通过 `P4-VERIFY` 验收）
 
 ---
 
-## P5 最终里程碑（概览）
-- [ ] **P5**：17 状态动态采集任务引擎 + 资源确认与状态回写 + 端到端实机多点采集验收（`core/task/`）
+## P5 阶段任务队列：动态采集任务引擎与端到端闭环
+
+- [x] **P5-01：采集物视觉检测器与采集交互确认闭环**
+  - 交付：`core/vision/collectible_detector.py`、`core/task/{__init__.py,collector.py}`、`tests/test_p5_01_collector_and_detection.py`
+  - 验收：AST 验证零禁用依赖；960×540 合成帧与 `tests/images/` 真实截图夹具验证通过（`map.png` 零误报提示）；采集成功回写 `COLLECTED_COOLDOWN` + 流水、空点即时 `UNAVAILABLE_DEPLETED`（0 无效按键）、重试超时保护与急停/失焦阻断全部通过；5 项新单测 + 336 项既有单测（全量 341 项）全部通过。
+
+---
+
+## P5 后续任务（概览）
+- [ ] **P5（后续）**：17 状态动态采集任务状态机引擎 + 全链路端到端采集验收与实机指南（`core/task/`）

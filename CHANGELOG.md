@@ -1,5 +1,12 @@
 # 变更日志（CHANGELOG）
 
+## [P5-01] 2026-12 — 采集物视觉检测器与采集交互确认闭环
+
+### 新增
+- `core/vision/collectible_detector.py` / `core/vision/__init__.py`：实现纯 OpenCV + NumPy 的 960×540 采集物与 F 键拾取提示检测器 `CollectibleDetector`（多材料 HSV 特征 Profile 注册、高对比胶囊拾取提示 ROI 检测、黑屏/过曝异常画面安全拦截）。
+- `core/task/collector.py` / `core/task/__init__.py`：实现 `CollectionOutcomeStatus`、`CollectorConfig`、`CollectionStepResult` 与 `CollectionInteractor`（安全前置门控、多帧存在性判定、静止冷却单次 F 键交互、消失/反馈确认回写 `ResourceManager.mark_collected` 与 `NavDatabase.collection_logs`、空点与超时自动 `mark_unavailable`）。
+- `tests/test_p5_01_collector_and_detection.py`：5 项单测（AST 零依赖门禁、合成帧与 `tests/images/` 真实截图夹具验证、采集成功与空点双路径闭环、重试超时与急停/失焦安全阻断）。
+
 ## [P4-04] 2026-12 — P4 离线闭环导航仿真基准与端到端验收
 
 ### 新增
