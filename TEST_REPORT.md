@@ -35,7 +35,28 @@
 ### 2.3 实机在线只读冒烟
 - **状态**：`未验证（当前无运行中的游戏窗口）`（100% 只读检测，未发送任何键鼠）。
 
-### 2.4 全量回归与 AST 零依赖门禁
+### 2.4 全量回归与 AST 零依赖门禁（P1 验收基线）
 - **P1 专项测试（`P1-01 ~ P1-05`）**：`34 tests OK`（3.229s）
-- **全量回归测试**：`281 tests OK (skipped=4)`（247 项既有单测 + 34 项 P1 新单测，0 失败）
+- **P1 收口全量回归测试**：`281 tests OK (skipped=4)`（247 项既有单测 + 34 项 P1 新单测，0 失败）
 - **AST 纯度检查**：`core/` 全部文件与 `tools/eval_p1_vision.py` 对 `ok` / `pynput` / `PySide6` / `shiboken6` 导入数均为 **0**。
+
+## 3. P2 阶段专项实测明细（2026-12-07）
+
+### 3.1 独立地图子系统（`core/mapping/`）
+- **双向坐标变换闭环精度（100 随机点）**：线性模式最大误差 `1.214e-13 px`、2×3 旋转仿射模式最大误差 `2.344e-13 px`（阈值 `< 1e-6 px`）；奇异矩阵与跨区域测距严格拦截。
+- **多区域与旧数据只读适配**：`routes/_manifest.json` 无固定路点适配为 `wishfield`（`960×495`，原点 `(537.0, 373.0)`）；`routes/_stations.json` 无序解析 **5 个流转之柱**，边数为 `0`。
+- **地形代价与动态障碍层**：7 类地形代价排序、越界与跨区安全拦截、软惩罚叠加与硬阻断、TTL 过期清理、Bresenham+精确圆交视线检测、JSON 序列化往返全部通过。
+
+### 3.2 SQLite WAL 持久化与动态资源库（`core/storage/` + `core/resource/`）
+- **SQLite WAL 跨重启持久化**：临时目录隔离测试下验证 `journal_mode=wal`、`resource_nodes`/`collection_logs`/`obstacle_hotspots`/`replan_events` 4 表关闭重启后 100% 完整恢复，工作区零 `.db` 残留。
+- **动态资源生命周期**：空间半径/区域/材料/置信度检索、`mark_collected` 冷却隐藏与到期自动恢复、`mark_unavailable` 即时屏蔽、`report_discovered_node` 空间去重与置信度融合、JSON 无损双向同步全部通过。
+
+### 3.3 历史路线去序迁移与端到端联调（`tools/migrate_legacy_routes.py`）
+- **真实 `routes/` 迁移统计**：扫描 `8` 份 `P1–P8.json`，提取 `1` 个区域（`wishfield`）、`5` 个传送点、`29` 条原始采集点位，空间去重合并 `1` 处重复点后得到 **`28` 个无序独立资源节点**；所有导出节点零 `waypoint_index`/`step_order`/`next_node` 等固定路线序号字段。
+- **地图 + 资源动态联动**：空间查点 → 动态硬障碍写入 `TerrainMap` 与 DB → 视线阻断与不可通行校验 → `mark_unavailable` + `replan_events` → 自动顺位重选次优目标 + 最近传送点查询全链路通过。
+- **实机在线标定与采集回写**：`未验证（P3–P5 规划、控制与实机采集阶段待验证）`。
+
+### 3.4 P2 回归与 AST 零依赖门禁
+- **P2 专项测试（`P2-01 ~ P2-04`）**：`21 tests OK`（`0.752s`：`P2-01` 6 项、`P2-02` 7 项、`P2-03` 5 项、`P2-04` 3 项）。
+- **全量回归测试**：`302 tests OK (skipped=4)`（247 项既有单测 + 34 项 P1 单测 + 21 项 P2 单测，0 失败）。
+- **AST 纯度检查**：`core/` 全包与 `tools/migrate_legacy_routes.py` 对 `ok` / `pynput` / `PySide6` / `shiboken6` 导入数均为 **0**。

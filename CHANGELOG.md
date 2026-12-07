@@ -1,5 +1,12 @@
 # 变更日志（CHANGELOG）
 
+## [P2-04] 2026-12 — 历史路线去序迁移工具与 P2 阶段端到端整合验收
+
+### 新增
+- `tools/migrate_legacy_routes.py`：零 `ok` 依赖的历史路线去序迁移适配器与 CLI（`extract_legacy_seed`、`seed_database_and_json`），从 `routes/_manifest.json`、`_stations.json`、`P1–P8.json` 提取 1 区域、5 传送点与 29→28 空间去重无序独立资源节点，彻底剥离所有固定路径顺序字段。
+- `tests/test_p2_mapping_and_resource.py`：P2 端到端整合验收测试（AST 零依赖门禁、真实 `routes/` 去序迁移与跨重启恢复、地图/地形/动态障碍/传送点/资源库全链路动态联动）。
+- 同步回填 `TEST_REPORT.md`、`PROJECT_STATUS.md`、`TODO.md`，完成 P2 全部子任务（`P2-01` ~ `P2-04`），等待验收进入 P3。
+
 ## [P2-03] 2026-12 — SQLite WAL 持久化引擎与动态资源全生命周期管理器
 
 ### 新增

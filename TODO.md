@@ -40,11 +40,14 @@
 - [x] **P2-03：SQLite WAL 持久化引擎与动态资源全生命周期管理器**
   - 交付：`core/storage/{__init__.py,db.py}`、`core/resource/{__init__.py,manager.py}`、`tests/test_p2_03_storage_and_resource.py`
   - 验收：AST 验证零禁用依赖；SQLite WAL 模式与 4 张核心表跨重启持久化、多条件与空间半径检索、采集冷却自动恢复、`mark_unavailable` 即时屏蔽、视觉动态发现 `merge_radius` 空间去重融合及 JSON 双向同步全部通过；5 项新单测 + 294 项既有单测（全量 299 项）全部通过，零测试 `.db` 残留。
+- [x] **P2-04：历史路线去序迁移工具与 P2 端到端整合验收**
+  - 交付：`tools/migrate_legacy_routes.py`、`tests/test_p2_mapping_and_resource.py`、`TEST_REPORT.md`
+  - 验收：AST 验证 `core/` 与迁移工具零禁用依赖；真实 `routes/` 提取 1 区域 / 5 传送点 / 29→28 去重无序资源点（零固定路线序号字段）；地图+障碍+传送点+资源库全链路联动与跨重启恢复通过；P2 共 21 项单测 + 全量 302 项回归全部通过。
+- [ ] **用户审批 P2 交付物并签发 P3 启动指令**（当前阻塞点）
 
 ---
 
-## P2–P5 后续里程碑（概览）
-- [ ] **P2（收口验收）**：多区域地图与资源数据库联调验收（待签发）
+## P3–P5 后续里程碑（概览）
 - [ ] **P3**：双层动态路线规划（L1 目标选择 + L2 加权 A* 寻路 + 动态重规划）（`core/planner/`）
 - [ ] **P4**：PID 闭环路径跟随 + 偏航/脱困 + `SendInput` 控制器 + 控制台联动（`core/movement/`、`core/input_ctrl/controller.py`）
 - [ ] **P5**：17 状态动态采集任务引擎 + 资源确认与状态回写 + 端到端实机多点采集验收（`core/task/`）
