@@ -548,7 +548,73 @@ def game_process():
     return dict(available=True, running=bool(found), processes=found)
 
 
-def snapshot():
+NAV_TELEMETRY_FILE = ROOT / 'cache' / 'nav_runtime_telemetry.json'
+
+
+def autonomous_nav_status(telemetry_path=None):
+    """读取独立动态采集架构（core/app.py）原子落盘的 17 状态机运行遥测快照。"""
+    path = Path(telemetry_path) if telemetry_path is not None else NAV_TELEMETRY_FILE
+    now_iso = datetime.now().isoformat(timespec='seconds')
+    raw = _read_json(path) if path.is_file() else None
+    if not isinstance(raw, dict):
+        return dict(
+            available=False,
+            schema_version='nav_runtime_v1',
+            state='IDLE',
+            collected_counts={},
+            target_counts={},
+            active_target_id=None,
+            pose=None,
+            confidence_level='LOST',
+            replan_count=0,
+            map_open_count=0,
+            recovery_count=0,
+            collections_succeeded=0,
+            collections_depleted=0,
+            collections_timeout=0,
+            discovered_nodes_count=0,
+            elapsed_sec=0.0,
+            exit_reason='',
+            dry_run=False,
+            window_found=False,
+            safety=dict(is_stopped=False, stop_reason=None),
+            observed_at=now_iso,
+            age_seconds=None,
+            source=str(path),
+        )
+
+    safety = raw.get('safety') if isinstance(raw.get('safety'), dict) else {}
+    return dict(
+        available=True,
+        schema_version=raw.get('schema_version', 'nav_runtime_v1'),
+        state=raw.get('state', 'IDLE'),
+        collected_counts=dict(raw.get('collected_counts') or {}),
+        target_counts=dict(raw.get('target_counts') or {}),
+        active_target_id=raw.get('active_target_id'),
+        pose=raw.get('pose'),
+        confidence_level=raw.get('confidence_level', 'LOST'),
+        replan_count=int(raw.get('replan_count') or 0),
+        map_open_count=int(raw.get('map_open_count') or 0),
+        recovery_count=int(raw.get('recovery_count') or 0),
+        collections_succeeded=int(raw.get('collections_succeeded') or 0),
+        collections_depleted=int(raw.get('collections_depleted') or 0),
+        collections_timeout=int(raw.get('collections_timeout') or 0),
+        discovered_nodes_count=int(raw.get('discovered_nodes_count') or 0),
+        elapsed_sec=float(raw.get('elapsed_sec') or 0.0),
+        exit_reason=str(raw.get('exit_reason') or ''),
+        dry_run=bool(raw.get('dry_run', False)),
+        window_found=bool(raw.get('window_found', False)),
+        safety=dict(
+            is_stopped=bool(safety.get('is_stopped', False)),
+            stop_reason=safety.get('stop_reason'),
+        ),
+        observed_at=raw.get('updated_at') or now_iso,
+        age_seconds=_age(raw.get('updated_ts')),
+        source=str(path),
+    )
+
+
+def snapshot(telemetry_path=None):
     """单次请求返回所有面板数据，避免前端并发。"""
     now = datetime.now().isoformat(timespec='seconds')
     return dict(
@@ -567,4 +633,10 @@ def snapshot():
         task_configs=task_configs(),
         v3_status=v3_runtime_status(),
         v3_params=v3_params(),
+        autonomous_nav=autonomous_nav_status(telemetry_path=telemetry_path),
     )
+
+
+def build_dashboard_payload(telemetry_path=None):
+    """控制台总览载荷构建入口（兼容 snapshot 契约并附加 autonomous_nav 独立导航状态）。"""
+    return snapshot(telemetry_path=telemetry_path)

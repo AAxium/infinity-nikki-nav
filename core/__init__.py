@@ -14,6 +14,7 @@ from core.contracts import (
     TaskState,
     WorldCoord,
 )
+from core.app import AppRuntimeConfig, AutonomousCollectorApp, snapshot_to_dict
 from core.safety import SafetyGuard, VK_END, VK_F12
 
 __all__ = [
@@ -33,4 +34,7 @@ __all__ = [
     'SafetyGuard',
     'VK_F12',
     'VK_END',
+    'AppRuntimeConfig',
+    'AutonomousCollectorApp',
+    'snapshot_to_dict',
 ]

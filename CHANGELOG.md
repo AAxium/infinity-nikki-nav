@@ -1,5 +1,13 @@
 # 变更日志（CHANGELOG）
 
+## [P5-03] 2026-12 — 独立运行时装配器、CLI 主入口与控制台遥测/急停桥接
+
+### 新增
+- `core/app.py` / `core/__init__.py`：实现 `AppRuntimeConfig`、`snapshot_to_dict` 与 `AutonomousCollectorApp`，一键装配 P1–P5 全链路模块；支持 `dry_run` 离线仿真闭环模式与实机窗口绑定模式、空库自动调用 `extract_legacy_seed` 注入去序资源种子、原子更新 JSON 遥测快照及控制台指令信箱消费。
+- `start_nav.py`：零 `ok-script` / 零 `PySide6` / 零 `pynput` 独立命令行启动入口（支持 `--goal`、`--db`、`--seed-routes`、`--max-ticks`、`--max-duration`、`--dry-run`；非干跑且无游戏窗口时安全退出且零盲发键鼠）。
+- `console/data.py`、`console/control.py`：增量新增 `autonomous_nav_status`、`build_dashboard_payload`（并在 `snapshot()` 附加 `autonomous_nav` 字段）及 `nav_start` / `nav_stop` / `nav_emergency_stop` 跨进程指令信箱接口，100% 兼容既有控制台 API 与全部既有单测。
+- `tests/test_p5_03_app_and_console.py`：4 项单测（AST 零依赖门禁、`dry_run` 全装配与真实 `routes/` 种子加载、控制台遥测解析与 `nav_emergency_stop` 物理级急停联动、`start_nav.py --dry-run` CLI 冒烟）。
+
 ## [P5-02] 2026-12 — 17 状态动态采集状态机与端到端任务调度引擎
 
 ### 新增

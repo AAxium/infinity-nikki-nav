@@ -91,8 +91,11 @@
 - [x] **P5-02：17 状态动态采集状态机与端到端任务调度引擎**
   - 交付：`core/task/{state_machine.py,engine.py,__init__.py}`、`tests/test_p5_02_state_machine_and_engine.py`
   - 验收：AST 验证零禁用依赖；精确 17 态枚举与合法转移校验、终态自动全键释放回调；2D 运动学 + WAL 数据库多材料闭环（空点 `UNAVAILABLE_DEPLETED` 重规划 + 沿途新发现 `starlight_crystal` 抢占入库 + 满额 `COMPLETED` + 3 条 confirmed 流水）；F12 急停单步熔断零粘滞、后台失焦超时与 `NO_REACHABLE_TARGETS` 安全退出全部通过；5 项新单测 + 341 项既有单测（全量 346 项）全部通过。
+- [x] **P5-03：独立系统运行时装配器、CLI 主入口与控制台遥测/急停桥接**
+  - 交付：`core/app.py`、`core/__init__.py`、`start_nav.py`、`console/{data.py,control.py}`、`tests/test_p5_03_app_and_console.py`
+  - 验收：AST 验证 `core/` 全包与 `start_nav.py` 零禁用依赖；`AutonomousCollectorApp(dry_run=True)` 自动从真实 `routes/` 去序加载 1 区域 / 5 传送点 / 28 独立资源种子并原子刷新遥测 JSON；`console/data.py`（`build_dashboard_payload` / `autonomous_nav_status`）与 `console/control.py`（`nav_start` / `nav_stop` / `nav_emergency_stop`）零破坏集成，Web 端急停单步触发 `SafetyGuard` 急停与零粘滞释放；`start_nav.py --dry-run` 正常退出码 `0`；4 项新单测 + 346 项既有单测（全量 350 项）全部通过。
 
 ---
 
 ## P5 后续任务（概览）
-- [ ] **P5（后续）**：全链路端到端离线基准验收与实机运行指南收官（`tools/` + `tests/` + `TEST_REPORT.md`）
+- [ ] **P5-04**：全项目端到端基准验收、最终测试报告与实机运行指南收官
