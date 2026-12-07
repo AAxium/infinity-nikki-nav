@@ -1,5 +1,12 @@
 # 变更日志（CHANGELOG）
 
+## [P4-02] 2026-12 — PID 航向纠偏控制器与实时视觉闭环路径跟随器
+
+### 新增
+- `core/movement/pid.py`：实现与全局角度坐标系（`+x` 东、`+y` 南、逆时针为正）严格对齐的 `normalize_angle_deg`、`shortest_angular_error_deg`、`bearing_to_target_deg`、`PIDConfig` 与 `HeadingPIDController`（微分先行、抗积分饱和、死区抑制、输出限幅）。
+- `core/movement/follower.py` / `core/movement/__init__.py`：实现 `FollowerConfig`、`FollowStepResult` 与 `PathFollower`（零定时盲走、低置信度安全前置停车、传送点首段门控、航点到达推进、横向偏航 CTE 检测、大偏差原地转向与弯道/终点防冲出降速）。
+- `tests/test_p4_02_pid_and_follower.py`：5 项单测（AST 零依赖门禁、PID 跨界/抗饱和/微分先行/死区、2D 运动学含 90° 急转多拐点闭环仿真收敛、偏航检测/传送门控/低置信度安全停车）。
+
 ## [P4-01] 2026-12 — Win32 `SendInput` 硬件扫描码键鼠驱动与安全熔断执行器
 
 ### 新增
