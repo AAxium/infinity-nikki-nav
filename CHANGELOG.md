@@ -1,5 +1,13 @@
 # 变更日志（CHANGELOG）
 
+## [P2-01] 2026-12 — 独立地图子系统双向坐标变换引擎与多区域注册中心
+
+### 新增
+- `core/mapping/coords.py`：实现零外部依赖的 `CoordinateTransform`（支持 `linear` 与 2×3 `affine` 双模式、自动逆矩阵求解与奇异矩阵检测、单点/批量双向变换、像素比例尺查询、JSON 序列化）及同区域 `world_distance`（跨区域严格抛出 `ValueError`）。
+- `core/mapping/region.py`：实现 `WorldBounds`（包含/边界裁剪/从图像与变换推导）、`RegionDescriptor`（元数据、转 `RegionMap` 契约、序列化）与 `RegionRegistry`（多区域注册/激活切换/按坐标查区域/JSON 读写/兼容 `routes/_manifest.json` 的无固定路点只读适配器 `from_legacy_manifest`）。
+- `core/mapping/__init__.py`：统一导出 `core/mapping` 公共接口。
+- `tests/test_p2_01_coords_and_region.py`：6 项单测（全局 AST 零依赖检查、线性与旋转仿射 100 点 `< 1e-6 px` 闭环精度、跨区域测距与奇异矩阵拦截、多区域边界与 JSON 往返、真实 `routes/_manifest.json` 零固定路点适配验证）。
+
 ## [P1-05] 2026-12 — 统一视觉定位流水线门面、P1 离线基准评测与验收收口
 
 ### 新增

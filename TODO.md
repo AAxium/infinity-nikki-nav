@@ -25,12 +25,20 @@
 - [x] **P1-05：P1 离线基准与实机走动回放验收**
   - 交付：`core/vision/pipeline.py`、`tools/eval_p1_vision.py`、`tests/test_p1_vision_localization.py`、`TEST_REPORT.md`
   - 验收：`VisionPipeline` 端到端闭环通过；多场景离线基准定位成功率 `100.0%`、平均位置误差 `0.367 px`、平均朝向误差 `0.065°`、安全停车率 `100.0%`、平均耗时 `5.771 ms`；全量 281 项单测通过；实机在线项如实标注未验证。
-- [ ] **用户审批 P1 交付物并签发 P2 启动指令**（当前阻塞点）
+- [x] **用户审批 P1 交付物并签发 P2 启动指令**（已通过 `P1-VERIFY` 验收）
+
+---
+
+## P2 阶段任务队列：地图坐标系与资源数据库
+
+- [x] **P2-01：多模式双向坐标变换引擎与多区域地图注册中心**
+  - 交付：`core/mapping/{__init__.py,coords.py,region.py}`、`tests/test_p2_01_coords_and_region.py`
+  - 验收：AST 验证零禁用依赖；线性/旋转仿射 100 点双向闭环最大误差 `1.214e-13 px` / `2.344e-13 px`（远低于 `1e-6 px`）；多区域边界裁剪、跨区域测距异常、JSON 持久化与 `routes/_manifest.json` 零固定路点适配均通过；6 项新单测 + 281 项既有单测（全量 287 项）全部通过。
 
 ---
 
 ## P2–P5 后续里程碑（概览）
-- [ ] **P2**：多区域地图坐标系校准 + 地形/障碍网格 + SQLite/JSON 资源数据库（`core/mapping/`、`core/resource/`、`core/storage/`）
+- [ ] **P2（后续）**：地形/障碍栅格与通行代价图 + 传送点/地标锚点 + SQLite/JSON 资源数据库（`core/mapping/`、`core/resource/`、`core/storage/`）
 - [ ] **P3**：双层动态路线规划（L1 目标选择 + L2 加权 A* 寻路 + 动态重规划）（`core/planner/`）
 - [ ] **P4**：PID 闭环路径跟随 + 偏航/脱困 + `SendInput` 控制器 + 控制台联动（`core/movement/`、`core/input_ctrl/controller.py`）
 - [ ] **P5**：17 状态动态采集任务引擎 + 资源确认与状态回写 + 端到端实机多点采集验收（`core/task/`）
