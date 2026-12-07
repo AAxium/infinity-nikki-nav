@@ -1,5 +1,11 @@
 # 变更日志（CHANGELOG）
 
+## [P6-02-FIX] 2026-12 — 光流掩膜索引边界越界修复
+
+### 修复
+- `core/vision/camera_motion.py`：在索引 `valid_mask[ys, xs]` 前新增 `np.isfinite` 与四舍五入后离散坐标严格边界校验 `(0 <= xs < mw) & (0 <= ys < mh)`，越界与非有限特征点直接丢弃（不使用 `np.clip`），彻底修复真实视频边缘特征点（如 `y = 105.9` 四舍五入为 `106`）导致的 `IndexError`。
+- `tests/test_p6_02_multi_video_learning.py`：新增 `CameraMotionBoundsRegressionTest` 回归单测，覆盖边界四舍五入越界、负越界、超界与 `NaN` 特征点过滤。
+
 ## [P6-02] 2026-12 — 「星光的追寻」视觉配置与多集视频连续批量学习引擎
 
 ### 新增与增强

@@ -126,24 +126,45 @@ class MinimapMotionEstimator:
         if pts0_back is None or st_bwd is None:
             return AffineMotionResult(ok=False, degraded=True, reason='optical_flow_back_failed')
 
-        fb_err = np.linalg.norm((pts0 - pts0_back).reshape(-1, 2), axis=1)
-        ok_idx = (st_fwd.reshape(-1) == 1) & (st_bwd.reshape(-1) == 1) & (fb_err <= cfg.fb_max_error_px)
-
-        # 确保跟踪终点也落在有效地形掩膜内
+        p0_2d = pts0.reshape(-1, 2)
         p1_2d = pts1.reshape(-1, 2)
-        in_bounds = (
-            (p1_2d[:, 0] >= 0) & (p1_2d[:, 0] < w)
-            & (p1_2d[:, 1] >= 0) & (p1_2d[:, 1] < h)
+        p0_back_2d = pts0_back.reshape(-1, 2)
+        finite_pts = (
+            np.isfinite(p0_2d[:, 0]) & np.isfinite(p0_2d[:, 1])
+            & np.isfinite(p1_2d[:, 0]) & np.isfinite(p1_2d[:, 1])
+            & np.isfinite(p0_back_2d[:, 0]) & np.isfinite(p0_back_2d[:, 1])
         )
-        ok_idx = ok_idx & in_bounds
+        fb_err = np.full(len(p0_2d), np.inf, dtype=np.float64)
+        if np.any(finite_pts):
+            fb_err[finite_pts] = np.linalg.norm(
+                p0_2d[finite_pts] - p0_back_2d[finite_pts], axis=1
+            )
+        ok_idx = (
+            finite_pts
+            & (st_fwd.reshape(-1) == 1)
+            & (st_bwd.reshape(-1) == 1)
+            & (fb_err <= cfg.fb_max_error_px)
+        )
+
+        # 确保跟踪终点（四舍五入后的离散索引）严格落在 valid_mask [0, mw-1] × [0, mh-1] 内
+        mh, mw = valid_mask.shape[:2]
         if np.any(ok_idx):
-            xs = np.round(p1_2d[ok_idx, 0]).astype(np.int32)
-            ys = np.round(p1_2d[ok_idx, 1]).astype(np.int32)
-            mask_ok = valid_mask[ys, xs] > 0
+            xs_round = np.round(p1_2d[ok_idx, 0])
+            ys_round = np.round(p1_2d[ok_idx, 1])
+            in_bounds = (
+                np.isfinite(xs_round) & np.isfinite(ys_round)
+                & (xs_round >= 0) & (xs_round < mw)
+                & (ys_round >= 0) & (ys_round < mh)
+            )
+            mask_ok = np.zeros(len(xs_round), dtype=bool)
+            if np.any(in_bounds):
+                xs_safe = xs_round[in_bounds].astype(np.int32)
+                ys_safe = ys_round[in_bounds].astype(np.int32)
+                mask_ok[in_bounds] = valid_mask[ys_safe, xs_safe] > 0
             idx_list = np.flatnonzero(ok_idx)
             ok_idx[idx_list[~mask_ok]] = False
 
-        src_pts = pts0.reshape(-1, 2)[ok_idx].astype(np.float32)
+        src_pts = p0_2d[ok_idx].astype(np.float32)
         dst_pts = p1_2d[ok_idx].astype(np.float32)
         num_tracked = len(src_pts)
         if num_tracked < cfg.min_tracked_points:

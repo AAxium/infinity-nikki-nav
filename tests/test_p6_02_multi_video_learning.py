@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -30,6 +31,7 @@ from core.vision import (  # noqa: E402
     CollectibleDetector,
     MapCoordinateTransform,
     MinimapConfig,
+    MinimapMotionEstimator,
     OpenWorldVideoLearner,
     VideoLearningConfig,
     VisionPipeline,
@@ -301,6 +303,66 @@ class MultiVideoLearningTest(unittest.TestCase):
             self.assertEqual(proc_empty.returncode, 0, proc_empty.stderr)
             empty_out = json.loads(proc_empty.stdout)
             self.assertEqual(empty_out['status'], 'no_videos_found')
+
+
+class CameraMotionBoundsRegressionTest(unittest.TestCase):
+    """P6-02-FIX 回归测试：光流终点位于边界 (h - 0.1 四舍五入为 h) 或图像外/非有限值时不抛 IndexError。"""
+
+    def test_edge_and_out_of_bounds_optical_flow_points_are_safely_filtered(self) -> None:
+        h, w = 106, 106
+        prev_gray = np.full((h, w), 120, dtype=np.uint8)
+        curr_gray = np.full((h, w), 120, dtype=np.uint8)
+        valid_mask = np.full((h, w), 255, dtype=np.uint8)
+
+        # 10 个有效内部点（稳定平移 dx=+2.0, dy=-1.0）+ 5 个边界/越界/非有限异常点
+        valid_src = np.array(
+            [[20 + i * 6.0, 20 + (i % 4) * 15.0] for i in range(10)],
+            dtype=np.float32,
+        )
+        valid_dst = valid_src + np.array([2.0, -1.0], dtype=np.float32)
+
+        bad_src = np.array(
+            [
+                [50.0, 104.0],   # 跟踪后 y = 105.9 -> round 为 106（原 Bug 复现点）
+                [104.0, 50.0],   # 跟踪后 x = 105.8 -> round 为 106
+                [1.0, 50.0],     # 跟踪后 x = -0.8 -> 负越界
+                [50.0, 50.0],    # 跟踪后 y = 120.0 -> 大幅越界
+                [40.0, 40.0],    # 跟踪后 NaN
+            ],
+            dtype=np.float32,
+        )
+        bad_dst = np.array(
+            [
+                [50.0, 105.9],
+                [105.8, 50.0],
+                [-0.8, 50.0],
+                [50.0, 120.0],
+                [np.nan, 40.0],
+            ],
+            dtype=np.float32,
+        )
+
+        pts0 = np.vstack([valid_src, bad_src]).reshape(-1, 1, 2)
+        pts1 = np.vstack([valid_dst, bad_dst]).reshape(-1, 1, 2)
+        st_all_ok = np.ones((len(pts0), 1), dtype=np.uint8)
+        err_zero = np.zeros((len(pts0), 1), dtype=np.float32)
+
+        lk_returns = [
+            (pts1, st_all_ok, err_zero),   # 前向光流
+            (pts0, st_all_ok, err_zero),   # 后向光流（fb_err=0，强制全部进入边界过滤）
+        ]
+
+        estimator = MinimapMotionEstimator()
+        with (
+            mock.patch('core.vision.camera_motion.cv2.goodFeaturesToTrack', return_value=pts0),
+            mock.patch('core.vision.camera_motion.cv2.calcOpticalFlowPyrLK', side_effect=lk_returns),
+        ):
+            res = estimator.estimate(prev_gray, curr_gray, prev_mask=valid_mask, curr_mask=valid_mask)
+
+        self.assertTrue(res.ok, f'预期过滤越界点后正常估计运动，实际: {res}')
+        self.assertEqual(res.num_tracked, 10, '5 个边界/越界/NaN 点必须被严格丢弃（不得 clip）')
+        self.assertAlmostEqual(res.bg_dx_px, 2.0, delta=0.1)
+        self.assertAlmostEqual(res.bg_dy_px, -1.0, delta=0.1)
 
 
 if __name__ == '__main__':
