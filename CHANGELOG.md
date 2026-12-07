@@ -1,5 +1,13 @@
 # 变更日志（CHANGELOG）
 
+## [P4-03] 2026-12 — 四级卡死脱困控制器与实时导航总协调器
+
+### 新增
+- `core/movement/recovery.py`：实现 `UnstuckTier`、`RecoveryConfig`、`RecoveryStepOutput`、`StuckDetector`（仅在移动且定位可信时累计位移停滞窗口）与 `UnstuckRecoveryController`（`TIER1_JUMP` → `TIER2_STRAFE` → `TIER3_BACKOFF` → `TIER4_BLOCKED_ESCALATE` 四级递进脱困，升级至 Tier-4 自动在角色朝向前方安全距离处生成硬阻断 `DynamicObstacle`）。
+- `core/movement/controller.py`：实现 `NavControllerConfig`、`NavigationTelemetry`、`NavigationTickResult` 与 `RealtimeNavigationController`（闭环串联安全急停/失焦/低置信度停车、严格限流单次大地图校核、`DynamicPlanner`、传送点调度、`PathFollower` 偏航实时重算与 `UnstuckRecoveryController` 动态绕路）。
+- `core/movement/__init__.py`：导出脱困与总协调器公共接口。
+- `tests/test_p4_03_recovery_and_controller.py`：4 项全 Mock 单元测试（AST 零依赖门禁、四级脱困与 Tier-4 障碍绕路联动、偏航实时重规划闭环收敛、失锁急停与单次开图冷却频控）。
+
 ## [P4-02] 2026-12 — PID 航向纠偏控制器与实时视觉闭环路径跟随器
 
 ### 新增
