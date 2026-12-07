@@ -94,8 +94,11 @@
 - [x] **P5-03：独立系统运行时装配器、CLI 主入口与控制台遥测/急停桥接**
   - 交付：`core/app.py`、`core/__init__.py`、`start_nav.py`、`console/{data.py,control.py}`、`tests/test_p5_03_app_and_console.py`
   - 验收：AST 验证 `core/` 全包与 `start_nav.py` 零禁用依赖；`AutonomousCollectorApp(dry_run=True)` 自动从真实 `routes/` 去序加载 1 区域 / 5 传送点 / 28 独立资源种子并原子刷新遥测 JSON；`console/data.py`（`build_dashboard_payload` / `autonomous_nav_status`）与 `console/control.py`（`nav_start` / `nav_stop` / `nav_emergency_stop`）零破坏集成，Web 端急停单步触发 `SafetyGuard` 急停与零粘滞释放；`start_nav.py --dry-run` 正常退出码 `0`；4 项新单测 + 346 项既有单测（全量 350 项）全部通过。
+- [x] **P5-04：P5 端到端全链路仿真基准、十项核心指标总决算与最终验收**
+  - 交付：`tools/eval_p5_end_to_end.py`、`tests/test_p5_end_to_end.py`、`TEST_REPORT.md`
+  - 验收：全仓库重构代码（`core/` + `start_nav.py` + P1–P5 独立工具）AST 零禁用依赖终检通过；多材料端到端闭环（`stardust:4 + starlight_crystal:2`）达成 `COMPLETED`，有效采集成功率 `100.0%`（6/6）、模拟总耗时 `13.1 s`（CPU `916.41 ms` / 单步 `6.9955 ms`）、急停全键释放率 `100.0%`、冷却耗尽安全退出 `NO_REACHABLE_TARGETS`；`TEST_REPORT.md` 十项核心指标总表 100% 填充完整；P5 共 16 项单测 + 全量 352 项回归全部通过。
 
 ---
 
-## P5 后续任务（概览）
-- [ ] **P5-04**：全项目端到端基准验收、最终测试报告与实机运行指南收官
+## 最终总验收与实机联调
+- [ ] **用户最终总验收签字 & 真实游戏窗口实机在线联调**（运行 `python start_nav.py --goal stardust=3` 核验实机定位、采集与 `F12`/`End` 急停）

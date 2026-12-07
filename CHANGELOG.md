@@ -1,5 +1,12 @@
 # 变更日志（CHANGELOG）
 
+## [P5-04] 2026-12 — P5 端到端全链路仿真基准、十项核心指标总决算与最终收官
+
+### 新增
+- `tools/eval_p5_end_to_end.py`：零 `ok` / `PySide6` / `pynput` 依赖、全 Mock 零物理输入的 P5 端到端全链路动态采集仿真基准脚本（基于真实 `routes/` 去序种子 `wishfield` 1 区域 / 5 传送点 / 28 资源点，覆盖多材料配额闭环、空点 `UNAVAILABLE_DEPLETED` 重选、沿途新资源 `NEW_RESOURCE_DISCOVERED` 抢占、`OFF_ROUTE` 偏航重算、指令信箱急停熔断与全冷却耗尽安全退出）。
+- `tests/test_p5_end_to_end.py`：2 项收官验收单测（全仓库新架构 AST 零禁用依赖终检、端到端基准指标门禁与工作区零 `.db` 残留校验）。
+- 同步总决算 `TEST_REPORT.md`（补齐第 5 项采集成功率与第 9 项任务总耗时，形成完整的十项核心验收指标总表，新增第 6 节 P5 专项实测明细与第 7 节实机在线联调检查清单）、`PROJECT_STATUS.md`、`TODO.md`，完成 P0–P5 全部离线重构与闭环验收。
+
 ## [P5-03] 2026-12 — 独立运行时装配器、CLI 主入口与控制台遥测/急停桥接
 
 ### 新增

@@ -10,11 +10,11 @@
 | 2 | 定位误差（中位 / P95 / 最大地图像素误差） | P1 / P2 / P4 | `P1 离线已验证 / 实机真值未验证` | 离线合成多场景：**平均 0.367 px / P95 1.184 px / 最大 1.898 px**（50 帧轨迹单测：平均 0.454 px / 最大 1.961 px）；离线实机截图：`未验证（缺少世界坐标真值标注）` |
 | 3 | 路径规划耗时（L1 选点 + L2 A* 寻路 ms） | P3 / P5 | `P3 离线已验证 / 实机未验证` | 离线多材料基准（`tools/eval_p3_planner.py`，`wishfield` 28 点 + 5 传送点，12 次连续规划）：**平均 1.339 ms / P95 2.751 ms / 最大 3.967 ms**（60×60 障碍图单次 A* 均值 `16.214 ms`）；实机在线：`未验证` |
 | 4 | 路径到达率（动态目标成功到达占比） | P4 / P5 | `P4 离线仿真已验证 / 实机未验证` | 离线闭环动力学仿真（`tools/eval_p4_movement.py`，多弯道障碍带 + `0.35 world/s` 侧向扰动，5 目标连续导航）：**100.0%（5/5）**，平均横向偏航误差 `0.851`；实机在线：`未验证` |
-| 5 | 采集成功率（交互并确认采集占比） | P5 | `未验证 (Pending P5)` | — |
+| 5 | 采集成功率（交互并确认采集占比） | P5 | `P5 离线端到端仿真已验证 / 实机未验证` | 离线端到端多材料闭环基准（`tools/eval_p5_end_to_end.py`，`stardust:4 + starlight_crystal:2`，含 1 处空点屏蔽与 1 处沿途新发现抢占）：有效存在目标交互 **6/6 成功确认（100.0%）**，`NavDatabase.collection_logs` 实落库 6 条确认流水；实机在线采集：`未验证（当前无运行中的游戏窗口）` |
 | 6 | 资源选择效率（单位时间有效采集产出 / 收益比） | P3 / P5 | `P3 离线已验证 / 实机未验证` | 离线多材料配额仿真（`stardust:8 + starlight_crystal:4`）：单步平均 **`0.2434` 产出/秒**，综合 **`10.746` 产出/分**；传送加速触发 2 次，平均省时 **78.0%**；实机在线：`未验证` |
 | 7 | 动态重规划次数（点位失效/障碍/偏航触发） | P3 / P4 / P5 | `P3 离线已验证 / 实机未验证` | 离线 7 类事件全覆盖压测（`TARGET_COLLECTED` / `TARGET_UNAVAILABLE` / `NEW_RESOURCE_DISCOVERED` / `PATH_BLOCKED` / `OFF_ROUTE` / `REGION_CHANGED` / `GOAL_CHANGED`）：**7/7 响应准确率 100.0%**，审计落库 7 条；实机在线：`未验证` |
 | 8 | 大地图打开次数（单次任务开图频次） | P4 / P5 | `P4 离线仿真已验证 / 实机未验证` | 离线常规 5 目标闭环导航：**0 次**；连续 5 帧失锁 + `REQUEST_SINGLE_MAP_CHECK` 冷却窗口内受限仅触发 **1 次**（`M` 键下发 1 次）；实机频次：`未验证` |
-| 9 | 任务总耗时（端到端完成采集目标总时长） | P5 | `未验证 (Pending P5)` | — |
+| 9 | 任务总耗时（端到端完成采集目标总时长） | P5 | `P5 离线端到端仿真已验证 / 实机未验证` | 离线端到端多材料闭环基准（`stardust:4 + starlight_crystal:2`，6 份目标产出达成 `COMPLETED`）：模拟游戏内总耗时 **13.1 s**（`131` 仿真步），端到端真实 CPU 总耗时 **916.41 ms**（单步全链路均值 **`6.9955 ms`**）；实机在线任务总耗时：`未验证` |
 | 10 | 异常恢复成功率（丢定位/卡死/点位失效恢复占比） | P1 / P4 / P5 | `P4 离线仿真已验证 / 实机未验证` | P1 丢定位恢复 **100.0%**；P4 离线闭环压测（突发物理卡死四级脱困+Tier-4 障碍绕行、强制偏航重算、失锁开图限流与 F12 急停防粘滞）：**100.0%（3/3）**，低置信度/急停全键释放率 **100.0%**；实机在线：`未验证` |
 
 ## 2. P1 阶段专项实测明细（2026-12-07）
@@ -100,3 +100,51 @@
 - **P4 专项测试（`P4-01 ~ P4-04`）**：`17 tests OK`（`1.154s`：`P4-01` 6 项、`P4-02` 5 项、`P4-03` 4 项、`P4-04` 2 项）。
 - **全量回归测试**：`336 tests OK (skipped=4)`（247 项既有单测 + 34 项 P1 + 21 项 P2 + 17 项 P3 + 17 项 P4，0 失败）。
 - **AST 纯度检查**：`core/` 全包与 `tools/eval_p4_movement.py` 对 `ok` / `pynput` / `PySide6` / `shiboken6` 导入数均为 **0**；`core/input_ctrl/{keyboard.py,mouse.py}` 零 `PostMessage`/`SendMessage` 调用。
+
+## 6. P5 阶段端到端专项实测明细（2026-12-07）
+
+### 6.1 采集物检测与交互确认闭环（`P5-01`）
+- **视觉检测（`core/vision/collectible_detector.py`）**：纯 OpenCV + NumPy 960×540 检测通过；`tests/images/` 实机截图夹具（`purple-rocks.png` / `shards.png` / `shore-flowers.png` / `map.png`）稳定无异常，其中 `map.png` 零误报 `F` 键拾取提示；全黑与全白过曝画面安全拦截。
+- **采集交互执行器（`core/task/collector.py`）**：到点存在性多帧核验 → 静止冷却单次 `F` 键交互 → 目标与提示消失确认回写 `COLLECTED_COOLDOWN` 与 `collection_logs`；空点即时 `UNAVAILABLE_DEPLETED`（0 次无效按键）；重试超时与急停/失焦安全阻断全路径通过。
+
+### 6.2 17 状态动态采集任务引擎与独立运行时（`P5-02` ~ `P5-03`）
+- **17 状态机（`core/task/state_machine.py`）**：精确 17 态枚举、合法转移表校验、非法跳转抛出 `InvalidStateTransitionError`，进入 `COMPLETED`/`ABORTED_SAFE` 终态强制触发全键释放回调。
+- **独立主入口与控制台集成（`core/app.py` + `start_nav.py` + `console/{data,control}.py`）**：`AutonomousCollectorApp(dry_run=True)` 自动从真实 `routes/` 去序注入 1 区域 / 5 传送点 / 28 无序资源种子；`start_nav.py --dry-run --goal stardust=2 --max-ticks 10` 正常输出遥测 JSON 并退出码 `0`；Web 控制台 `nav_start` / `nav_stop` / `nav_emergency_stop` 指令信箱与 `build_dashboard_payload().autonomous_nav` 零破坏联动，急停单步触发 `SafetyGuard` 熔断与零粘滞释放。
+
+### 6.3 端到端全链路仿真基准（`python tools/eval_p5_end_to_end.py`，全 Mock 零物理输入）
+- **Scenario A（多材料端到端动态采集闭环，`stardust:4 + starlight_crystal:2`）**：
+  - 终态：`COMPLETED`（`exit_reason: goal_completed`），配额 100% 达成（`collected_counts == target_counts`）。
+  - 有效采集成功率：**`100.0%`（6/6）**，`depleted_fallbacks: 1`（首个空点即时屏蔽并动态重选），`discovered_nodes_count: 1`（沿途新发现星光结晶自动入库抢占），`off_route_perturbation_injected: true`（横向偏移 `+18.0` 动态重算收敛）。
+  - 任务总耗时：模拟游戏内耗时 **`13.1 s`**（`131` 步），端到端真实 CPU 总耗时 **`916.41 ms`**（单步全链路均值 **`6.9955 ms`**）。
+  - 遥测与落库：`replan_count: 3`、`map_open_count: 0`、`db_confirmed_logs: 6`、`db_replan_events: 3`、`visited_states_count: 11`、`sticky_keys_remaining: 0`。
+- **Scenario B（控制台急停与冷却耗尽安全退出）**：
+  - `NAVIGATING` 移动中由指令信箱下发 `nav_emergency_stop` → 单步切入 `ABORTED_SAFE`、`safety_guard.is_stopped == True`、零粘滞按键（急停全键释放率 **`100.0%`**）。
+  - 全区域 28 个资源点进入冷却后启动任务 → `4` 步内安全退出 `ABORTED_SAFE`（`NO_REACHABLE_TARGETS`），无死循环空转。
+- **实机在线全链路采集验收**：`未验证（当前无运行中的游戏窗口，严禁伪造实机结果）`。
+
+### 6.4 P5 回归与全仓库 AST 零依赖终检
+- **P5 专项测试（`P5-01 ~ P5-04`）**：`16 tests OK`（`4.668s`：`P5-01` 5 项、`P5-02` 5 项、`P5-03` 4 项、`P5-04` 2 项）。
+- **全仓库全量回归测试**：`352 tests OK (skipped=4)`（247 项既有旧单测 + 34 项 P1 + 21 项 P2 + 17 项 P3 + 17 项 P4 + 16 项 P5，0 失败）。
+- **全仓库新架构 AST 终检**：扫描 `core/` 全部 `.py` 文件、`start_nav.py` 及 `tools/{eval_p1_vision,migrate_legacy_routes,eval_p3_planner,eval_p4_movement,eval_p5_end_to_end}.py`，对 `ok` / `pynput` / `PySide6` / `shiboken6` 导入数均为 **0**。
+
+## 7. 实机在线联调检查清单与启动指引
+
+> 在启动真实 Windows《无限暖暖》游戏客户端进行首次在线联调前，请依次确认以下清单：
+
+1. **前置环境与窗口核对**
+   - 以管理员权限启动终端（与 UE5 游戏进程权限一致，确保 `SendInput` 硬件扫描码可送达游戏窗口）。
+   - 游戏设置为无边框窗口或窗口化模式，进入大世界正常视角（无遮挡弹窗），确认分辨率与小地图未被自定义 HUD 遮挡。
+2. **离线冒烟与种子库预检（零键鼠发送）**
+   ```powershell
+   python start_nav.py --dry-run --goal stardust=2 --max-ticks 20
+   ```
+   确认退出码为 `0` 且 `seed_stats.deduplicated_resources == 28`。
+3. **小额实机试跑启动命令**
+   ```powershell
+   python start_nav.py --goal stardust=3 --db data/nav.db --seed-routes routes --max-duration 300
+   ```
+   - 若当前未运行游戏窗口，程序会安全打印提示并以退出码 `0` 立即退出，绝不向桌面盲发任何键鼠。
+4. **物理级安全急停与 Star-Console 监控验证**
+   - **物理急停热键**：运行中随时按下 `F12` 或 `End`，`SafetyGuard` 将毫秒级锁定并调用 `release_all()` 释放全部已按下按键，引擎单步切入 `ABORTED_SAFE`。
+   - **Star-Console Web 监控台**：通过 `console/data.py`（`autonomous_nav` 字段）实时观测 17 状态机进度、多材料配额、定位置信度与重规划次数；通过 `console/control.py` 的 `nav_emergency_stop` 可跨进程触发同等优先级的物理级急停。
+   - **窗口失焦保护**：切出游戏窗口瞬间自动释放全部移动按键，持续失焦超过 `max_unfocused_sec` 自动进入 `ABORTED_SAFE`。
