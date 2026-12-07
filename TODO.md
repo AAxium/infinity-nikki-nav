@@ -58,10 +58,13 @@
 - [x] **P3-03：事件驱动动态重规划引擎与统一规划门面（`core/planner/{replanner.py,pipeline.py}`）**
   - 交付：`core/planner/{replanner.py,pipeline.py}`、`tests/test_p3_03_replanner_and_pipeline.py`
   - 验收：AST 验证零禁用依赖；全部 7 类重规划事件（`TARGET_COLLECTED` / `TARGET_UNAVAILABLE` / `NEW_RESOURCE_DISCOVERED` / `PATH_BLOCKED` / `OFF_ROUTE` / `REGION_CHANGED` / `GOAL_CHANGED`）准确响应、L1-L2 不可达自动顺位降级、临时库 `replan_events` 审计持久化全部通过；4 项新单测 + 313 项既有单测（全量 317 项）全部通过。
+- [x] **P3-04：P3 离线规划仿真基准与端到端验收**
+  - 交付：`tools/eval_p3_planner.py`、`tests/test_p3_dynamic_planner.py`、`TEST_REPORT.md`
+  - 验收：AST 验证 `core/` 与 `eval_p3_planner.py` 零禁用依赖；多材料基准 L1+L2 规划均值 `1.339 ms`（< 25 ms）、资源效率 `0.2434` 产出/秒、传送省时 `78.0%`、7 类重规划响应准确率 `100.0%`、滞回 0 震荡、不可达顺位降级通过；P3 共 17 项单测 + 全量 319 项回归全部通过。
+- [ ] **用户审批 P3 交付物并签发 P4 启动指令**（当前阻塞点）
 
 ---
 
-## P3–P5 后续里程碑（概览）
-- [ ] **P3（收口验收）**：双层动态路线规划离线仿真基准与端到端验收（待签发）
+## P4–P5 后续里程碑（概览）
 - [ ] **P4**：PID 闭环路径跟随 + 偏航/脱困 + `SendInput` 控制器 + 控制台联动（`core/movement/`、`core/input_ctrl/controller.py`）
 - [ ] **P5**：17 状态动态采集任务引擎 + 资源确认与状态回写 + 端到端实机多点采集验收（`core/task/`）
