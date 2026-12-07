@@ -60,10 +60,23 @@ class LocalizationDecision:
 class ResourceStatus(str, Enum):
     """资源点生命周期状态。"""
 
-    AVAILABLE = 'available'
-    DEPLETED = 'depleted'
-    UNREACHABLE = 'unreachable'
-    UNKNOWN = 'unknown'
+    AVAILABLE = 'AVAILABLE'
+    COLLECTED_COOLDOWN = 'COLLECTED_COOLDOWN'
+    UNAVAILABLE = 'UNAVAILABLE'
+    INVALID = 'INVALID'
+    # 兼容既有状态成员
+    DEPLETED = 'DEPLETED'
+    UNREACHABLE = 'UNREACHABLE'
+    UNKNOWN = 'UNKNOWN'
+
+    @classmethod
+    def normalize(cls, value: 'ResourceStatus | str') -> 'ResourceStatus':
+        if isinstance(value, cls):
+            return value
+        key = str(value).strip().upper()
+        if key in cls.__members__:
+            return cls[key]
+        raise ValueError(f'未知的 ResourceStatus: {value!r}')
 
 
 class TaskState(str, Enum):
@@ -209,11 +222,24 @@ class ResourceNode:
     material_type: str
     coord: WorldCoord
     est_qty: int = 1
-    status: ResourceStatus = ResourceStatus.UNKNOWN
-    confidence: float = 0.0
+    status: ResourceStatus = ResourceStatus.AVAILABLE
+    confidence: float = 1.0
     source: str = 'manual'
     last_verified_at: Optional[str] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
+    z: float = 0.0
+    respawn_seconds: float = 86400.0
+    last_collected_at: Optional[float] = None
+    next_available_at: Optional[float] = None
+    updated_at: float = 0.0
+
+    @property
+    def region_id(self) -> str:
+        return self.coord.region_id
+
+    @property
+    def expected_yield(self) -> int:
+        return int(self.est_qty)
 
 
 @dataclass(frozen=True)

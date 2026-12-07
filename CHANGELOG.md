@@ -1,5 +1,13 @@
 # 变更日志（CHANGELOG）
 
+## [P2-03] 2026-12 — SQLite WAL 持久化引擎与动态资源全生命周期管理器
+
+### 新增
+- `core/contracts.py`：向 `ResourceStatus` 增量补齐 `COLLECTED_COOLDOWN`、`UNAVAILABLE`、`INVALID` 与大小写归一化方法 `normalize`；向 `ResourceNode` 增量补齐 `z`、`respawn_seconds`、`last_collected_at`、`next_available_at`、`updated_at` 及 `region_id`/`expected_yield` 只读属性（完全向后兼容）。
+- `core/storage/db.py` / `core/storage/__init__.py`：实现线程安全、WAL 模式的 `NavDatabase`（`schema_meta` 版本管理、`resource_nodes`、`collection_logs`、`obstacle_hotspots`、`replan_events` 幂等建表、原子事务与批量 upsert/查询/冷却刷新）。
+- `core/resource/manager.py` / `core/resource/__init__.py`：实现 `ResourceManager`（多条件与欧氏半径空间检索、到期冷却自动恢复、`mark_collected`/`mark_unavailable`/`mark_invalid` 闭环、`report_discovered_node` 空间去重与置信度融合、JSON 导出/导入双向同步）。
+- `tests/test_p2_03_storage_and_resource.py`：5 项临时目录隔离单测（全局 AST 零依赖、SQLite WAL 跨重启持久化、空间检索与冷却自动恢复、失效屏蔽与动态发现去重、JSON 无损往返）。
+
 ## [P2-02] 2026-12 — 地形通行代价网格、运行时动态障碍与传送点拓扑路网
 
 ### 新增
