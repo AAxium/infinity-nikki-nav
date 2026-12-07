@@ -88,8 +88,11 @@
 - [x] **P5-01：采集物视觉检测器与采集交互确认闭环**
   - 交付：`core/vision/collectible_detector.py`、`core/task/{__init__.py,collector.py}`、`tests/test_p5_01_collector_and_detection.py`
   - 验收：AST 验证零禁用依赖；960×540 合成帧与 `tests/images/` 真实截图夹具验证通过（`map.png` 零误报提示）；采集成功回写 `COLLECTED_COOLDOWN` + 流水、空点即时 `UNAVAILABLE_DEPLETED`（0 无效按键）、重试超时保护与急停/失焦阻断全部通过；5 项新单测 + 336 项既有单测（全量 341 项）全部通过。
+- [x] **P5-02：17 状态动态采集状态机与端到端任务调度引擎**
+  - 交付：`core/task/{state_machine.py,engine.py,__init__.py}`、`tests/test_p5_02_state_machine_and_engine.py`
+  - 验收：AST 验证零禁用依赖；精确 17 态枚举与合法转移校验、终态自动全键释放回调；2D 运动学 + WAL 数据库多材料闭环（空点 `UNAVAILABLE_DEPLETED` 重规划 + 沿途新发现 `starlight_crystal` 抢占入库 + 满额 `COMPLETED` + 3 条 confirmed 流水）；F12 急停单步熔断零粘滞、后台失焦超时与 `NO_REACHABLE_TARGETS` 安全退出全部通过；5 项新单测 + 341 项既有单测（全量 346 项）全部通过。
 
 ---
 
 ## P5 后续任务（概览）
-- [ ] **P5（后续）**：17 状态动态采集任务状态机引擎 + 全链路端到端采集验收与实机指南（`core/task/`）
+- [ ] **P5（后续）**：全链路端到端离线基准验收与实机运行指南收官（`tools/` + `tests/` + `TEST_REPORT.md`）

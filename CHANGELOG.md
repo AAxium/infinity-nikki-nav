@@ -1,5 +1,12 @@
 # 变更日志（CHANGELOG）
 
+## [P5-02] 2026-12 — 17 状态动态采集状态机与端到端任务调度引擎
+
+### 新增
+- `core/task/state_machine.py`：实现精确 17 态 `TaskState` 枚举、`ALLOWED_TRANSITIONS`、`TERMINAL_STATES`、`StateTransitionRecord`、`InvalidStateTransitionError` 与 `CollectionStateMachine`（显式合法转移校验、驻留时长追踪、状态超时检测与进入 `COMPLETED`/`ABORTED_SAFE` 终态强制触发全键释放回调）。
+- `core/task/engine.py` / `core/task/__init__.py`：实现 `TaskEngineConfig`、`TaskTelemetrySnapshot` 与 `CollectionTaskEngine`，闭环串联 `VisionPipeline`/`pose_provider`、`CollectibleDetector`、`ResourceManager`、`NavDatabase`、`DynamicPlanner`、`RealtimeNavigationController`、`CollectionInteractor` 与 `SafeInputExecutor`；支持最高优先级 `SafetyGuard.poll_once()` 急停熔断、失焦超时安全退出、沿途视觉动态发现新资源点入库与抢占重规划、多材料配额驱动满额收官及无可达目标安全退出。
+- `tests/test_p5_02_state_machine_and_engine.py`：5 项全 Mock 集成单测（AST 零依赖门禁、17 态完备性与非法跳转拦截、多材料 2D 运动学+WAL 数据库全链路闭环含空点重规划与沿途发现抢占、NAVIGATING 期间 F12 急停零粘滞熔断、失焦超时与 `NO_REACHABLE_TARGETS` 安全退出）。
+
 ## [P5-01] 2026-12 — 采集物视觉检测器与采集交互确认闭环
 
 ### 新增
