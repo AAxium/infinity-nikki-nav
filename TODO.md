@@ -54,11 +54,14 @@
   - 验收：AST 验证零禁用依赖且与 Tier-2 寻路器严格解耦；多材料配额紧迫度与满额过滤、传送点加速可达估算、滞回防抖与受阻降权、失效/采集后立即重选全部通过；5 项新单测 + 302 项既有单测（全量 307 项）全部通过。
 - [x] **P3-02：Tier-2 地形加权 A* 寻路与视线平滑（`core/planner/pathfinder.py`）**
   - 交付：`core/planner/pathfinder.py`、`tests/test_p3_02_pathfinder.py`
-  - 验收：AST 验证零禁用依赖；8 邻域加权 A*、防穿角、道路优先避浅水、动态障碍绕行与不可达/预算保护、传送点混合路由与回退、LOS 视线平滑全部通过；6 项新单测 + 307 项既有单测（全量 313 项）全部通过；60×60 障碍图单次寻路均值 `16.473 ms`。
+  - 验收：AST 验证零禁用依赖；8 邻域加权 A*、防穿角、道路优先避浅水、动态障碍绕行与不可达/预算保护、传送点混合路由与回退、LOS 视线平滑全部通过；6 项新单测 + 307 项既有单测（全量 313 项）全部通过；60×60 障碍图单次寻路均值 `16.214 ms`。
+- [x] **P3-03：事件驱动动态重规划引擎与统一规划门面（`core/planner/{replanner.py,pipeline.py}`）**
+  - 交付：`core/planner/{replanner.py,pipeline.py}`、`tests/test_p3_03_replanner_and_pipeline.py`
+  - 验收：AST 验证零禁用依赖；全部 7 类重规划事件（`TARGET_COLLECTED` / `TARGET_UNAVAILABLE` / `NEW_RESOURCE_DISCOVERED` / `PATH_BLOCKED` / `OFF_ROUTE` / `REGION_CHANGED` / `GOAL_CHANGED`）准确响应、L1-L2 不可达自动顺位降级、临时库 `replan_events` 审计持久化全部通过；4 项新单测 + 313 项既有单测（全量 317 项）全部通过。
 
 ---
 
 ## P3–P5 后续里程碑（概览）
-- [ ] **P3（后续）**：动态重规划控制器与 P3 双层规划端到端验收（`core/planner/replanner.py`）
+- [ ] **P3（收口验收）**：双层动态路线规划离线仿真基准与端到端验收（待签发）
 - [ ] **P4**：PID 闭环路径跟随 + 偏航/脱困 + `SendInput` 控制器 + 控制台联动（`core/movement/`、`core/input_ctrl/controller.py`）
 - [ ] **P5**：17 状态动态采集任务引擎 + 资源确认与状态回写 + 端到端实机多点采集验收（`core/task/`）

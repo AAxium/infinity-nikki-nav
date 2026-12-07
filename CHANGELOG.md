@@ -1,5 +1,13 @@
 # 变更日志（CHANGELOG）
 
+## [P3-03] 2026-12 — 7 类事件驱动动态重规划引擎与统一规划门面
+
+### 新增
+- `core/planner/replanner.py`：实现 `ReplanTrigger`（7 类事件：`TARGET_COLLECTED`、`TARGET_UNAVAILABLE`、`NEW_RESOURCE_DISCOVERED`、`PATH_BLOCKED`、`OFF_ROUTE`、`REGION_CHANGED`、`GOAL_CHANGED`）、`ReplanConfig`、`ReplanContext`、`ReplanDecision`、`min_distance_to_path` 与 `DynamicReplanner`（分级触发 `FULL_RESELECT`/`PATH_ONLY`/`NONE`、联动 `ResourceManager`/`TerrainMap`、`NavDatabase.replan_events` 审计日志落库）。
+- `core/planner/pipeline.py`：实现统一双层动态规划门面 `DynamicPlanner` 与 `DynamicPlanResult`（串联配额校验 → 重规划触发判定 → L1 选点 → L2 寻路与不可达自动顺位降级）。
+- `core/planner/__init__.py`：导出 `DynamicReplanner`、`DynamicPlanner` 及全部重规划与规划结果数据结构。
+- `tests/test_p3_03_replanner_and_pipeline.py`：4 项单测（AST 零禁用依赖、7 类重规划事件全覆盖、L1-L2 不可达自动顺位降级、临时目录 SQLite `replan_events` 审计持久化）。
+
 ## [P3-02] 2026-12 — 双层动态规划 Tier-2 地形加权 A* 寻路与视线平滑
 
 ### 新增
