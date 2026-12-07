@@ -1,5 +1,12 @@
 # 变更日志（CHANGELOG）
 
+## [P3-02] 2026-12 — 双层动态规划 Tier-2 地形加权 A* 寻路与视线平滑
+
+### 新增
+- `core/planner/pathfinder.py`：实现 `PathfinderConfig`、`PathPlanResult` 与 `TerrainPathfinder`（8 邻域地形加权 A*、防斜向穿角、最大扩展节点预算保护、代价感知 LOS 视线平滑、步行直达 `WALK` 与传送+末段步行 `TELEPORT_THEN_WALK` 双模式自动择优与回退）。
+- `core/planner/__init__.py`：导出 `PathfinderConfig`、`PathPlanResult`、`TerrainPathfinder`。
+- `tests/test_p3_02_pathfinder.py`：6 项单测（AST 零禁用依赖、悬崖避障与防穿角、道路优先避浅水、动态障碍绕行与不可达/预算保护、传送点混合路由与隔离/未解锁回退、对角线 LOS 视线平滑压缩）。
+
 ## [P3-01] 2026-12 — 双层动态规划 Tier-1 目标选择器
 
 ### 新增
