@@ -161,4 +161,8 @@
     - 实测真机小地图圆心为 `(90.0, 82.0), r≈50.7`（较原硬编码 `(90.0, 60.0), r=53` 存在 `+22 px` 纵向偏移），`MinimapPreprocessor(auto_detect_circle=True)` 已自动对齐；
     - 实测校准暖金白四芒星光球 HSV（`H∈[1,18], S∈[24,66], V∈[210,255]`）并启用 `ContactPickupTracker` 后，无 `F` 提示触碰吸收事件检出 **`324` 次**（修复前 `0` 次）；
     - 如实记录定位瓶颈：两集录像实际区域为心愿原野/花焰群岛（蜗牛农场/落石谷/迷雾森林/纪念山地等），而当前 `maps/wishfield/_map-frame.png` 实为星海总览底图，导致有效定位帧仅 `21/6199`（`0.34%`），后续补充对应区域底图后即可全图精确定位。
-- **AST 纯度与全量回归**：`core/` + `start_nav.py` + `tools/{learn_from_video,build_region_map}.py` 违规导入为 **0**；P6-01~P6-04 共 15 项单测通过（含 `maps/star_sea/` 归档、3 张大地图带 UI 重叠截图自动裁边拼接、`miraland -> firework_isles` 跨区域视频自动切换与分区域落库），全仓库全量 **367 项单测全部通过**（`OK (skipped=13)`）。
+- **AST 纯度与全量回归**：`core/` + `start_nav.py` + `tools/{learn_from_video,build_region_map,extract_map_from_video,capture_region_map}.py` 违规导入为 **0**；P6-01~P6-05 共 18 项单测通过，全仓库全量 **370 项单测全部通过**（`OK (skipped=13)`）。
+- **P6-05 轨道 A/B 与下集触碰吸收根因实测（2026-12-08）**：
+  - **轨道 A（离线教程视频大地图帧提取）**：`tools/extract_map_from_video.py` 通过 `tests/images/map.png`（`True`）与 `tests/images/world.png`（`False`）真图门禁校验；实扫 `videos/` 下两集录像（`_上.mp4` `631` 抽样帧 + `_下.mp4` `610` 抽样帧，共 `1241` 帧，并以左下角金色缩放滑条与左上角「地图」标题双重独立复核）确认均为 **`0` 帧大地图界面**（UP 主剪辑版视频已剪除开图/切换传送点过程），未伪造任何底图。
+  - **轨道 B（实机受控大地图自动抓图）**：`tools/capture_region_map.py` 绑定 `GameWindowLocator` + `Win32BitBltCapture` + `SafeInputExecutor` + `SafetyGuard(F12/End)`，全 Mock 单测验证无窗口、失焦、非大地图界面、F12 急停均 `0` 物理键鼠事件安全退出，2×2 蛇形抓图零粘滞；当前本机检测 `GameWindowLocator.locate()` 返回未运行游戏窗口（`found=false`）。
+  - **下集录像 `contact_pickups_confirmed=0` 根因定量定位**：对 `videos/星光的追寻全地图收集跟跑教程_下.mp4` 按 `2 FPS`（`1219` 帧）跳过位姿门控单独运行 `CollectibleDetector` + `ContactPickupTracker`，实测检出 **`572` 帧含 `starlight_pursuit` 光球**、触发 **`184` 次裸触碰吸收事件**。证实 `P6-03` 中下集记录为 `0` 并非视觉检测或触碰算法失效，而是因为底图不匹配导致 `localized_frames == 0`（`anchor_pose is None`）被安全门控拦截。

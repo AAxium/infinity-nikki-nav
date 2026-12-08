@@ -1,5 +1,14 @@
 # 变更日志（CHANGELOG）
 
+## [P6-05] 2026-12 — 视频大地图帧离线提取、实机受控大地图自动抓图与下集触碰吸收根因排查
+
+### 新增与增强
+- `.gitignore`：新增 `maps/raw/` 忽略规则，防止原始未拼接大地图切片污染仓库。
+- `tools/extract_map_from_video.py`：实现纯离线大地图帧自动提取工具（`is_full_map_screen` / `extract_map_frames_from_videos`），融合左上角圆形小地图排斥、右上角大世界 HUD 图标栏排斥、左下角大地图金色缩放滑条正向 UI 签名、清晰度/色彩/边缘纹理过滤与帧间去重，并支持按视频时间段自动归类至 `maps/raw/{miraland,firework_isles}/` 及输出 `cache/map_extract_diag/` 诊断缩略图。
+- `tools/capture_region_map.py`：基于 `core/input_ctrl/` 与 `core/safety.py` 实现实机受控大地图网格自动平移抓图工具（`parse_grid_spec` / `capture_region_map_grid`），严格前置校验窗口存在、前台焦点、当前处于大地图界面与 `F12`/`End` 物理急停，任意异常立即 `release_all()` 安全退出且绝不盲发键鼠。
+- `tests/test_p6_05_map_acquisition.py`：3 项单测（AST 零禁用依赖门禁、合成视频提取+真实 `map.png`/`world.png` 判定精度、全 Mock 受控抓图安全阻断与 2×2 网格零粘滞）；全量 370 项单测 100% 通过。
+- 实测结论：轨道 A 实扫两集教程视频（1241 帧，双重特征复核）确认含 `0` 帧大地图界面；定量查明下集 `contact_pickups_confirmed=0` 根因系 `localized_frames==0` 位姿安全门控拦截（裸检测 `572` 帧光球 / `184` 次触碰触发）。
+
 ## [P6-04] 2026-12 — 多区域地图归档、大地图截图自动裁边拼接与跨区域视频学习
 
 ### 新增与增强

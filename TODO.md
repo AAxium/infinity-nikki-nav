@@ -114,6 +114,9 @@
 - [x] **P6-04：多区域地图归档、大地图截图自动拼接导入与跨区域视频学习**
   - 交付：`maps/star_sea/{_map-frame.png,_manifest.json,_stations.json}`、`tools/build_region_map.py`、`core/vision/video_learner.py`、`tools/learn_from_video.py`、`start_nav.py`、`tests/test_p6_04_multiregion_map_builder.py`
   - 验收：AST 零禁用依赖；`maps/star_sea/` 归档就位并保留 `maps/wishfield/` 软兼容；`tools/build_region_map.py` 自动裁除大地图 UI 侧边栏并无缝拼接 3 张重叠截图输出 `_map-frame.png` + `_manifest.json` + `_stations.json`；`OpenWorldVideoLearner` 多区域自动切换（`miraland -> firework_isles`）与分区域落库/走廊记录全部通过；4 项新单测 + 363 项既有单测（全量 367 项）全部通过。
+- [x] **P6-05：视频大地图帧离线提取、实机受控大地图自动抓图与下集触碰吸收根因排查**
+  - 交付：`.gitignore`（新增 `maps/raw/`）、`tools/extract_map_from_video.py`、`tools/capture_region_map.py`、`tests/test_p6_05_map_acquisition.py`
+  - 验收：AST 零禁用依赖；`is_full_map_screen` 通过合成测试与真实 `tests/images/{map,world}.png` 精度校验；轨道 A 扫描两集教程录像（1241 帧，含左下角滑条与左上角「地图」标题双重复核）确认均为 `0` 帧大地图画面；轨道 B 全 Mock 校验无窗口/失焦/非大地图/F12 急停零物理输入与 2×2 网格零粘滞；实测查明下集 `contact_pickups_confirmed=0` 纯因 `localized_frames==0`（无位姿过滤下检出 `572` 帧光球 / `184` 次触碰触发）；3 项新单测 + 367 项既有单测（全量 370 项）全部通过。
 
 ---
 

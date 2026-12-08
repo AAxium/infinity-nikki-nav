@@ -55,8 +55,9 @@ work/recognition-runtime/
 Thumbs.db
 desktop.ini
 
-# ===== 本地跑图视频（大世界学习源，严禁提交入库） =====
+# ===== 本地跑图视频与原始大地图抓图（严禁提交入库） =====
 videos/
+maps/raw/
 *.mp4
 *.mkv
 *.flv
