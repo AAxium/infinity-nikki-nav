@@ -30,6 +30,7 @@ from core.contracts import (
     NORM_HEIGHT,
     NORM_WIDTH,
     PoseEstimate,
+    RecoveryState,
     WorldCoord,
 )
 from core.mapping import TerrainMap, TerrainType
@@ -78,6 +79,9 @@ class VideoLearningConfig:
     default_minimap_center: Tuple[float, float] = (90.1, 82.0)
     default_minimap_radius: int = 51
     region_switch_lost_frames: int = 3
+    lost_resync_interval: int = 5
+    coarse_resync_enabled: bool = True
+    coarse_scale: float = 0.25
 
 
 @dataclass(frozen=True)
@@ -213,8 +217,87 @@ class OpenWorldVideoLearner:
         )
         self._consecutive_lost: int = 0
         self._has_locked_once: bool = False
+        self._step_counter: int = 0
+        self._last_probe_all_step: int = -10**9
+        self._resync_probe_count: int = 0
+        self._coarse_maps: Dict[str, np.ndarray] = self._build_coarse_region_maps()
+
+    @property
+    def resync_probe_count(self) -> int:
+        """累计执行的跨区域全图重同步探测次数（用于验证失锁节流效果）。"""
+        return int(self._resync_probe_count)
+
+    def _build_coarse_region_maps(self) -> Dict[str, np.ndarray]:
+        """为多区域大图预构建降采样灰度缩略图，供粗-精两级重同步快速筛选 Top-1 候选区域。"""
+        coarse: Dict[str, np.ndarray] = {}
+        if not self._config.coarse_resync_enabled or len(self._region_pipelines) <= 1:
+            return coarse
+        scale = max(0.10, min(0.50, float(self._config.coarse_scale)))
+        for rid, vp in self._region_pipelines.items():
+            loc = getattr(vp, 'locator', None) or getattr(vp, '_locator', None)
+            rmap = getattr(loc, '_map_gray', None) if loc is not None else None
+            if rmap is None and loc is not None:
+                rmap = getattr(loc, 'region_map_gray', None)
+            if isinstance(rmap, np.ndarray) and rmap.ndim == 2 and min(rmap.shape[:2]) >= 320:
+                cw = max(64, int(round(rmap.shape[1] * scale)))
+                ch = max(64, int(round(rmap.shape[0] * scale)))
+                coarse[rid] = cv2.resize(rmap, (cw, ch), interpolation=cv2.INTER_AREA)
+        return coarse
+
+    def _rank_regions_coarse(self, norm_bgr: np.ndarray) -> List[str]:
+        """在降采样缩略图上快速评估全部候选区域，返回按粗匹配得分降序排列的候选区域列表。"""
+        if len(self._coarse_maps) < len(self._region_pipelines) or len(self._coarse_maps) <= 1:
+            return list(self._region_pipelines.keys())
+        scale = max(0.10, min(0.50, float(self._config.coarse_scale)))
+        cx, cy = self._config.default_minimap_center
+        r = max(20, int(self._config.default_minimap_radius))
+        h, w = norm_bgr.shape[:2]
+        x0 = max(0, int(round(cx - r * 0.72)))
+        y0 = max(0, int(round(cy - r * 0.72)))
+        x1 = min(w, int(round(cx + r * 0.72)))
+        y1 = min(h, int(round(cy + r * 0.72)))
+        if (x1 - x0) < 24 or (y1 - y0) < 24:
+            return list(self._region_pipelines.keys())
+        patch_gray = cv2.cvtColor(norm_bgr[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+        tw = max(12, int(round(patch_gray.shape[1] * scale)))
+        th = max(12, int(round(patch_gray.shape[0] * scale)))
+        patch_small = cv2.resize(patch_gray, (tw, th), interpolation=cv2.INTER_AREA)
+
+        scored: List[Tuple[float, str]] = []
+        for rid, cmap in self._coarse_maps.items():
+            if cmap.shape[0] <= th + 2 or cmap.shape[1] <= tw + 2:
+                scored.append((0.0, rid))
+                continue
+            res = cv2.matchTemplate(cmap, patch_small, cv2.TM_CCOEFF_NORMED)
+            _, max_val, _, _ = cv2.minMaxLoc(res)
+            scored.append((float(max_val), rid))
+        scored.sort(key=lambda item: item[0], reverse=True)
+        # 仅保留 Top-1 候选区域进入全分辨率精搜，实现粗-精两级加速
+        return [scored[0][1]]
+
+    @staticmethod
+    def _make_throttled_lost(ts_sec: float) -> Tuple[PoseEstimate, LocalizationDecision]:
+        pose = PoseEstimate(
+            coord=None,
+            heading_deg=None,
+            confidence_level=ConfidenceLevel.LOST,
+            score=0.0,
+            source='throttled_lost',
+            timestamp_monotonic=float(ts_sec),
+        )
+        dec = LocalizationDecision(
+            confidence_level=ConfidenceLevel.LOST,
+            confidence_score=0.0,
+            recovery_state=RecoveryState.CRITICAL_LOST,
+            should_halt_movement=True,
+            is_pose_trusted=False,
+            recommended_action='HALT',
+            reason='lost_resync_throttled',
+        )
+        return pose, dec
 
     def _localize(self, frame_bgr: np.ndarray, frame_idx: int, ts_sec: float) -> Tuple[PoseEstimate, LocalizationDecision, str]:
+        self._step_counter += 1
         if self._pose_provider is not None:
             pose, dec = self._pose_provider(frame_bgr, ts_sec)
             rid = pose.coord.region_id if pose.coord is not None else self._active_region_id
@@ -238,7 +321,7 @@ class OpenWorldVideoLearner:
             res = vp.process_frame(pkt)
             return res.pose, res.decision, self._active_region_id
 
-        # 多区域模式：冷启动或连续 LOST 达阈值时遍历候选区域底图择优切换
+        # 多区域模式：已锁定时优先仅跟踪当前活动区域；失锁达阈值后再跨区重同步
         need_probe_all = (not self._has_locked_once) or (
             self._consecutive_lost >= max(1, int(self._config.region_switch_lost_frames))
         )
@@ -257,11 +340,22 @@ class OpenWorldVideoLearner:
             if self._consecutive_lost < max(1, int(self._config.region_switch_lost_frames)):
                 return res.pose, res.decision, self._active_region_id
 
-        # 全候选区域择优重同步
+        # 失锁重同步节流：连续处于 LOST 时按 lost_resync_interval 间隔执行跨区重同步
+        interval = max(1, int(self._config.lost_resync_interval))
+        if self._consecutive_lost > 0 and (self._step_counter - self._last_probe_all_step) < interval:
+            self._consecutive_lost += 1
+            pose_lost, dec_lost = self._make_throttled_lost(ts_sec)
+            return pose_lost, dec_lost, self._active_region_id
+
+        # 粗-精两级候选区域择优重同步
+        self._last_probe_all_step = self._step_counter
+        self._resync_probe_count += 1
+        candidate_rids = self._rank_regions_coarse(norm_res.frame_bgr)
         best_rid = self._active_region_id
         best_res = None
         best_score = -1.0
-        for rid, vp in self._region_pipelines.items():
+        for rid in candidate_rids:
+            vp = self._region_pipelines[rid]
             cand_res = vp.process_frame(pkt)
             cand_trusted = (
                 cand_res.pose.coord is not None
@@ -345,6 +439,8 @@ class OpenWorldVideoLearner:
         *,
         video_source: str = '<memory_frames>',
         total_video_frames: Optional[int] = None,
+        expected_sampled_frames: Optional[int] = None,
+        progress_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         export_json_path: Optional[str | Path] = None,
         terrain_json_path: Optional[str | Path] = None,
     ) -> VideoLearningReport:
@@ -376,6 +472,7 @@ class OpenWorldVideoLearner:
         sighting_streak_count: int = 0
         sighting_reported_for_streak: bool = False
         base_now = time.time()
+        next_progress_pct = 10
 
         for idx, (ts_sec, frame_bgr) in enumerate(frames, start=1):
             sampled += 1
@@ -490,6 +587,22 @@ class OpenWorldVideoLearner:
                 sighting_streak_count = 0
                 sighting_reported_for_streak = False
 
+            if progress_callback is not None and expected_sampled_frames and expected_sampled_frames > 0:
+                pct = int((sampled * 100) / expected_sampled_frames)
+                if pct >= next_progress_pct:
+                    while next_progress_pct <= pct:
+                        next_progress_pct += 10
+                    progress_callback({
+                        'video_source': str(video_source),
+                        'percent': min(100, pct),
+                        'sampled_frames': sampled,
+                        'expected_sampled_frames': int(expected_sampled_frames),
+                        'localized_frames': localized,
+                        'localization_ratio': round(localized / float(max(1, sampled)), 4),
+                        'contact_pickups_confirmed': contact_pickups_confirmed,
+                        'elapsed_sec': round(time.perf_counter() - t0, 2),
+                    })
+
         saved_terrain_str: Optional[str] = None
         if terrain_json_path is not None:
             tp = Path(terrain_json_path)
@@ -559,6 +672,7 @@ class OpenWorldVideoLearner:
         *,
         export_json_path: Optional[str | Path] = None,
         terrain_json_path: Optional[str | Path] = None,
+        progress_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> VideoLearningReport:
         """读取本地视频文件按 sample_fps 抽帧并执行大世界视觉学习。"""
         vpath = Path(video_path)
@@ -579,12 +693,15 @@ class OpenWorldVideoLearner:
             total_frames = 0
             sampled_list: List[Tuple[float, np.ndarray]] = []
             while True:
-                ok, frame = cap.read()
-                if not ok or frame is None:
-                    break
                 if total_frames % stride == 0:
+                    ok, frame = cap.read()
+                    if not ok or frame is None:
+                        break
                     ts_sec = total_frames / native_fps
                     sampled_list.append((ts_sec, frame))
+                else:
+                    if not cap.grab():
+                        break
                 total_frames += 1
         finally:
             cap.release()
@@ -593,6 +710,8 @@ class OpenWorldVideoLearner:
             sampled_list,
             video_source=str(vpath),
             total_video_frames=total_frames,
+            expected_sampled_frames=len(sampled_list),
+            progress_callback=progress_callback,
             export_json_path=export_json_path,
             terrain_json_path=terrain_json_path,
         )
@@ -603,6 +722,7 @@ class OpenWorldVideoLearner:
         *,
         export_json_path: Optional[str | Path] = None,
         terrain_json_path: Optional[str | Path] = None,
+        progress_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> MultiVideoLearningReport:
         """按顺序连续学习多集跑图视频，持续累积 ROAD 走廊并跨视频空间聚类去重。"""
         t0 = time.perf_counter()
@@ -618,6 +738,7 @@ class OpenWorldVideoLearner:
                 vp,
                 export_json_path=None,
                 terrain_json_path=None,
+                progress_callback=progress_callback,
             )
             per_reports.append(rep)
 

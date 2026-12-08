@@ -161,7 +161,11 @@
     - 实测真机小地图圆心为 `(90.0, 82.0), r≈50.7`（较原硬编码 `(90.0, 60.0), r=53` 存在 `+22 px` 纵向偏移），`MinimapPreprocessor(auto_detect_circle=True)` 已自动对齐；
     - 实测校准暖金白四芒星光球 HSV（`H∈[1,18], S∈[24,66], V∈[210,255]`）并启用 `ContactPickupTracker` 后，无 `F` 提示触碰吸收事件检出 **`324` 次**（修复前 `0` 次）；
     - 如实记录定位瓶颈：两集录像实际区域为心愿原野/花焰群岛（蜗牛农场/落石谷/迷雾森林/纪念山地等），而当前 `maps/wishfield/_map-frame.png` 实为星海总览底图，导致有效定位帧仅 `21/6199`（`0.34%`），后续补充对应区域底图后即可全图精确定位。
-- **AST 纯度与全量回归**：`core/` + `start_nav.py` + `tools/{learn_from_video,build_region_map,extract_map_from_video,capture_region_map}.py` 违规导入为 **0**；P6-01~P6-05 共 18 项单测通过，全仓库全量 **370 项单测全部通过**（`OK (skipped=13)`）。
+- **AST 纯度与全量回归**：`core/` + `start_nav.py` + `tools/{learn_from_video,build_region_map,extract_map_from_video,capture_region_map}.py` 违规导入为 **0**；P6-01~P6-07 共 22 项单测通过，全仓库全量 **374 项单测全部通过**（`OK (skipped=13)`）。
+- **P6-07 鼠标左键拖拽抓图、跨区学习提速与多区域主程序验证（2026-12-08）**：
+  - **鼠标平滑拖拽 + 实时 MAD 自检**：`Win32MouseDriver.drag_norm` + `tools/capture_region_map.py` 在中央安全区平滑拖拽（默认 `--drag-ratio 0.38`），全 Mock 验证 `LEFTDOWN -> MOVE(>=18) -> LEFTUP` 配对、拖拽中途失焦即时松开零粘滞、重复帧（`MAD=0.0 < 1.5`）触发 `pan_effective=False` 告警与差异帧（`MAD>20`）判定 `pan_effective=True`。
+  - **跨区学习失锁节流与粗-精加速**：`OpenWorldVideoLearner` 新增 `lost_resync_interval=5` 节流与降采样粗筛 Top-1 区域，单测验证连续 20 帧 `LOST` 仅触发 `4` 次跨区全扫（减少 `80%` 冗余全图匹配）；`tools/learn_from_video.py` 默认 `--sample-fps 2.0` 并每 10% 向 stderr 输出进度/定位率/触碰数。
+  - **多区域自动注册与干跑锁定实测**：`AutonomousCollectorApp` 自动扫描 `maps/` 注册全部有效区域（`firework_isles`、`miraland`、`star_sea`、`wishfield`），实跑 `python start_nav.py --dry-run --goal starlight_pursuit=3 --db data/nav.db --max-ticks 15` 自动切换至 `star_sea` 并成功锁定采集 `star_sea:starlight_pursuit:03f53d0c4c`（`collections_succeeded=1`，彻底消除 `NO_REACHABLE_TARGETS`）。
 - **P6-05 轨道 A/B 与下集触碰吸收根因实测（2026-12-08）**：
   - **轨道 A（离线教程视频大地图帧提取）**：`tools/extract_map_from_video.py` 通过 `tests/images/map.png`（`True`）与 `tests/images/world.png`（`False`）真图门禁校验；实扫 `videos/` 下两集录像（`_上.mp4` `631` 抽样帧 + `_下.mp4` `610` 抽样帧，共 `1241` 帧，并以左下角金色缩放滑条与左上角「地图」标题双重独立复核）确认均为 **`0` 帧大地图界面**（UP 主剪辑版视频已剪除开图/切换传送点过程），未伪造任何底图。
   - **轨道 B（实机受控大地图自动抓图）**：`tools/capture_region_map.py` 绑定 `GameWindowLocator` + `Win32BitBltCapture` + `SafeInputExecutor` + `SafetyGuard(F12/End)`，全 Mock 单测验证无窗口、失焦、非大地图界面、F12 急停均 `0` 物理键鼠事件安全退出，2×2 蛇形抓图零粘滞；当前本机检测 `GameWindowLocator.locate()` 返回未运行游戏窗口（`found=false`）。

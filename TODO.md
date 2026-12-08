@@ -117,6 +117,9 @@
 - [x] **P6-05：视频大地图帧离线提取、实机受控大地图自动抓图与下集触碰吸收根因排查**
   - 交付：`.gitignore`（新增 `maps/raw/`）、`tools/extract_map_from_video.py`、`tools/capture_region_map.py`、`tests/test_p6_05_map_acquisition.py`
   - 验收：AST 零禁用依赖；`is_full_map_screen` 通过合成测试与真实 `tests/images/{map,world}.png` 精度校验；轨道 A 扫描两集教程录像（1241 帧，含左下角滑条与左上角「地图」标题双重复核）确认均为 `0` 帧大地图画面；轨道 B 全 Mock 校验无窗口/失焦/非大地图/F12 急停零物理输入与 2×2 网格零粘滞；实测查明下集 `contact_pickups_confirmed=0` 纯因 `localized_frames==0`（无位姿过滤下检出 `572` 帧光球 / `184` 次触碰触发）；3 项新单测 + 367 项既有单测（全量 370 项）全部通过。
+- [x] **P6-07：鼠标左键拖拽抓图升级、跨区视频学习提速与主程序多区域加载打通**
+  - 交付：`core/input_ctrl/mouse.py`、`tools/capture_region_map.py`、`core/vision/video_learner.py`、`tools/learn_from_video.py`、`core/app.py`、`start_nav.py`、`tests/test_p6_07_drag_capture_and_multiregion_runtime.py`
+  - 验收：AST 零禁用依赖；鼠标左键中央安全区平滑插值拖拽（`drag_norm`）、中途急停/失焦零粘滞、实时 MAD 位移校验（`MAD < 1.5` 告警 `pan_effective=False`）；连续 20 帧 `LOST` 跨区全图重同步准确节流至 4 次 + 粗-精两级候选筛选 + 10% 周期 stderr 进度日志；`AutonomousCollectorApp` / `start_nav.py` 自动扫描注册 `maps/` 全部有效区域并自动切换至目标材料节点最多区域（真实 `data/nav.db` 干跑成功锁定采集 `star_sea:starlight_pursuit`）；4 项新单测 + 370 项既有单测（全量 374 项）全部通过。
 
 ---
 

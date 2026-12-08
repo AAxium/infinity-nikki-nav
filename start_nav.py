@@ -114,15 +114,26 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         '--sample-fps',
         type=float,
-        default=5.0,
-        help='配合 --learn-video 使用：视频抽帧帧率，默认 5.0 FPS',
+        default=2.0,
+        help='配合 --learn-video 使用：视频抽帧帧率，默认 2.0 FPS',
     )
     parser.add_argument(
         '--learn-only',
         action='store_true',
         help='配合 --learn-video 使用：完成视频学习并输出报告后直接退出',
     )
-    parser.add_argument('--region', type=str, default='wishfield', help='默认区域 ID（默认 wishfield）')
+    parser.add_argument(
+        '--region',
+        type=str,
+        default='',
+        help='可选：显式指定活动区域 ID（默认留空，自动选择目标材料节点最多的区域）',
+    )
+    parser.add_argument(
+        '--maps-root',
+        type=str,
+        default='maps',
+        help='多区域底图根目录（启动时自动扫描注册全部有效区域，默认 maps）',
+    )
     parser.add_argument(
         '--regions',
         type=str,
@@ -155,13 +166,23 @@ def main(argv: Optional[List[str]] = None) -> int:
         Path(args.control_inbox) if args.control_inbox else (None if dry_run else Path('cache/nav_control_inbox.json'))
     )
     learned_json = Path(args.learned_json) if args.learned_json else None
+    preferred_mats: tuple[str, ...] = ()
+    if not args.learn_only:
+        try:
+            preferred_mats = tuple(parse_goal_spec(args.goal).keys())
+        except ValueError:
+            preferred_mats = ()
 
+    explicit_region = str(args.region or '').strip()
     cfg = AppRuntimeConfig(
         db_path=db_path,
         map_dir=Path(args.map_dir),
+        maps_root=Path(args.maps_root) if args.maps_root else None,
         profiles_path=Path(args.profiles) if args.profiles else None,
         learned_world_json=learned_json,
-        region_id=args.region,
+        region_id=explicit_region or 'wishfield',
+        auto_select_region=(not explicit_region),
+        preferred_materials=preferred_mats,
         telemetry_path=telemetry_path,
         control_inbox_path=inbox_path,
         dry_run=dry_run,
@@ -196,7 +217,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 import cv2
                 import numpy as np
 
-                active_reg = app._region_registry.get_region(args.region)
+                active_rid = app.active_region_id
+                active_reg = app._region_registry.get_region(active_rid)
                 map_img = None
                 if active_reg.base_map_path and Path(active_reg.base_map_path).is_file():
                     map_img = cv2.imdecode(np.fromfile(active_reg.base_map_path, dtype=np.uint8), cv2.IMREAD_COLOR)
@@ -205,17 +227,17 @@ def main(argv: Optional[List[str]] = None) -> int:
                 vision = app._vision_pipeline or VisionPipeline(
                     region_map=map_img,
                     transform=MapCoordinateTransform(
-                        region_id=args.region,
+                        region_id=active_rid,
                         origin_px=(-float(active_reg.bounds.min_x), -float(active_reg.bounds.min_y)),
                     ),
                 )
                 learner = OpenWorldVideoLearner(
                     resource_manager=app.resource_manager,
-                    terrain_map=app._terrain_maps[args.region],
+                    terrain_map=app._terrain_maps[active_rid],
                     detector=app._detector,
                     vision_pipeline=vision,
                     config=VideoLearningConfig(
-                        region_id=args.region,
+                        region_id=active_rid,
                         sample_fps=float(args.sample_fps),
                         target_materials=mats,
                     ),

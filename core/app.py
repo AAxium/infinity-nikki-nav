@@ -93,11 +93,14 @@ class AppRuntimeConfig:
 
     db_path: Path = Path('data/nav.db')
     map_dir: Path = Path('maps/wishfield')
+    maps_root: Optional[Path] = Path('maps')
     routes_seed_dir: Optional[Path] = None
     profiles_path: Optional[Path] = Path('configs/collectible_profiles.json')
     learned_world_json: Optional[Path] = Path('data/learned_world.json')
     terrain_json_path: Optional[Path] = None
     region_id: str = 'wishfield'
+    auto_select_region: bool = False
+    preferred_materials: Tuple[str, ...] = ()
     window_title_keywords: Tuple[str, ...] = ('无限暖暖', '暖暖')
     telemetry_path: Optional[Path] = Path('cache/nav_runtime_telemetry.json')
     control_inbox_path: Optional[Path] = Path('cache/nav_control_inbox.json')
@@ -304,6 +307,7 @@ class AutonomousCollectorApp:
 
         self._dry_run_bus: Optional[_DryRunInputBus] = None
         self._dry_run_sim: Optional[_DryRunKinematicSim] = None
+        self._active_region_id: str = str(self._config.region_id or 'wishfield')
         self._seed_stats: Dict[str, Any] = {}
         self._processed_cmd_ids: Set[str] = set()
         self._last_snapshot: Optional[TaskTelemetrySnapshot] = None
@@ -353,47 +357,116 @@ class AutonomousCollectorApp:
     def seed_stats(self) -> Dict[str, Any]:
         return dict(self._seed_stats)
 
+    @property
+    def active_region_id(self) -> str:
+        return self._active_region_id
+
+    @property
+    def region_registry(self) -> RegionRegistry:
+        if self._region_registry is None:
+            raise RuntimeError('AutonomousCollectorApp 尚未初始化，请先调用 initialize()')
+        return self._region_registry
+
+    def _register_dir_region(
+        self,
+        registry: RegionRegistry,
+        waypoint_graphs: Dict[str, WaypointGraph],
+        rid: str,
+        rdir: Path,
+        *,
+        set_active: bool = False,
+    ) -> bool:
+        manifest_path = rdir / '_manifest.json'
+        if not manifest_path.is_file():
+            return False
+        stations_path = rdir / '_stations.json'
+        region = RegionRegistry.from_legacy_manifest(manifest_path, region_id=rid)
+        registry.register_region(region, set_active=set_active)
+        if stations_path.is_file():
+            waypoint_graphs[rid] = WaypointGraph.from_legacy_stations(stations_path, region=region)
+        else:
+            waypoint_graphs[rid] = WaypointGraph()
+        return True
+
+    def _pick_best_region(
+        self,
+        rm: ResourceManager,
+        registry: RegionRegistry,
+        preferred_materials: Optional[Tuple[str, ...]] = None,
+    ) -> str:
+        all_nodes = rm.query_nodes(region_id=None)
+        registered_ids = {r.region_id for r in registry.list_regions()}
+        mats = {m for m in (preferred_materials or ()) if m}
+        counts: Dict[str, int] = {}
+        for n in all_nodes:
+            if n.region_id not in registered_ids:
+                continue
+            if mats and n.material_type not in mats:
+                continue
+            counts[n.region_id] = counts.get(n.region_id, 0) + 1
+        if not counts and mats:
+            for n in all_nodes:
+                if n.region_id in registered_ids:
+                    counts[n.region_id] = counts.get(n.region_id, 0) + 1
+        if counts:
+            # 按节点数降序、区域名升序确定性选择
+            return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+        if self._config.region_id and self._config.region_id in registered_ids:
+            return self._config.region_id
+        return registry.list_regions()[0].region_id
+
     def _load_region_and_seeds(self, rm: ResourceManager) -> Tuple[RegionRegistry, Dict[str, TerrainMap], Dict[str, WaypointGraph]]:
         map_dir = Path(self._config.map_dir)
-        manifest_path = map_dir / '_manifest.json'
-        stations_path = map_dir / '_stations.json'
         registry = RegionRegistry()
         waypoint_graphs: Dict[str, WaypointGraph] = {}
+        default_rid = str(self._config.region_id or 'wishfield')
 
-        if manifest_path.is_file():
-            region = RegionRegistry.from_legacy_manifest(manifest_path, region_id=self._config.region_id)
-            registry.register_region(region, set_active=True)
-            if stations_path.is_file():
-                wg = WaypointGraph.from_legacy_stations(stations_path, region=region)
-            else:
-                wg = WaypointGraph()
-            waypoint_graphs[self._config.region_id] = wg
-        else:
+        # 1. 优先注册显式指定的 map_dir / default_rid（确保 --map-dir 指向自定义目录时不被 maps_root 覆盖）
+        if not self._register_dir_region(registry, waypoint_graphs, default_rid, map_dir, set_active=True):
             region = RegionDescriptor(
-                region_id=self._config.region_id,
-                name=self._config.region_id,
+                region_id=default_rid,
+                name=default_rid,
                 base_map_path='',
                 image_size=(200, 200),
                 bounds=WorldBounds(0.0, 0.0, 200.0, 200.0),
                 transform=CoordinateTransform.from_linear(1.0, 1.0, 0.0, 0.0),
             )
             registry.register_region(region, set_active=True)
-            waypoint_graphs[self._config.region_id] = WaypointGraph()
+            waypoint_graphs[default_rid] = WaypointGraph()
+
+        # 2. 自动扫描 maps_root 下全部包含 _map-frame.png 与 _manifest.json 的其余有效区域
+        registered_ids = {r.region_id for r in registry.list_regions()}
+        if self._config.maps_root is not None:
+            mroot = Path(self._config.maps_root)
+            if mroot.is_dir():
+                for child in sorted(mroot.iterdir(), key=lambda p: p.name):
+                    if not child.is_dir() or child.name == 'raw' or child.name in registered_ids:
+                        continue
+                    if (child / '_map-frame.png').is_file() and (child / '_manifest.json').is_file():
+                        self._register_dir_region(
+                            registry,
+                            waypoint_graphs,
+                            child.name,
+                            child,
+                            set_active=False,
+                        )
+                        registered_ids.add(child.name)
 
         # 若调用方显式传入了临时测试夹具 routes_seed_dir，则兼容提取其去序种子（默认 None，生产环境绝不依赖 routes/）
         if (
-            not rm.query_nodes(region_id=self._config.region_id)
+            not rm.query_nodes(region_id=default_rid)
             and self._config.routes_seed_dir is not None
             and (Path(self._config.routes_seed_dir) / '_manifest.json').is_file()
         ):
             from tools.migrate_legacy_routes import extract_legacy_seed
 
-            extracted = extract_legacy_seed(self._config.routes_seed_dir, region_id=self._config.region_id)
+            extracted = extract_legacy_seed(self._config.routes_seed_dir, region_id=default_rid)
             now_ts = time.time()
             for node in extracted['resources']:
                 rm.upsert_node(node, now_ts=now_ts)
             self._seed_stats = dict(extracted['stats'])
             self._seed_stats['seeded_into_db'] = len(extracted['resources'])
+            self._active_region_id = default_rid
             terrain_maps_compat: Dict[str, TerrainMap] = {}
             for reg in extracted['region_registry'].list_regions():
                 terrain_maps_compat[reg.region_id] = TerrainMap.create_passable_default(
@@ -401,12 +474,12 @@ class AutonomousCollectorApp:
                     cell_size_world=self._config.cell_size_world,
                     default_terrain=TerrainType.ROAD,
                 )
-            return extracted['region_registry'], terrain_maps_compat, {self._config.region_id: extracted['waypoint_graph']}
+            return extracted['region_registry'], terrain_maps_compat, {default_rid: extracted['waypoint_graph']}
 
-        # 若数据库为空且存在视频学习导出的 learned_world.json，则自动导入已学习的资源点
+        # 若数据库为空且存在视频学习导出的 learned_world.json，则按各自 region_id 全量导入多区域资源点
         loaded_from_learned = 0
-        existing_nodes = rm.query_nodes(region_id=self._config.region_id)
-        if not existing_nodes and self._config.learned_world_json is not None:
+        existing_all_nodes = rm.query_nodes(region_id=None)
+        if not existing_all_nodes and self._config.learned_world_json is not None:
             lpath = Path(self._config.learned_world_json)
             if lpath.is_file():
                 try:
@@ -417,12 +490,13 @@ class AutonomousCollectorApp:
                         for item in items:
                             if not isinstance(item, dict):
                                 continue
+                            node_rid = str(item.get('region_id') or default_rid)
                             rm.upsert_node(
                                 ResourceNode(
                                     node_id=str(item['node_id']),
                                     material_type=str(item['material_type']),
                                     coord=WorldCoord(
-                                        region_id=str(item.get('region_id') or self._config.region_id),
+                                        region_id=node_rid,
                                         x=float(item['x']),
                                         y=float(item['y']),
                                     ),
@@ -436,18 +510,33 @@ class AutonomousCollectorApp:
                 except Exception:
                     pass
 
-        total_db_nodes = len(rm.query_nodes(region_id=self._config.region_id))
+        # 3. 决定活动区域：显式 --region 优先，auto_select_region / 空 / 'auto' 自动选择目标材料节点最多的区域
+        if self._config.auto_select_region or not self._config.region_id or self._config.region_id == 'auto':
+            active_rid = self._pick_best_region(rm, registry, self._config.preferred_materials)
+        else:
+            active_rid = default_rid
+        self._active_region_id = active_rid
+        registry.set_active_region(active_rid)
+
+        all_db_nodes = rm.query_nodes(region_id=None)
+        total_db_nodes = len(all_db_nodes)
+        active_db_nodes = len(rm.query_nodes(region_id=active_rid))
+        seeded_region_ids = {n.region_id for n in all_db_nodes}
         self._seed_stats = {
-            'regions_count': len(registry.list_regions()),
-            'waypoints_count': len(waypoint_graphs[self._config.region_id]),
+            'regions_count': len(seeded_region_ids) if seeded_region_ids else 1,
+            'registered_regions_count': len(registry.list_regions()),
+            'registered_regions': sorted(r.region_id for r in registry.list_regions()),
+            'active_region_id': active_rid,
+            'waypoints_count': len(waypoint_graphs.get(active_rid, WaypointGraph())),
             'loaded_from_learned_json': loaded_from_learned,
             'db_resource_nodes': total_db_nodes,
+            'active_region_resource_nodes': active_db_nodes,
         }
 
         terrain_maps: Dict[str, TerrainMap] = {}
         for reg in registry.list_regions():
             if (
-                reg.region_id == self._config.region_id
+                reg.region_id == active_rid
                 and self._config.terrain_json_path is not None
                 and Path(self._config.terrain_json_path).is_file()
             ):
@@ -513,7 +602,7 @@ class AutonomousCollectorApp:
         self._planner = DynamicPlanner(
             region_registry=self._region_registry,
             terrain_maps=self._terrain_maps,
-            waypoint_graph=self._waypoint_graphs.get(self._config.region_id),
+            waypoint_graph=self._waypoint_graphs.get(self._active_region_id),
             resource_manager=self._resource_manager,
             db=self._db,
             replan_config=ReplanConfig(off_route_threshold_world=12.0, off_route_cooldown_sec=1.0),
@@ -557,17 +646,17 @@ class AutonomousCollectorApp:
         # 5. 视觉定位管线或 dry-run 运动学仿真源
         pose_provider = None
         if self._config.dry_run:
-            nodes = self._resource_manager.query_available_nodes(region_id=self._config.region_id)
+            nodes = self._resource_manager.query_available_nodes(region_id=self._active_region_id)
             if nodes:
                 start_x = float(nodes[0].coord.x) - 12.0
                 start_y = float(nodes[0].coord.y)
             else:
-                active_reg = self._region_registry.get_region(self._config.region_id)
+                active_reg = self._region_registry.get_region(self._active_region_id)
                 start_x = (active_reg.bounds.min_x + active_reg.bounds.max_x) * 0.5
                 start_y = (active_reg.bounds.min_y + active_reg.bounds.max_y) * 0.5
             assert self._dry_run_bus is not None
             self._dry_run_sim = _DryRunKinematicSim(
-                region_id=self._config.region_id,
+                region_id=self._active_region_id,
                 x=start_x,
                 y=start_y,
                 keyboard=self._keyboard,
@@ -583,7 +672,7 @@ class AutonomousCollectorApp:
                     title_pat = re.compile(escaped)
             self._window_locator = GameWindowLocator(title_pattern=title_pat, ensure_dpi_aware=True)
             self._capturer = Win32BitBltCapture(locator=self._window_locator)
-            active_reg = self._region_registry.get_region(self._config.region_id)
+            active_reg = self._region_registry.get_region(self._active_region_id)
             map_img = None
             if active_reg.base_map_path and Path(active_reg.base_map_path).is_file():
                 map_img = cv2.imdecode(np.fromfile(active_reg.base_map_path, dtype=np.uint8), cv2.IMREAD_COLOR)
@@ -592,7 +681,7 @@ class AutonomousCollectorApp:
             self._vision_pipeline = VisionPipeline(
                 region_map=map_img,
                 transform=MapCoordinateTransform(
-                    region_id=self._config.region_id,
+                    region_id=self._active_region_id,
                     origin_px=(-float(active_reg.bounds.min_x), -float(active_reg.bounds.min_y)),
                 ),
             )

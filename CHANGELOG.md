@@ -1,5 +1,13 @@
 # 变更日志（CHANGELOG）
 
+## [P6-07] 2026-12 — 鼠标左键拖拽抓图升级、跨区视频学习提速与主程序多区域加载打通
+
+### 新增与增强
+- `core/input_ctrl/mouse.py`、`tools/capture_region_map.py`：新增 `mouse_down` / `mouse_up` / `drag_norm`（纯 Win32 `SendInput` 平滑插值拖拽，`try/finally` 保证中途急停或失焦零粘滞）；将大地图平移由 `WASD` 升级为中央安全区鼠标左键拖拽（支持 `--grid 2x2`/`3x3`、`--drag-ratio 0.38`），每步实时计算相邻画面 MAD 并在 `MAD < 1.5` 时标记 `pan_effective=False` 与明确告警。
+- `core/vision/video_learner.py`、`tools/learn_from_video.py`：新增连续 `LOST` 跨区重同步节流（`lost_resync_interval=5`）、多区域降采样缩略图粗-精两级筛选加速、`cap.grab()` 跳帧优化、每 10% 抽帧 stderr 进度日志，并将 `learn_from_video.py` 默认抽帧率调整为 `--sample-fps 2.0`。
+- `core/app.py`、`start_nav.py`：`AutonomousCollectorApp` 启动时优先注册显式 `map_dir` 并自动扫描 `maps/` 下全部有效区域注册进 `RegionRegistry`；全量导入 `learned_world.json` 多区域节点；`start_nav.py` 新增可选 `--region`（默认留空自动选择目标材料节点最多的区域），彻底解决跨区干跑 `NO_REACHABLE_TARGETS`。
+- `tests/test_p6_07_drag_capture_and_multiregion_runtime.py`：4 项单测（AST 零禁用依赖门禁、鼠标左键平滑拖拽+MAD自检+失焦零粘滞、连续 20 帧 `LOST` 节流至 4 次、多区域自动注册与 `star_sea` 干跑锁定）；全量 374 项单测 100% 通过。
+
 ## [P6-05] 2026-12 — 视频大地图帧离线提取、实机受控大地图自动抓图与下集触碰吸收根因排查
 
 ### 新增与增强

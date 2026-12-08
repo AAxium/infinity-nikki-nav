@@ -1,6 +1,6 @@
 # 项目当前状态（PROJECT_STATUS）
 
-- **当前阶段**：`P6-05 已完成（离线视频大地图帧提取 tools/extract_map_from_video.py 与实机受控大地图抓图 tools/capture_region_map.py 全部就绪；两集教程视频经双重特征复核确认 0 帧大地图界面且当前游戏未运行，已查明下集 contact_pickups_confirmed=0 根因，待实机打开大地图一键抓图并建图后重跑跨区域学习）`
+- **当前阶段**：`P6-07 已完成（鼠标左键平滑拖拽抓图 + 实时 MAD 位移自检、跨区视频学习失锁节流与粗-精两级提速 + 10% 周期进度日志、主程序多区域自动扫描加载与自动活动区域切换全部验收通过）`
 - **子任务进度**：
   - `P0`（`P0-01` / `P0-02` / `P0-03`）：**已审批通过** → [docs/p0/](./docs/p0/)
   - `P1`（`P1-01` ~ `P1-05` + `P1-VERIFY`）：**已正式验收签收**（34/34 P1 单测通过；多场景离线基准定位成功率 `100.0%`、平均位置误差 `0.367 px`、平均朝向误差 `0.065°`、安全停车率 `100.0%`）
@@ -8,7 +8,7 @@
   - `P3`（`P3-01` ~ `P3-04` + `P3-VERIFY`）：**已正式验收签收**（17/17 P3 单测通过；多材料 L1+L2 规划均值 `1.339 ms`、资源效率 `0.2434` 产出/秒、传送省时 `78.0%`、7 类重规划 `100.0%`、滞回 0 震荡）
   - `P4`（`P4-01` ~ `P4-04` + `P4-VERIFY`）：**已正式验收签收**（17/17 P4 单测通过；路径到达率 `100.0%`、异常恢复 `100.0%`、安全释放率 `100.0%`、开图限流 `1` 次、单步均值 `0.0396 ms`）
   - `P5`（`P5-01` ~ `P5-04`）：**已完成离线全链路开发与基准验收**（16/16 P5 单测通过；十项核心指标离线 10/10 填充完整；端到端采集成功率 `100.0%`（6/6）、任务模拟总耗时 `13.1 s` / CPU `916.41 ms`、急停全键释放率 `100.0%`）
-  - `P6-01` ~ `P6-04`：历史固定路线彻底清理、多集视频连续学习、光流越界修复、任意分辨率自适应、小地图圆环定心/多尺度匹配、触碰吸收采集、`maps/star_sea/` 归档、`tools/build_region_map.py` 拼接与跨区域自动切换（15/15 单测通过）。
-  - `P6-05`（轨道 A 离线视频大地图帧提取 `tools/extract_map_from_video.py` + 轨道 B 实机受控大地图抓图 `tools/capture_region_map.py` + 下集触碰吸收归零根因排查）：**已完成（3/3 新单测通过；真实 `map.png=True` / `world.png=False` 精准校验通过；确认当前两集教程视频含 `0` 帧大地图界面且游戏未运行，已查明下集 `572` 帧检测到光球、`184` 次裸触碰触发、归零纯因 `localized_frames==0` 安全门控）**
-- **基线代码状态**：`core/`、`start_nav.py` 及全部独立工具对 `ok` / `pynput` / `PySide6` / `shiboken6` 零依赖；全量 370 项单测通过（`OK (skipped=13)`）。
-- **当前阻塞项**：当前两集剪辑版教程视频未包含大地图打开画面且本机游戏未启动，待用户启动游戏按 `M` 键打开大地图后运行 `tools/capture_region_map.py` 抓取心愿原野（`miraland`）与花焰群岛（`firework_isles`）切片，再依次执行 `tools/build_region_map.py` 与 `tools/learn_from_video.py --regions miraland,firework_isles,star_sea`。
+  - `P6-01` ~ `P6-05`：历史固定路线彻底清理、多集视频连续学习、光流越界修复、任意分辨率自适应、小地图圆环定心/多尺度匹配、触碰吸收采集、`maps/star_sea/` 归档、`tools/build_region_map.py` 拼接、离线视频大地图帧提取与实机受控大地图抓图（18/18 单测通过）。
+  - `P6-07`（鼠标左键平滑拖拽抓图 `drag_norm` + 实时 MAD 位移自检、`OpenWorldVideoLearner` 失锁节流 `lost_resync_interval` + 粗-精两级多区域重同步加速 + 10% 周期进度日志、`AutonomousCollectorApp` / `start_nav.py` 多区域自动扫描加载与自动活动区域切换）：**已完成（4/4 新单测通过；真实 `data/nav.db` `start_nav.py --dry-run` 自动切换至 `star_sea` 并锁定采集 `starlight_pursuit`，彻底消除 `NO_REACHABLE_TARGETS`）**
+- **基线代码状态**：`core/`、`start_nav.py` 及全部独立工具对 `ok` / `pynput` / `PySide6` / `shiboken6` 零依赖；全量 374 项单测通过（`OK (skipped=13)`）。
+- **当前下一步**：管理员终端运行升级后的鼠标左键拖拽版 `tools/capture_region_map.py` 重新抓取覆盖全图的心愿原野/花焰群岛切片（由 MAD 实时确认平移生效），拼接后以提速版 `tools/learn_from_video.py --sample-fps 2.0` 完成全图多区域学习。

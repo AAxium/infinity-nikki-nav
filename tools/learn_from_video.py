@@ -96,7 +96,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default='',
         help='可选：导出更新后的可通行走廊 TerrainMap JSON 路径',
     )
-    parser.add_argument('--sample-fps', type=float, default=5.0, help='视频抽帧帧率，默认 5.0 FPS')
+    parser.add_argument('--sample-fps', type=float, default=2.0, help='视频抽帧帧率，默认 2.0 FPS')
+    parser.add_argument('--lost-resync-interval', type=int, default=5, help='连续 LOST 时跨区重同步节流间隔帧数，默认 5')
     parser.add_argument('--merge-radius', type=float, default=4.0, help='空间聚类去重半径，默认 4.0')
     parser.add_argument('--cell-size', type=float, default=10.0, help='地形网格分辨率，默认 10.0')
     return parser
@@ -202,6 +203,18 @@ def run_learn_from_video_cli(argv: Optional[List[str]] = None) -> int:
     export_json = Path(args.export_json) if args.export_json else None
     terrain_json = Path(args.terrain_json) if args.terrain_json else None
 
+    def _stderr_progress(info: dict) -> None:
+        vname = Path(str(info.get('video_source', ''))).name
+        print(
+            f"[learn_from_video] {vname} {info['percent']}% "
+            f"({info['sampled_frames']}/{info['expected_sampled_frames']}) "
+            f"elapsed={info['elapsed_sec']:.1f}s "
+            f"loc={info['localization_ratio']*100:.1f}% "
+            f"contact_pickups={info['contact_pickups_confirmed']}",
+            file=sys.stderr,
+            flush=True,
+        )
+
     with NavDatabase(db_path) as db:
         rm = ResourceManager(db)
         learner = OpenWorldVideoLearner(
@@ -216,6 +229,7 @@ def run_learn_from_video_cli(argv: Optional[List[str]] = None) -> int:
                 sample_fps=float(args.sample_fps),
                 target_materials=materials,
                 merge_radius=float(args.merge_radius),
+                lost_resync_interval=max(1, int(args.lost_resync_interval)),
             ),
         )
         if len(video_paths) == 1 and not args.videos and not args.video_dir:
@@ -223,12 +237,14 @@ def run_learn_from_video_cli(argv: Optional[List[str]] = None) -> int:
                 video_paths[0],
                 export_json_path=export_json,
                 terrain_json_path=terrain_json,
+                progress_callback=_stderr_progress,
             )
         else:
             report = learner.learn_from_videos(
                 video_paths,
                 export_json_path=export_json,
                 terrain_json_path=terrain_json,
+                progress_callback=_stderr_progress,
             )
 
     print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))

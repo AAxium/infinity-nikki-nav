@@ -135,6 +135,62 @@ class Win32MouseDriver:
         )
         return abs_x, abs_y
 
+    def mouse_down(self, button: str = 'left') -> int:
+        """发送鼠标按键按下事件（仅使用 Win32 SendInput）。"""
+        btn = str(button).strip().lower()
+        flag = MOUSEEVENTF_RIGHTDOWN if btn == 'right' else MOUSEEVENTF_LEFTDOWN
+        return self._dispatch(MOUSEINPUT(dx=0, dy=0, mouseData=0, dwFlags=flag, time=0, dwExtraInfo=0))
+
+    def mouse_up(self, button: str = 'left') -> int:
+        """发送鼠标按键松开事件（仅使用 Win32 SendInput）。"""
+        btn = str(button).strip().lower()
+        flag = MOUSEEVENTF_RIGHTUP if btn == 'right' else MOUSEEVENTF_LEFTUP
+        return self._dispatch(MOUSEINPUT(dx=0, dy=0, mouseData=0, dwFlags=flag, time=0, dwExtraInfo=0))
+
+    def drag_norm(
+        self,
+        start_norm: Tuple[float, float],
+        end_norm: Tuple[float, float],
+        client_rect: Tuple[int, int, int, int],
+        *,
+        button: str = 'left',
+        steps: int = 16,
+        step_delay_sec: float = 0.015,
+        ref_size: Tuple[int, int] = (NORM_WIDTH, NORM_HEIGHT),
+        abort_check: Optional[Callable[[], bool]] = None,
+    ) -> bool:
+        """在客户区归一化坐标系内执行平滑插值鼠标拖拽；任意中断均保证松开按键零粘滞。
+
+        返回 True 表示完整完成拖拽，False 表示中途被 abort_check 拦截并安全松开按键。
+        """
+        sx0, sy0 = self.norm_to_screen(start_norm[0], start_norm[1], client_rect, ref_size=ref_size)
+        sx1, sy1 = self.norm_to_screen(end_norm[0], end_norm[1], client_rect, ref_size=ref_size)
+        n_steps = max(2, int(steps))
+        delay = max(0.0, float(step_delay_sec))
+
+        if abort_check is not None and abort_check():
+            return False
+
+        self.move_absolute_screen(sx0, sy0)
+        if delay > 0.0:
+            self._sleep(delay)
+        self.mouse_down(button=button)
+        completed = True
+        try:
+            for i in range(1, n_steps + 1):
+                if abort_check is not None and abort_check():
+                    completed = False
+                    break
+                t = i / float(n_steps)
+                cx = int(round(sx0 + (sx1 - sx0) * t))
+                cy = int(round(sy0 + (sy1 - sy0) * t))
+                self.move_absolute_screen(cx, cy)
+                if delay > 0.0:
+                    self._sleep(delay)
+        finally:
+            self.mouse_up(button=button)
+        return completed
+
     def click_at_norm(
         self,
         norm_x: float,
@@ -147,13 +203,8 @@ class Win32MouseDriver:
         """将参考归一化坐标（默认 960x540，支持任意画幅 ref_size）映射至游戏客户区并执行点击。"""
         sx, sy = self.norm_to_screen(norm_x, norm_y, client_rect, ref_size=ref_size)
         self.move_absolute_screen(sx, sy)
-        btn = str(button).strip().lower()
-        if btn == 'right':
-            down_flag, up_flag = MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP
-        else:
-            down_flag, up_flag = MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP
-        self._dispatch(MOUSEINPUT(dx=0, dy=0, mouseData=0, dwFlags=down_flag, time=0, dwExtraInfo=0))
+        self.mouse_down(button=button)
         if hold_sec > 0.0:
             self._sleep(float(hold_sec))
-        self._dispatch(MOUSEINPUT(dx=0, dy=0, mouseData=0, dwFlags=up_flag, time=0, dwExtraInfo=0))
+        self.mouse_up(button=button)
         return sx, sy
