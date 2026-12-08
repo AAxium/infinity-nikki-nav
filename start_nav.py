@@ -123,6 +123,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help='配合 --learn-video 使用：完成视频学习并输出报告后直接退出',
     )
     parser.add_argument('--region', type=str, default='wishfield', help='默认区域 ID（默认 wishfield）')
+    parser.add_argument(
+        '--regions',
+        type=str,
+        default='',
+        help='可选：多区域候选列表（如 miraland,firework_isles,star_sea）',
+    )
     parser.add_argument('--max-ticks', type=int, default=0, help='最大运行步数（0 表示不限制，dry-run 默认 200）')
     parser.add_argument('--max-duration', type=float, default=1800.0, help='最大运行时长（秒）')
     parser.add_argument('--dt', type=float, default=0.1, help='单步时间步长（秒）')

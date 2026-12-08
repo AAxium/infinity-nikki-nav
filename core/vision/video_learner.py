@@ -73,6 +73,11 @@ class VideoLearningConfig:
     sighting_min_confidence: float = 0.65
     min_prompt_frames: int = 1
     confirm_absent_frames: int = 1
+    auto_detect_circle: bool = True
+    multiscale_enabled: bool = True
+    default_minimap_center: Tuple[float, float] = (90.1, 82.0)
+    default_minimap_radius: int = 51
+    region_switch_lost_frames: int = 3
 
 
 @dataclass(frozen=True)
@@ -94,6 +99,7 @@ class VideoLearningReport:
     terrain_json_path: Optional[str] = None
     learned_node_ids: List[str] = field(default_factory=list)
     contact_pickups_confirmed: int = 0
+    regions_detected: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -101,6 +107,7 @@ class VideoLearningReport:
             'generated_at': datetime.now().isoformat(timespec='seconds'),
             'video_source': self.video_source,
             'region_id': self.region_id,
+            'regions_detected': list(self.regions_detected),
             'total_video_frames': int(self.total_video_frames),
             'sampled_frames': int(self.sampled_frames),
             'localized_frames': int(self.localized_frames),
@@ -139,12 +146,14 @@ class MultiVideoLearningReport:
     terrain_json_path: Optional[str] = None
     per_video_reports: List[VideoLearningReport] = field(default_factory=list)
     total_contact_pickups_confirmed: int = 0
+    regions_detected: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             'schema_version': 'multi_video_learning_v1',
             'generated_at': datetime.now().isoformat(timespec='seconds'),
             'region_id': self.region_id,
+            'regions_detected': list(self.regions_detected),
             'video_count': int(self.video_count),
             'video_sources': list(self.video_sources),
             'total_video_frames': int(self.total_video_frames),
@@ -176,10 +185,12 @@ class OpenWorldVideoLearner:
         *,
         vision_pipeline: Optional[VisionPipeline] = None,
         pose_provider: Optional[PoseProviderFn] = None,
+        region_pipelines: Optional[Dict[str, VisionPipeline]] = None,
+        region_terrains: Optional[Dict[str, TerrainMap]] = None,
         config: Optional[VideoLearningConfig] = None,
     ) -> None:
-        if vision_pipeline is None and pose_provider is None:
-            raise ValueError('vision_pipeline 与 pose_provider 至少需提供其一')
+        if vision_pipeline is None and pose_provider is None and not region_pipelines:
+            raise ValueError('vision_pipeline、pose_provider 或 region_pipelines 至少需提供其一')
         self._rm = resource_manager
         self._terrain = terrain_map
         self._detector = detector
@@ -188,10 +199,27 @@ class OpenWorldVideoLearner:
         self._config = config or VideoLearningConfig()
         self._normalizer = FrameNormalizer()
 
-    def _localize(self, frame_bgr: np.ndarray, frame_idx: int, ts_sec: float) -> Tuple[PoseEstimate, LocalizationDecision]:
+        self._region_pipelines: Dict[str, VisionPipeline] = dict(region_pipelines or {})
+        if self._vision is not None and self._config.region_id not in self._region_pipelines:
+            self._region_pipelines[self._config.region_id] = self._vision
+        self._region_terrains: Dict[str, TerrainMap] = dict(region_terrains or {})
+        if self._config.region_id not in self._region_terrains:
+            self._region_terrains[self._config.region_id] = self._terrain
+
+        self._active_region_id: str = (
+            self._config.region_id
+            if self._config.region_id in self._region_pipelines or not self._region_pipelines
+            else next(iter(self._region_pipelines.keys()))
+        )
+        self._consecutive_lost: int = 0
+        self._has_locked_once: bool = False
+
+    def _localize(self, frame_bgr: np.ndarray, frame_idx: int, ts_sec: float) -> Tuple[PoseEstimate, LocalizationDecision, str]:
         if self._pose_provider is not None:
-            return self._pose_provider(frame_bgr, ts_sec)
-        assert self._vision is not None
+            pose, dec = self._pose_provider(frame_bgr, ts_sec)
+            rid = pose.coord.region_id if pose.coord is not None else self._active_region_id
+            return pose, dec, rid
+
         norm_res = self._normalizer.normalize(frame_bgr)
         h, w = frame_bgr.shape[:2]
         pkt = FramePacket(
@@ -203,8 +231,57 @@ class OpenWorldVideoLearner:
             client_rect=(0, 0, w, h),
             is_foreground=True,
         )
-        res = self._vision.process_frame(pkt)
-        return res.pose, res.decision
+
+        # 单区域直通
+        if len(self._region_pipelines) <= 1:
+            vp = self._region_pipelines[self._active_region_id]
+            res = vp.process_frame(pkt)
+            return res.pose, res.decision, self._active_region_id
+
+        # 多区域模式：冷启动或连续 LOST 达阈值时遍历候选区域底图择优切换
+        need_probe_all = (not self._has_locked_once) or (
+            self._consecutive_lost >= max(1, int(self._config.region_switch_lost_frames))
+        )
+        if not need_probe_all:
+            active_vp = self._region_pipelines[self._active_region_id]
+            res = active_vp.process_frame(pkt)
+            trusted = (
+                res.pose.coord is not None
+                and res.pose.confidence_level in (ConfidenceLevel.HIGH, ConfidenceLevel.MEDIUM)
+                and res.decision.is_pose_trusted
+            )
+            if trusted:
+                self._consecutive_lost = 0
+                return res.pose, res.decision, self._active_region_id
+            self._consecutive_lost += 1
+            if self._consecutive_lost < max(1, int(self._config.region_switch_lost_frames)):
+                return res.pose, res.decision, self._active_region_id
+
+        # 全候选区域择优重同步
+        best_rid = self._active_region_id
+        best_res = None
+        best_score = -1.0
+        for rid, vp in self._region_pipelines.items():
+            cand_res = vp.process_frame(pkt)
+            cand_trusted = (
+                cand_res.pose.coord is not None
+                and cand_res.pose.confidence_level in (ConfidenceLevel.HIGH, ConfidenceLevel.MEDIUM)
+                and cand_res.decision.is_pose_trusted
+            )
+            cand_score = float(cand_res.pose.score) if cand_trusted else -1.0
+            if best_res is None or cand_score > best_score:
+                best_score = cand_score
+                best_res = cand_res
+                best_rid = rid
+
+        assert best_res is not None
+        if best_score >= 0.0:
+            self._active_region_id = best_rid
+            self._has_locked_once = True
+            self._consecutive_lost = 0
+        else:
+            self._consecutive_lost += 1
+        return best_res.pose, best_res.decision, self._active_region_id
 
     def _project_world_offset(
         self,
@@ -227,32 +304,40 @@ class OpenWorldVideoLearner:
             coord_space=coord.coord_space,
         )
 
-    def _mark_corridor_road(self, prev_coord: Optional[WorldCoord], cur_coord: WorldCoord, learned_cells: Set[Tuple[int, int]]) -> None:
-        cur_cell = self._terrain.world_to_grid(cur_coord)
-        if not self._terrain.in_bounds(cur_cell[0], cur_cell[1]):
+    def _mark_corridor_road(
+        self,
+        prev_coord: Optional[WorldCoord],
+        cur_coord: WorldCoord,
+        learned_cells: Set[Tuple[str, int, int]],
+    ) -> None:
+        tmap = self._region_terrains.get(cur_coord.region_id, self._terrain)
+        if cur_coord.region_id != tmap.region_id:
             return
-        if prev_coord is None:
-            self._terrain.set_cell_terrain(cur_cell[0], cur_cell[1], TerrainType.ROAD)
-            learned_cells.add(cur_cell)
+        cur_cell = tmap.world_to_grid(cur_coord)
+        if not tmap.in_bounds(cur_cell[0], cur_cell[1]):
+            return
+        if prev_coord is None or prev_coord.region_id != cur_coord.region_id:
+            tmap.set_cell_terrain(cur_cell[0], cur_cell[1], TerrainType.ROAD)
+            learned_cells.add((cur_coord.region_id, cur_cell[0], cur_cell[1]))
             return
 
         dist = math.hypot(cur_coord.x - prev_coord.x, cur_coord.y - prev_coord.y)
         if dist > self._config.max_step_jump_world:
             # 异常跳变/传送：仅记录当前格，不连线污染中间障碍
-            self._terrain.set_cell_terrain(cur_cell[0], cur_cell[1], TerrainType.ROAD)
-            learned_cells.add(cur_cell)
+            tmap.set_cell_terrain(cur_cell[0], cur_cell[1], TerrainType.ROAD)
+            learned_cells.add((cur_coord.region_id, cur_cell[0], cur_cell[1]))
             return
 
-        steps = max(1, int(math.ceil(dist / max(0.5, self._terrain.cell_size_world * 0.5))))
+        steps = max(1, int(math.ceil(dist / max(0.5, tmap.cell_size_world * 0.5))))
         for i in range(steps + 1):
             t = i / float(steps)
             wx = prev_coord.x + (cur_coord.x - prev_coord.x) * t
             wy = prev_coord.y + (cur_coord.y - prev_coord.y) * t
             wc = WorldCoord(region_id=cur_coord.region_id, x=wx, y=wy)
-            cell = self._terrain.world_to_grid(wc)
-            if self._terrain.in_bounds(cell[0], cell[1]):
-                self._terrain.set_cell_terrain(cell[0], cell[1], TerrainType.ROAD)
-                learned_cells.add(cell)
+            cell = tmap.world_to_grid(wc)
+            if tmap.in_bounds(cell[0], cell[1]):
+                tmap.set_cell_terrain(cell[0], cell[1], TerrainType.ROAD)
+                learned_cells.add((cur_coord.region_id, cell[0], cell[1]))
 
     def learn_from_frames(
         self,
@@ -281,8 +366,9 @@ class OpenWorldVideoLearner:
         pickup_confirmed = 0
         contact_pickups_confirmed = 0
         sighting_discoveries = 0
-        learned_cells: Set[Tuple[int, int]] = set()
+        learned_cells: Set[Tuple[str, int, int]] = set()
         learned_node_ids: Set[str] = set()
+        regions_detected: Set[str] = set()
 
         prev_coord: Optional[WorldCoord] = None
         last_trusted_pose: Optional[PoseEstimate] = None
@@ -293,7 +379,7 @@ class OpenWorldVideoLearner:
 
         for idx, (ts_sec, frame_bgr) in enumerate(frames, start=1):
             sampled += 1
-            pose, decision = self._localize(frame_bgr, idx, ts_sec)
+            pose, decision, active_rid = self._localize(frame_bgr, idx, ts_sec)
             trusted = (
                 pose.coord is not None
                 and pose.confidence_level in (ConfidenceLevel.HIGH, ConfidenceLevel.MEDIUM)
@@ -301,6 +387,7 @@ class OpenWorldVideoLearner:
             )
             if trusted and pose.coord is not None:
                 localized += 1
+                regions_detected.add(pose.coord.region_id)
                 self._mark_corridor_road(prev_coord, pose.coord, learned_cells)
                 prev_coord = pose.coord
                 last_trusted_pose = pose
@@ -417,10 +504,13 @@ class OpenWorldVideoLearner:
         if export_json_path is not None:
             ep = Path(export_json_path)
             ep.parent.mkdir(parents=True, exist_ok=True)
-            nodes = self._rm.query_nodes(region_id=self._config.region_id)
+            nodes = self._rm.query_nodes(
+                region_id=None if len(self._region_pipelines) > 1 else self._config.region_id
+            )
             export_payload = {
                 'schema_version': 'learned_world_v1',
                 'region_id': self._config.region_id,
+                'regions_detected': sorted(regions_detected) or [self._config.region_id],
                 'video_source': video_source,
                 'learned_road_cells': len(learned_cells),
                 'resources': [
@@ -460,6 +550,7 @@ class OpenWorldVideoLearner:
             terrain_json_path=saved_terrain_str,
             learned_node_ids=sorted(learned_node_ids),
             contact_pickups_confirmed=contact_pickups_confirmed,
+            regions_detected=sorted(regions_detected),
         )
 
     def learn_from_video(
@@ -516,8 +607,9 @@ class OpenWorldVideoLearner:
         """按顺序连续学习多集跑图视频，持续累积 ROAD 走廊并跨视频空间聚类去重。"""
         t0 = time.perf_counter()
         resolved_paths = [Path(p) for p in video_paths]
+        query_rid = None if len(self._region_pipelines) > 1 else self._config.region_id
         existing_before_ids = {
-            n.node_id for n in self._rm.query_nodes(region_id=self._config.region_id)
+            n.node_id for n in self._rm.query_nodes(region_id=query_rid)
         }
 
         per_reports: List[VideoLearningReport] = []
@@ -529,7 +621,7 @@ class OpenWorldVideoLearner:
             )
             per_reports.append(rep)
 
-        after_nodes = self._rm.query_nodes(region_id=self._config.region_id)
+        after_nodes = self._rm.query_nodes(region_id=query_rid)
         after_ids = {n.node_id for n in after_nodes}
         new_nodes_count = len(after_ids - existing_before_ids)
 
@@ -541,7 +633,11 @@ class OpenWorldVideoLearner:
         total_sightings = sum(r.sighting_discoveries for r in per_reports)
         total_observations = total_pickups + total_contact_pickups + total_sightings
         merged_duplicates = max(0, total_observations - new_nodes_count)
-        cumulative_road_cells = int(np.sum(self._terrain.terrain_grid == int(TerrainType.ROAD)))
+        cumulative_road_cells = sum(
+            int(np.sum(tmap.terrain_grid == int(TerrainType.ROAD)))
+            for tmap in self._region_terrains.values()
+        )
+        all_regions_detected = sorted({rid for r in per_reports for rid in r.regions_detected})
         overall_loc_ratio = (total_localized / float(total_sampled)) if total_sampled > 0 else 0.0
 
         saved_terrain_str: Optional[str] = None
@@ -600,4 +696,5 @@ class OpenWorldVideoLearner:
             terrain_json_path=saved_terrain_str,
             per_video_reports=per_reports,
             total_contact_pickups_confirmed=total_contact_pickups,
+            regions_detected=all_regions_detected,
         )

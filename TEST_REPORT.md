@@ -161,4 +161,4 @@
     - 实测真机小地图圆心为 `(90.0, 82.0), r≈50.7`（较原硬编码 `(90.0, 60.0), r=53` 存在 `+22 px` 纵向偏移），`MinimapPreprocessor(auto_detect_circle=True)` 已自动对齐；
     - 实测校准暖金白四芒星光球 HSV（`H∈[1,18], S∈[24,66], V∈[210,255]`）并启用 `ContactPickupTracker` 后，无 `F` 提示触碰吸收事件检出 **`324` 次**（修复前 `0` 次）；
     - 如实记录定位瓶颈：两集录像实际区域为心愿原野/花焰群岛（蜗牛农场/落石谷/迷雾森林/纪念山地等），而当前 `maps/wishfield/_map-frame.png` 实为星海总览底图，导致有效定位帧仅 `21/6199`（`0.34%`），后续补充对应区域底图后即可全图精确定位。
-- **AST 纯度与全量回归**：`core/` + `start_nav.py` + `tools/learn_from_video.py` 违规导入为 **0**；P6-01~P6-03 共 11 项单测通过，全仓库全量 **363 项单测全部通过**（`OK (skipped=13)`，`31.852s`）。
+- **AST 纯度与全量回归**：`core/` + `start_nav.py` + `tools/{learn_from_video,build_region_map}.py` 违规导入为 **0**；P6-01~P6-04 共 15 项单测通过（含 `maps/star_sea/` 归档、3 张大地图带 UI 重叠截图自动裁边拼接、`miraland -> firework_isles` 跨区域视频自动切换与分区域落库），全仓库全量 **367 项单测全部通过**（`OK (skipped=13)`）。

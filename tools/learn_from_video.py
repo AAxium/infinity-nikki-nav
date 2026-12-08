@@ -58,7 +58,19 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default='starlight_pursuit,stardust,starlight_crystal',
         help='逗号分隔的目标材料类型，默认 starlight_pursuit,stardust,starlight_crystal',
     )
-    parser.add_argument('--region', type=str, default='wishfield', help='区域 ID，默认 wishfield')
+    parser.add_argument('--region', type=str, default='wishfield', help='默认主区域 ID，默认 wishfield')
+    parser.add_argument(
+        '--regions',
+        type=str,
+        default='',
+        help='逗号分隔的多区域候选列表（如 miraland,firework_isles,star_sea），启用跨区域自动切换',
+    )
+    parser.add_argument(
+        '--maps-root',
+        type=str,
+        default='maps',
+        help='多区域底图根目录（配合 --regions 使用，默认 maps）',
+    )
     parser.add_argument(
         '--map-dir',
         type=str,
@@ -132,37 +144,56 @@ def run_learn_from_video_cli(argv: Optional[List[str]] = None) -> int:
         parser.error('请通过 --video、--videos 或 --video-dir 指定至少一个视频源')
 
     materials = tuple(m.strip() for m in args.materials.split(',') if m.strip())
-    map_dir = Path(args.map_dir)
-    manifest_path = map_dir / '_manifest.json'
-    if not manifest_path.is_file():
-        raise FileNotFoundError(f'缺少底图清单文件: {manifest_path}')
-
-    region = RegionRegistry.from_legacy_manifest(manifest_path, region_id=args.region)
-    map_img = None
-    if region.base_map_path and Path(region.base_map_path).is_file():
-        map_img = cv2.imdecode(np.fromfile(region.base_map_path, dtype=np.uint8), cv2.IMREAD_COLOR)
-    if map_img is None:
-        fallback_png = map_dir / '_map-frame.png'
-        if fallback_png.is_file():
-            map_img = cv2.imdecode(np.fromfile(str(fallback_png), dtype=np.uint8), cv2.IMREAD_COLOR)
-    if map_img is None:
-        map_img = np.zeros((256, 256, 3), dtype=np.uint8)
-
-    terrain = TerrainMap.create_passable_default(
-        region,
-        cell_size_world=float(args.cell_size),
-        default_terrain=TerrainType.FLAT_GRASS,
-    )
     detector = CollectibleDetector.from_profiles_json(Path(args.profiles))
-    vision = VisionPipeline(
-        region_map=map_img,
-        transform=MapCoordinateTransform(
-            region_id=args.region,
-            origin_px=(-float(region.bounds.min_x), -float(region.bounds.min_y)),
-        ),
-        minimap_config=MinimapConfig(auto_detect_circle=True),
-        locator_config=LocatorConfig(multiscale_enabled=True),
-    )
+    mm_cfg = MinimapConfig(center_norm=(90.1, 82.0), radius_px=51, auto_detect_circle=True)
+    loc_cfg = LocatorConfig(multiscale_enabled=True)
+
+    def _load_single_region(rid: str, rdir: Path):
+        mpath = rdir / '_manifest.json'
+        if not mpath.is_file():
+            raise FileNotFoundError(f'缺少底图清单文件: {mpath}')
+        reg = RegionRegistry.from_legacy_manifest(mpath, region_id=rid)
+        mimg = None
+        if reg.base_map_path and Path(reg.base_map_path).is_file():
+            mimg = cv2.imdecode(np.fromfile(reg.base_map_path, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if mimg is None and (rdir / '_map-frame.png').is_file():
+            mimg = cv2.imdecode(np.fromfile(str(rdir / '_map-frame.png'), dtype=np.uint8), cv2.IMREAD_COLOR)
+        if mimg is None:
+            mimg = np.zeros((256, 256, 3), dtype=np.uint8)
+        tmap = TerrainMap.create_passable_default(
+            reg, cell_size_world=float(args.cell_size), default_terrain=TerrainType.FLAT_GRASS
+        )
+        vp = VisionPipeline(
+            region_map=mimg,
+            transform=MapCoordinateTransform(
+                region_id=rid,
+                origin_px=(-float(reg.bounds.min_x), -float(reg.bounds.min_y)),
+            ),
+            minimap_config=mm_cfg,
+            locator_config=loc_cfg,
+        )
+        return tmap, vp
+
+    region_pipelines = {}
+    region_terrains = {}
+    if args.regions:
+        maps_root = Path(args.maps_root)
+        for rid in (r.strip() for r in args.regions.split(',') if r.strip()):
+            rdir = maps_root / rid
+            if (rdir / '_manifest.json').is_file():
+                tmap, vp = _load_single_region(rid, rdir)
+                region_terrains[rid] = tmap
+                region_pipelines[rid] = vp
+        if not region_pipelines:
+            raise FileNotFoundError(f'在 {maps_root} 下未找到任何有效区域底图: {args.regions}')
+        primary_rid = next(iter(region_pipelines.keys()))
+        terrain = region_terrains[primary_rid]
+        vision = region_pipelines[primary_rid]
+    else:
+        primary_rid = args.region
+        terrain, vision = _load_single_region(primary_rid, Path(args.map_dir))
+        region_terrains[primary_rid] = terrain
+        region_pipelines[primary_rid] = vision
 
     db_path = Path(args.db)
     if str(db_path) != ':memory:':
@@ -178,8 +209,10 @@ def run_learn_from_video_cli(argv: Optional[List[str]] = None) -> int:
             terrain_map=terrain,
             detector=detector,
             vision_pipeline=vision,
+            region_pipelines=region_pipelines,
+            region_terrains=region_terrains,
             config=VideoLearningConfig(
-                region_id=args.region,
+                region_id=primary_rid,
                 sample_fps=float(args.sample_fps),
                 target_materials=materials,
                 merge_radius=float(args.merge_radius),

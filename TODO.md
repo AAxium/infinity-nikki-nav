@@ -110,7 +110,10 @@
   - 验收：`.gitignore` 忽略 `videos/` 与视频后缀；`starlight_pursuit` 视觉特征加载与 `F` 提示消失兜底归类通过；两集连续视频学习保留双段 `ROAD` 走廊、交界重叠点自动去重合并并累计观测计数；`P6-02-FIX` 修复光流掩膜边界越界 Bug；4 项新单测 + 355 项既有单测（全量 359 项）全部通过。
 - [x] **P6-03：任意分辨率自适应、小地图圆环自动定心/多尺度匹配与无 `F` 提示触碰吸收采集**
   - 交付：`core/vision/frame_normalizer.py`、`core/vision/{minimap_preprocess.py,minimap_locator.py,collectible_detector.py,video_learner.py,__init__.py}`、`core/input_ctrl/mouse.py`、`configs/collectible_profiles.json`、`tests/test_p6_03_arbitrary_resolution_and_contact_pickup.py`
-  - 验收：AST 零禁用依赖；960×540 直通零退化，16:10/21:9/4:3 与信箱黑边自动裁剪；小地图 `+22px` Y 偏移圆环自动定心与 `0.70x` 多尺度重同步通过；校准「星光的追寻」真实四芒星暖金白 HSV 并实现 `ContactPickupTracker` 无 `F` 提示触碰吸收（真机两集录像实跑触发 324 次触碰吸收）；全量 363 项单测通过；真机诊断明确现有 `_map-frame.png` 为星海底图、与心愿原野/花焰群岛录像区域不同。
+  - 验收：AST 零禁用依赖；960×540 直通零退化，16:10/21:9/4:3 与信箱黑边自动裁剪；小地图 `+22px` Y 偏移圆环自动定心与 `0.70x` 多尺度重同步通过；校准「星光的追寻」真实四芒星暖金白 HSV 并实现 `ContactPickupTracker` 无 `F` 提示触碰吸收（真机两集录像实跑触发 324 次触碰吸收）；全量 363 项单测通过。
+- [x] **P6-04：多区域地图归档、大地图截图自动拼接导入与跨区域视频学习**
+  - 交付：`maps/star_sea/{_map-frame.png,_manifest.json,_stations.json}`、`tools/build_region_map.py`、`core/vision/video_learner.py`、`tools/learn_from_video.py`、`start_nav.py`、`tests/test_p6_04_multiregion_map_builder.py`
+  - 验收：AST 零禁用依赖；`maps/star_sea/` 归档就位并保留 `maps/wishfield/` 软兼容；`tools/build_region_map.py` 自动裁除大地图 UI 侧边栏并无缝拼接 3 张重叠截图输出 `_map-frame.png` + `_manifest.json` + `_stations.json`；`OpenWorldVideoLearner` 多区域自动切换（`miraland -> firework_isles`）与分区域落库/走廊记录全部通过；4 项新单测 + 363 项既有单测（全量 367 项）全部通过。
 
 ---
 

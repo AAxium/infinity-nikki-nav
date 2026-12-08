@@ -1,5 +1,13 @@
 # 变更日志（CHANGELOG）
 
+## [P6-04] 2026-12 — 多区域地图归档、大地图截图自动裁边拼接与跨区域视频学习
+
+### 新增与增强
+- `maps/star_sea/`：将星海底图资产（`_map-frame.png` / `_manifest.json` / `_stations.json`）规范归档至 `maps/star_sea/`，并保留 `maps/wishfield/` 软回退兼容。
+- `tools/build_region_map.py`：实现大地图全屏截图自动裁除左右/上下 UI 栏（`crop_map_ui`）与多张重叠截图 ORB 平移估计 + 相位相关回退羽化无缝拼接工具（`stitch_region_map_images` / `build_region_map`），自动生成 `_map-frame.png`、`_manifest.json` 与 `_stations.json` 模板。
+- `core/vision/video_learner.py`、`tools/learn_from_video.py`、`start_nav.py`：新增 `region_pipelines` / `region_terrains` 多区域自动重同步择优切换机制与 `--regions` / `--maps-root` 参数，默认对齐实测小地图圆心 `(90.1, 82.0), r=51` 并启用多尺度匹配，支持同一集视频跨海切换区域并分别落库与累积各自 `ROAD` 走廊。
+- `tests/test_p6_04_multiregion_map_builder.py`：4 项单测（AST 零依赖、`maps/star_sea/` 归档、3 张带 UI 重叠大地图截图自动拼接、`miraland -> firework_isles` 跨区域自动切换归属）。
+
 ## [P6-03] 2026-12 — 任意分辨率自适应、小地图圆环定心/多尺度匹配与无 F 提示触碰吸收采集
 
 ### 新增与增强
