@@ -147,7 +147,11 @@ def run_learn_from_video_cli(argv: Optional[List[str]] = None) -> int:
     materials = tuple(m.strip() for m in args.materials.split(',') if m.strip())
     detector = CollectibleDetector.from_profiles_json(Path(args.profiles))
     mm_cfg = MinimapConfig(center_norm=(90.1, 82.0), radius_px=51, auto_detect_circle=True)
-    loc_cfg = LocatorConfig(multiscale_enabled=True)
+    loc_cfg = LocatorConfig(
+        multiscale_enabled=True,
+        multiscale_factors=(0.20, 0.26, 0.34, 0.45, 0.60, 0.80, 1.0, 1.20),
+        min_multiscale_tpl_px=18,
+    )
 
     def _load_single_region(rid: str, rdir: Path):
         mpath = rdir / '_manifest.json'

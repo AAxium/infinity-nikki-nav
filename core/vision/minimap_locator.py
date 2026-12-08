@@ -194,6 +194,7 @@ class MinimapLocator:
         self._map_coarse: Optional[np.ndarray] = None
 
         self._prev_patch: Optional[MinimapPatch] = None
+        self._locked_scale: float = 1.0
         self._consecutive_misses: int = 0
         self._frames_since_resync: int = 999
         self._total_frames: int = 0
@@ -204,6 +205,7 @@ class MinimapLocator:
         """清空全部跟踪与滤波状态（跨区域或重开任务时调用）。"""
         self._filter.reset()
         self._prev_patch = None
+        self._locked_scale = 1.0
         self._consecutive_misses = 0
         self._frames_since_resync = 999
 
@@ -229,10 +231,20 @@ class MinimapLocator:
         center_x: float,
         center_y: float,
         search_radius: int,
+        scale: Optional[float] = None,
     ) -> Tuple[Optional[float], Optional[float], float]:
-        """在 (center_x, center_y) 周围 search_radius 像素内执行掩膜模板匹配。"""
-        tpl = patch.crop_gray
-        mask = patch.terrain_mask
+        """在 (center_x, center_y) 周围 search_radius 像素内执行掩膜模板匹配（支持锁定多尺度跟踪）。"""
+        sc = float(self._locked_scale if scale is None else scale)
+        if abs(sc - 1.0) > 1e-3:
+            tw_s = int(round(patch.crop_gray.shape[1] * sc))
+            th_s = int(round(patch.crop_gray.shape[0] * sc))
+            if tw_s < self.config.min_multiscale_tpl_px or th_s < self.config.min_multiscale_tpl_px:
+                return None, None, 0.0
+            tpl = cv2.resize(patch.crop_gray, (tw_s, th_s), interpolation=cv2.INTER_AREA)
+            mask = cv2.resize(patch.terrain_mask, (tw_s, th_s), interpolation=cv2.INTER_NEAREST)
+        else:
+            tpl = patch.crop_gray
+            mask = patch.terrain_mask
         th, tw = tpl.shape[:2]
         half_w = tw / 2.0
         half_h = th / 2.0
@@ -314,10 +326,11 @@ class MinimapLocator:
                             c = np.array([r - 0.5, r - 0.5, 1.0], dtype=np.float64)
                             mapped = M @ c
                             vx, vy, vscore = self._local_template_match(
-                                patch, float(mapped[0]), float(mapped[1]), search_radius=8
+                                patch, float(mapped[0]), float(mapped[1]), search_radius=8, scale=1.0
                             )
                             if vx is not None and vscore >= cfg.resync_min_verify_score:
                                 best_x, best_y, best_score, inlier_ratio = vx, vy, vscore, ir
+                                self._locked_scale = 1.0
 
         # B2. 特征稀疏时的 0.5x 粗搜索 + 全分辨率精配准兜底
         if best_x is None:
@@ -339,17 +352,19 @@ class MinimapLocator:
                         cand_x = (float(max_loc[0]) + tw_c / 2.0) / sc
                         cand_y = (float(max_loc[1]) + th_c / 2.0) / sc
                         vx, vy, vscore = self._local_template_match(
-                            patch, cand_x, cand_y, search_radius=12
+                            patch, cand_x, cand_y, search_radius=12, scale=1.0
                         )
                         if vx is not None and vscore >= cfg.resync_min_verify_score:
                             best_x, best_y, best_score = vx, vy, vscore
+                            self._locked_scale = 1.0
                 except cv2.error:
                     pass
 
-        # B3. 可选多尺度模板匹配兜底（适配不同小地图缩放倍率，带最小模板尺寸门禁防退化）
+        # B3. 可选多尺度模板匹配兜底（适配不同小地图缩放倍率，带最小模板尺寸门禁防退化，并锁定尺度供连续 Tracking 复用）
         if best_x is None and cfg.multiscale_enabled:
             ms_best_v = -1.0
             ms_best_xy: Optional[Tuple[float, float]] = None
+            ms_best_scale: float = 1.0
             ph, pw = patch.crop_gray.shape[:2]
             for factor in cfg.multiscale_factors:
                 tw = int(round(pw * float(factor)))
@@ -367,10 +382,12 @@ class MinimapLocator:
                     if np.isfinite(max_v) and float(max_v) > ms_best_v:
                         ms_best_v = float(max_v)
                         ms_best_xy = (float(max_loc[0]) + tw / 2.0, float(max_loc[1]) + th / 2.0)
+                        ms_best_scale = float(factor)
                 except cv2.error:
                     continue
             if ms_best_xy is not None and ms_best_v >= cfg.resync_min_verify_score:
                 best_x, best_y, best_score = ms_best_xy[0], ms_best_xy[1], ms_best_v
+                self._locked_scale = ms_best_scale
 
         return best_x, best_y, best_score, inlier_ratio
 
@@ -434,8 +451,9 @@ class MinimapLocator:
                 step_dist = math.hypot(obs_dx, obs_dy)
                 max_allowed_step = max(cfg.max_step_px, cfg.max_speed_px_per_sec * dt + 6.0)
 
+                inv_scale = 1.0 / max(0.10, float(self._locked_scale))
                 motion_ok, motion_res = self.motion_estimator.check_displacement_consistency(
-                    obs_dx, obs_dy, motion, max_residual_px=cfg.motion_residual_max_px
+                    obs_dx * inv_scale, obs_dy * inv_scale, motion, max_residual_px=cfg.motion_residual_max_px
                 )
                 step_ok = step_dist <= max_allowed_step
 
