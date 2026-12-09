@@ -149,8 +149,8 @@ def run_learn_from_video_cli(argv: Optional[List[str]] = None) -> int:
     mm_cfg = MinimapConfig(center_norm=(90.1, 82.0), radius_px=51, auto_detect_circle=True)
     loc_cfg = LocatorConfig(
         multiscale_enabled=True,
-        multiscale_factors=(0.20, 0.26, 0.34, 0.45, 0.60, 0.80, 1.0, 1.20),
-        min_multiscale_tpl_px=18,
+        multiscale_factors=(0.14, 0.16, 0.20, 0.26, 0.34, 0.48, 0.70, 1.0),
+        min_multiscale_tpl_px=14,
     )
 
     def _load_single_region(rid: str, rdir: Path):

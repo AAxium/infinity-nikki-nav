@@ -82,6 +82,9 @@ class VideoLearningConfig:
     lost_resync_interval: int = 5
     coarse_resync_enabled: bool = True
     coarse_scale: float = 0.25
+    coarse_scale_factors: Tuple[float, ...] = (0.16, 0.22, 0.32, 0.50, 0.80)
+    coarse_top_k: int = 2
+    coarse_min_tpl_px: int = 14
 
 
 @dataclass(frozen=True)
@@ -220,60 +223,83 @@ class OpenWorldVideoLearner:
         self._step_counter: int = 0
         self._last_probe_all_step: int = -10**9
         self._resync_probe_count: int = 0
-        self._coarse_maps: Dict[str, np.ndarray] = self._build_coarse_region_maps()
+        self._coarse_maps: Dict[str, Tuple[np.ndarray, float]] = self._build_coarse_region_maps()
 
     @property
     def resync_probe_count(self) -> int:
         """累计执行的跨区域全图重同步探测次数（用于验证失锁节流效果）。"""
         return int(self._resync_probe_count)
 
-    def _build_coarse_region_maps(self) -> Dict[str, np.ndarray]:
-        """为多区域大图预构建降采样灰度缩略图，供粗-精两级重同步快速筛选 Top-1 候选区域。"""
-        coarse: Dict[str, np.ndarray] = {}
+    def _build_coarse_region_maps(self) -> Dict[str, Tuple[np.ndarray, float]]:
+        """为多区域底图按尺寸自适应预构建粗筛图：<=1280px 全景图保持 1.0x，更大底图降采样至 0.5x。"""
+        coarse: Dict[str, Tuple[np.ndarray, float]] = {}
         if not self._config.coarse_resync_enabled or len(self._region_pipelines) <= 1:
             return coarse
-        scale = max(0.10, min(0.50, float(self._config.coarse_scale)))
         for rid, vp in self._region_pipelines.items():
             loc = getattr(vp, 'locator', None) or getattr(vp, '_locator', None)
-            rmap = getattr(loc, '_map_gray', None) if loc is not None else None
-            if rmap is None and loc is not None:
-                rmap = getattr(loc, 'region_map_gray', None)
-            if isinstance(rmap, np.ndarray) and rmap.ndim == 2 and min(rmap.shape[:2]) >= 320:
-                cw = max(64, int(round(rmap.shape[1] * scale)))
-                ch = max(64, int(round(rmap.shape[0] * scale)))
-                coarse[rid] = cv2.resize(rmap, (cw, ch), interpolation=cv2.INTER_AREA)
+            rmap = None
+            if loc is not None:
+                for attr in ('map_gray', '_map_gray', 'region_map_gray'):
+                    cand = getattr(loc, attr, None)
+                    if isinstance(cand, np.ndarray) and cand.ndim == 2:
+                        rmap = cand
+                        break
+            if rmap is not None and min(rmap.shape[:2]) >= 120:
+                if max(rmap.shape[:2]) <= 1280:
+                    coarse[rid] = (rmap, 1.0)
+                else:
+                    sc = 0.5
+                    cw = max(64, int(round(rmap.shape[1] * sc)))
+                    ch = max(64, int(round(rmap.shape[0] * sc)))
+                    coarse[rid] = (cv2.resize(rmap, (cw, ch), interpolation=cv2.INTER_AREA), sc)
         return coarse
 
     def _rank_regions_coarse(self, norm_bgr: np.ndarray) -> List[str]:
-        """在降采样缩略图上快速评估全部候选区域，返回按粗匹配得分降序排列的候选区域列表。"""
+        """多尺度异构底图粗筛：同时覆盖低倍率全景底图与常规倍率底图，返回 Top-K 候选区域。"""
         if len(self._coarse_maps) < len(self._region_pipelines) or len(self._coarse_maps) <= 1:
             return list(self._region_pipelines.keys())
-        scale = max(0.10, min(0.50, float(self._config.coarse_scale)))
         cx, cy = self._config.default_minimap_center
         r = max(20, int(self._config.default_minimap_radius))
         h, w = norm_bgr.shape[:2]
-        x0 = max(0, int(round(cx - r * 0.72)))
-        y0 = max(0, int(round(cy - r * 0.72)))
-        x1 = min(w, int(round(cx + r * 0.72)))
-        y1 = min(h, int(round(cy + r * 0.72)))
+        x0 = max(0, int(round(cx - r * 0.90)))
+        y0 = max(0, int(round(cy - r * 0.90)))
+        x1 = min(w, int(round(cx + r * 0.90)))
+        y1 = min(h, int(round(cy + r * 0.90)))
         if (x1 - x0) < 24 or (y1 - y0) < 24:
             return list(self._region_pipelines.keys())
         patch_gray = cv2.cvtColor(norm_bgr[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
-        tw = max(12, int(round(patch_gray.shape[1] * scale)))
-        th = max(12, int(round(patch_gray.shape[0] * scale)))
-        patch_small = cv2.resize(patch_gray, (tw, th), interpolation=cv2.INTER_AREA)
+        ph, pw = patch_gray.shape[:2]
+        min_tpl = max(12, int(self._config.coarse_min_tpl_px))
+        factors = self._config.coarse_scale_factors or (0.16, 0.22, 0.32, 0.50, 0.80)
 
+        # 缓存不同像素尺寸的缩放模板，避免跨区域重复 resize
+        tpl_cache: Dict[Tuple[int, int], np.ndarray] = {}
         scored: List[Tuple[float, str]] = []
-        for rid, cmap in self._coarse_maps.items():
-            if cmap.shape[0] <= th + 2 or cmap.shape[1] <= tw + 2:
-                scored.append((0.0, rid))
-                continue
-            res = cv2.matchTemplate(cmap, patch_small, cv2.TM_CCOEFF_NORMED)
-            _, max_val, _, _ = cv2.minMaxLoc(res)
-            scored.append((float(max_val), rid))
+        for rid, (cmap, map_scale) in self._coarse_maps.items():
+            best_val = -1.0
+            ch, cw = cmap.shape[:2]
+            for f in factors:
+                tw = int(round(pw * float(f) * map_scale))
+                th = int(round(ph * float(f) * map_scale))
+                if tw < min_tpl or th < min_tpl or tw >= cw - 2 or th >= ch - 2:
+                    continue
+                key = (tw, th)
+                tpl_s = tpl_cache.get(key)
+                if tpl_s is None:
+                    tpl_s = cv2.resize(patch_gray, key, interpolation=cv2.INTER_AREA)
+                    tpl_cache[key] = tpl_s
+                try:
+                    res = cv2.matchTemplate(cmap, tpl_s, cv2.TM_CCOEFF_NORMED)
+                    res = np.nan_to_num(res, nan=-1.0, posinf=-1.0, neginf=-1.0)
+                    _, mv, _, _ = cv2.minMaxLoc(res)
+                    if np.isfinite(mv) and float(mv) > best_val:
+                        best_val = float(mv)
+                except cv2.error:
+                    continue
+            scored.append((best_val, rid))
         scored.sort(key=lambda item: item[0], reverse=True)
-        # 仅保留 Top-1 候选区域进入全分辨率精搜，实现粗-精两级加速
-        return [scored[0][1]]
+        top_k = max(1, min(len(scored), int(self._config.coarse_top_k)))
+        return [rid for _, rid in scored[:top_k]]
 
     @staticmethod
     def _make_throttled_lost(ts_sec: float) -> Tuple[PoseEstimate, LocalizationDecision]:
@@ -347,14 +373,31 @@ class OpenWorldVideoLearner:
             pose_lost, dec_lost = self._make_throttled_lost(ts_sec)
             return pose_lost, dec_lost, self._active_region_id
 
-        # 粗-精两级候选区域择优重同步
+        # 粗-精两级候选区域择优重同步（区域粘性优先：已锁定区域先校验，失败后再评估粗筛 Top-2）
         self._last_probe_all_step = self._step_counter
         self._resync_probe_count += 1
+
+        checked: Set[str] = set()
+        if self._has_locked_once and self._active_region_id in self._region_pipelines:
+            sticky_vp = self._region_pipelines[self._active_region_id]
+            sticky_res = sticky_vp.process_frame(pkt)
+            checked.add(self._active_region_id)
+            sticky_trusted = (
+                sticky_res.pose.coord is not None
+                and sticky_res.pose.confidence_level in (ConfidenceLevel.HIGH, ConfidenceLevel.MEDIUM)
+                and sticky_res.decision.is_pose_trusted
+            )
+            if sticky_trusted:
+                self._consecutive_lost = 0
+                return sticky_res.pose, sticky_res.decision, self._active_region_id
+
         candidate_rids = self._rank_regions_coarse(norm_res.frame_bgr)
         best_rid = self._active_region_id
         best_res = None
         best_score = -1.0
         for rid in candidate_rids:
+            if rid in checked:
+                continue
             vp = self._region_pipelines[rid]
             cand_res = vp.process_frame(pkt)
             cand_trusted = (
@@ -368,7 +411,11 @@ class OpenWorldVideoLearner:
                 best_res = cand_res
                 best_rid = rid
 
-        assert best_res is not None
+        if best_res is None:
+            pose_lost, dec_lost = self._make_throttled_lost(ts_sec)
+            self._consecutive_lost += 1
+            return pose_lost, dec_lost, self._active_region_id
+
         if best_score >= 0.0:
             self._active_region_id = best_rid
             self._has_locked_once = True
@@ -705,6 +752,15 @@ class OpenWorldVideoLearner:
                 total_frames += 1
         finally:
             cap.release()
+
+        # 每段新视频开始前重置跟踪/节流状态，避免前集失锁态拖累后续视频冷启动
+        self._consecutive_lost = 0
+        self._has_locked_once = False
+        self._last_probe_all_step = -10**9
+        for vp in self._region_pipelines.values():
+            reset_fn = getattr(vp, 'reset', None)
+            if callable(reset_fn):
+                reset_fn()
 
         return self.learn_from_frames(
             sampled_list,

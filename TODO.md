@@ -120,6 +120,9 @@
 - [x] **P6-07：鼠标左键拖拽抓图升级、跨区视频学习提速与主程序多区域加载打通**
   - 交付：`core/input_ctrl/mouse.py`、`tools/capture_region_map.py`、`core/vision/video_learner.py`、`tools/learn_from_video.py`、`core/app.py`、`start_nav.py`、`tests/test_p6_07_drag_capture_and_multiregion_runtime.py`
   - 验收：AST 零禁用依赖；鼠标左键中央安全区平滑插值拖拽（`drag_norm`）、中途急停/失焦零粘滞、实时 MAD 位移校验（`MAD < 1.5` 告警 `pan_effective=False`）；连续 20 帧 `LOST` 跨区全图重同步准确节流至 4 次 + 粗-精两级候选筛选 + 10% 周期 stderr 进度日志；`AutonomousCollectorApp` / `start_nav.py` 自动扫描注册 `maps/` 全部有效区域并自动切换至目标材料节点最多区域（真实 `data/nav.db` 干跑成功锁定采集 `star_sea:starlight_pursuit`）；4 项新单测 + 370 项既有单测（全量 374 项）全部通过。
+- [x] **P6-08：多尺度异构底图粗筛修复、精搜模板门禁校准与全 6 区域重跑验收**
+  - 交付：`core/vision/video_learner.py`、`core/vision/minimap_locator.py`、`tools/learn_from_video.py`、`tests/test_p6_08_multiscale_coarse_ranking.py`
+  - 验收：AST 零禁用依赖；10 帧实测标定确认纯净全景底图最佳倍率为 `0.14x–0.22x`（峰值 `0.69–0.888`）；修复 `_build_coarse_region_maps`（`<=1280px` 保持 1.0x，更大图 0.5x）、`_rank_regions_coarse` 多尺度异构粗筛 Top-2、区域粘性优先与每段视频重同步重置，以及 `MinimapLocator` B3 多尺度择优覆盖与 `14 px` 门禁；全 6 区域重跑综合定位率达 `57.64%`（上集 `56.58%` / 下集 `58.74%`），学出 `222` 个独立 `starlight_pursuit` 节点与 `511` 格 `ROAD` 走廊；2 项新单测 + 374 项既有单测（全量 376 项）全部通过。
 
 ---
 

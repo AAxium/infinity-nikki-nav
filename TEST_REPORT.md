@@ -161,7 +161,14 @@
     - 实测真机小地图圆心为 `(90.0, 82.0), r≈50.7`（较原硬编码 `(90.0, 60.0), r=53` 存在 `+22 px` 纵向偏移），`MinimapPreprocessor(auto_detect_circle=True)` 已自动对齐；
     - 实测校准暖金白四芒星光球 HSV（`H∈[1,18], S∈[24,66], V∈[210,255]`）并启用 `ContactPickupTracker` 后，无 `F` 提示触碰吸收事件检出 **`324` 次**（修复前 `0` 次）；
     - 如实记录定位瓶颈：两集录像实际区域为心愿原野/花焰群岛（蜗牛农场/落石谷/迷雾森林/纪念山地等），而当前 `maps/wishfield/_map-frame.png` 实为星海总览底图，导致有效定位帧仅 `21/6199`（`0.34%`），后续补充对应区域底图后即可全图精确定位。
-- **AST 纯度与全量回归**：`core/` + `start_nav.py` + `tools/{learn_from_video,build_region_map,extract_map_from_video,capture_region_map}.py` 违规导入为 **0**；P6-01~P6-07 共 22 项单测通过，全仓库全量 **374 项单测全部通过**（`OK (skipped=13)`）。
+- **AST 纯度与全量回归**：`core/` + `start_nav.py` + `tools/{learn_from_video,build_region_map,extract_map_from_video,capture_region_map}.py` 违规导入为 **0**；P6-01~P6-08 共 24 项单测通过，全仓库全量 **376 项单测全部通过**（`OK (skipped=13)`）。
+- **P6-08 异构底图多尺度粗筛修复与全 6 区域双集实跑验收（2026-12-09）**：
+  - **10 帧抽样标定**：上集后段（50%–90%）与下集（10%–90%）各 5 帧在 `breezy_meadow`/`stoneville`/`wishing_woods`/`abandoned_district` 纯净全景底图上全部于 `0.14x–0.22x` 达到 `0.6911–0.8879` 峰值。
+  - **全 6 区域双集重跑实测**（`breezy_meadow,stoneville,wishing_woods,abandoned_district,firework_isles,star_sea`，`2.0 FPS` 共 `2481` 抽样帧，总耗时 `600.7 s`）：
+    - **上集定位率**：`3.57% -> 56.58%`（`714/1262` 帧，`contact_pickups=172`、`sighting=33`、`learned_nodes=135`、`ROAD=286` 格）；
+    - **下集定位率**：`0.00% -> 58.74%`（`716/1219` 帧，`contact_pickups=119`）；
+    - **双集综合**：综合定位率 **`57.64%`**（`1430/2481` 帧，较修复前 `1.81%` 提升 **31.8 倍**），覆盖全部 **6 个区域**，落库 **`222` 个独立 `starlight_pursuit` 节点**（`stoneville: 103`、`firework_isles: 73`、`breezy_meadow: 19`、`wishing_woods: 17`、`star_sea: 7`、`abandoned_district: 3`），累计 **`511` 格 `ROAD` 可通行走廊**；
+    - **`start_nav.py --dry-run` 闭环**：自动注册 8 区域并切换至 `stoneville`（103 节点），成功锁定 `stoneville:starlight_pursuit:f1b19476fa` 并完成采样采集（`collections_succeeded=1`）。
 - **P6-07 鼠标左键拖拽抓图、跨区学习提速与多区域主程序验证（2026-12-08）**：
   - **鼠标平滑拖拽 + 实时 MAD 自检**：`Win32MouseDriver.drag_norm` + `tools/capture_region_map.py` 在中央安全区平滑拖拽（默认 `--drag-ratio 0.38`），全 Mock 验证 `LEFTDOWN -> MOVE(>=18) -> LEFTUP` 配对、拖拽中途失焦即时松开零粘滞、重复帧（`MAD=0.0 < 1.5`）触发 `pan_effective=False` 告警与差异帧（`MAD>20`）判定 `pan_effective=True`。
   - **跨区学习失锁节流与粗-精加速**：`OpenWorldVideoLearner` 新增 `lost_resync_interval=5` 节流与降采样粗筛 Top-1 区域，单测验证连续 20 帧 `LOST` 仅触发 `4` 次跨区全扫（减少 `80%` 冗余全图匹配）；`tools/learn_from_video.py` 默认 `--sample-fps 2.0` 并每 10% 向 stderr 输出进度/定位率/触碰数。

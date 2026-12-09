@@ -215,6 +215,11 @@ class MinimapLocator:
         self._consecutive_misses = 0
 
     @property
+    def locked_scale(self) -> float:
+        """当前多尺度跟踪锁定的模板缩放倍率（1.0 表示原比例）。"""
+        return float(self._locked_scale)
+
+    @property
     def stats(self) -> dict:
         return {
             'total_frames': self._total_frames,
@@ -361,7 +366,8 @@ class MinimapLocator:
                     pass
 
         # B3. 可选多尺度模板匹配兜底（适配不同小地图缩放倍率，带最小模板尺寸门禁防退化，并锁定尺度供连续 Tracking 复用）
-        if best_x is None and cfg.multiscale_enabled:
+        # 当 B1/B2 未命中或仅得到低于 high_conf_score 的弱命中时，允许 B3 多尺度择优覆盖
+        if cfg.multiscale_enabled and (best_x is None or best_score < cfg.high_conf_score):
             ms_best_v = -1.0
             ms_best_xy: Optional[Tuple[float, float]] = None
             ms_best_scale: float = 1.0
@@ -385,7 +391,7 @@ class MinimapLocator:
                         ms_best_scale = float(factor)
                 except cv2.error:
                     continue
-            if ms_best_xy is not None and ms_best_v >= cfg.resync_min_verify_score:
+            if ms_best_xy is not None and ms_best_v >= cfg.resync_min_verify_score and ms_best_v > best_score:
                 best_x, best_y, best_score = ms_best_xy[0], ms_best_xy[1], ms_best_v
                 self._locked_scale = ms_best_scale
 
