@@ -10,8 +10,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+import json
+from pathlib import Path
 import time
-from typing import Optional
+from typing import Dict, Optional, Tuple
 
 import numpy as np
 
@@ -19,7 +21,26 @@ from core.contracts import ControlCommand
 from core.input_ctrl.keyboard import SafeInputExecutor
 from core.resource.manager import ResourceManager
 from core.storage.db import NavDatabase
-from core.vision.collectible_detector import CollectibleDetection, CollectibleDetector
+from core.vision.collectible_detector import (
+    CollectibleDetection,
+    CollectibleDetector,
+    ContactPickupTracker,
+)
+
+
+def load_interaction_modes_from_json(json_path: str | Path) -> Dict[str, str]:
+    """从 collectible_profiles.json 读取各材料的交互模式（'contact' | 'key'）。"""
+    path = Path(json_path)
+    if not path.is_file():
+        return {}
+    raw = json.loads(path.read_text(encoding='utf-8'))
+    profiles = raw.get('profiles', {}) if isinstance(raw, dict) else {}
+    modes: Dict[str, str] = {}
+    if isinstance(profiles, dict):
+        for mat, spec in profiles.items():
+            if isinstance(spec, dict):
+                modes[str(mat)] = str(spec.get('interaction_mode', 'key')).strip().lower()
+    return modes
 
 
 class CollectionOutcomeStatus(str, Enum):
@@ -41,6 +62,8 @@ class CollectorConfig:
     max_interact_attempts: int = 3
     interact_cooldown_sec: float = 0.6
     unavailable_retry_after_sec: float = 300.0
+    contact_materials: Tuple[str, ...] = ('starlight_pursuit',)
+    contact_confirm_distance_world: float = 3.5
 
     def __post_init__(self) -> None:
         if int(self.presence_check_frames) <= 0:
@@ -85,6 +108,11 @@ class CollectionInteractor:
         self._absent_frames: int = 0
         self._attempt_count: int = 0
         self._last_interact_ts: float = -1e9
+        self._contact_tracker: ContactPickupTracker = ContactPickupTracker(
+            min_approach_frames=1,
+            confirm_absent_frames=1,
+        )
+        self._contact_seen_frames: int = 0
 
     @property
     def config(self) -> CollectorConfig:
@@ -95,6 +123,8 @@ class CollectionInteractor:
         self._absent_frames = 0
         self._attempt_count = 0
         self._last_interact_ts = -1e9
+        self._contact_tracker.reset()
+        self._contact_seen_frames = 0
 
     def _safe_mark_collected(self, node_id: str, actual_yield: int, now_ts: float) -> None:
         if self._resource_manager.get_node(node_id) is not None:
@@ -125,6 +155,8 @@ class CollectionInteractor:
         should_halt_movement: bool = False,
         now_ts: Optional[float] = None,
         pickup_feedback_detected: bool = False,
+        interaction_mode: Optional[str] = None,
+        distance_to_target: Optional[float] = None,
     ) -> CollectionStepResult:
         """执行单帧采集核验、受控交互或结果确认，并自动回写资源数据库。"""
         ts = float(time.time() if now_ts is None else now_ts)
@@ -154,6 +186,78 @@ class CollectionInteractor:
         self._executor.keyboard.release_all()
 
         det = self._detector.detect(frame_bgr, target_material=material_type)
+
+        # 1.5 触碰型采集模式（例如「星光的追寻」starlight_pursuit）：
+        # 无需按 F 键，也无需等待 F 提示框；角色近距抵达或光球吸收消失即直接确认采集成功
+        mode = (
+            str(interaction_mode).strip().lower()
+            if interaction_mode is not None
+            else ('contact' if material_type in self._config.contact_materials else 'key')
+        )
+        if mode == 'contact':
+            contact_sig = self._contact_tracker.update(det, target_materials={material_type})
+            close_enough = (
+                distance_to_target is not None
+                and float(distance_to_target) <= float(self._config.contact_confirm_distance_world)
+            )
+            if pickup_feedback_detected or contact_sig.triggered:
+                self._safe_mark_collected(node_id, actual_yield=expected_yield, now_ts=ts)
+                self.reset()
+                return CollectionStepResult(
+                    status=CollectionOutcomeStatus.SUCCESS,
+                    node_id=node_id,
+                    material_type=material_type,
+                    attempt_count=0,
+                    actual_yield=int(expected_yield),
+                    detection=det,
+                    message='contact_pickup_confirmed',
+                )
+            if close_enough and (not det.detected or self._contact_seen_frames >= 1):
+                self._safe_mark_collected(node_id, actual_yield=expected_yield, now_ts=ts)
+                self.reset()
+                return CollectionStepResult(
+                    status=CollectionOutcomeStatus.SUCCESS,
+                    node_id=node_id,
+                    material_type=material_type,
+                    attempt_count=0,
+                    actual_yield=int(expected_yield),
+                    detection=det,
+                    message='contact_proximity_confirmed',
+                )
+            if det.detected:
+                self._contact_seen_frames += 1
+                self._absent_frames = 0
+                return CollectionStepResult(
+                    status=CollectionOutcomeStatus.INTERACTION_RETRYING,
+                    node_id=node_id,
+                    material_type=material_type,
+                    attempt_count=0,
+                    actual_yield=0,
+                    detection=det,
+                    message='contact_approaching',
+                )
+            self._absent_frames += 1
+            if self._absent_frames >= self._config.presence_check_frames:
+                self._safe_mark_unavailable(node_id, reason='VISUAL_DEPLETED', now_ts=ts)
+                self.reset()
+                return CollectionStepResult(
+                    status=CollectionOutcomeStatus.UNAVAILABLE_DEPLETED,
+                    node_id=node_id,
+                    material_type=material_type,
+                    attempt_count=0,
+                    actual_yield=0,
+                    detection=det,
+                    message='contact_target_absent',
+                )
+            return CollectionStepResult(
+                status=CollectionOutcomeStatus.INTERACTION_RETRYING,
+                node_id=node_id,
+                material_type=material_type,
+                attempt_count=0,
+                actual_yield=0,
+                detection=det,
+                message='contact_verifying_presence',
+            )
 
         # 2. 已触发过交互 -> 确认结果或冷却后重试/超时放弃
         if self._attempt_count > 0:

@@ -8,6 +8,7 @@
   ],
   "profiles": {
     "starlight_pursuit": {
+      "interaction_mode": "contact",
       "hsv_low": [0, 12, 205],
       "hsv_high": [120, 115, 255],
       "min_area_px": 20.0,

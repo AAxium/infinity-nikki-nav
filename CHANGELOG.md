@@ -1,5 +1,12 @@
 # 变更日志（CHANGELOG）
 
+## [P6-09] 2026-12 — 实机运行时多尺度底图参数对齐、触碰采集模式与 `--probe-live` 零输入探针
+
+### 新增与增强
+- `configs/collectible_profiles.json`、`core/task/collector.py`、`core/task/engine.py`：为 `starlight_pursuit` 新增 `"interaction_mode": "contact"` 标记；`CollectionInteractor` 新增 `load_interaction_modes_from_json` 与 `contact` 触碰吸收/近距抵达自动确认模式（零 `F` 键发送，直接回写 `COLLECTED_COOLDOWN`），并完整保留 `stardust` 等普通材料的 `F` 键交互逻辑。
+- `core/app.py`、`start_nav.py`：新增 `_build_vision_pipeline_for_region`（对全景底图或自适应配置自动启用 `auto_detect_circle=True`、`multiscale_enabled=True`、`min_multiscale_tpl_px=14` 与 `0.14x–1.0x` 多尺度，与视频学习器完全对齐）；修复 `has_game_window()` 使用 `locate()`；新增 `probe_live_localization()` 与 `start_nav.py --probe-live` 零盲发实机定位自检探针（仅抓 1 帧输出小地图圆环、坐标、锁定尺度与置信度 JSON 后退出）。
+- `tests/test_p6_09_live_runtime_alignment.py`：4 项单测（AST 零依赖、1024px 全景底图实机管线多尺度探针、`starlight_pursuit` 触碰模式零按键确认 + `stardust` 按键模式保留、`--probe-live` CLI 零输入冒烟）；全量 380 项单测 100% 通过。
+
 ## [P6-08] 2026-12 — 多尺度异构底图粗筛修复、精搜模板门禁校准与全 6 区域重跑突破
 
 ### 新增与增强

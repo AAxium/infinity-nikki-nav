@@ -146,6 +146,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument('--telemetry', type=str, default='', help='遥测快照 JSON 输出路径')
     parser.add_argument('--control-inbox', type=str, default='', help='控制台指令信箱路径')
     parser.add_argument('--dry-run', action='store_true', help='启用离线仿真干跑模式（零物理键鼠发送）')
+    parser.add_argument(
+        '--probe-live',
+        action='store_true',
+        help='零输入实机定位自检：仅抓取当前游戏窗口 1 帧并输出小地图圆环、区域坐标、锁定尺度与置信度后退出',
+    )
     return parser
 
 
@@ -154,20 +159,25 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     dry_run = bool(args.dry_run)
-    if dry_run and args.db == 'data/nav.db':
+    probe_live = bool(args.probe_live)
+    if (dry_run or probe_live) and args.db == 'data/nav.db':
         db_path = Path(':memory:')
     else:
         db_path = Path(args.db)
 
     telemetry_path: Optional[Path] = (
-        Path(args.telemetry) if args.telemetry else (None if dry_run else Path('cache/nav_runtime_telemetry.json'))
+        Path(args.telemetry)
+        if args.telemetry
+        else (None if (dry_run or probe_live) else Path('cache/nav_runtime_telemetry.json'))
     )
     inbox_path: Optional[Path] = (
-        Path(args.control_inbox) if args.control_inbox else (None if dry_run else Path('cache/nav_control_inbox.json'))
+        Path(args.control_inbox)
+        if args.control_inbox
+        else (None if (dry_run or probe_live) else Path('cache/nav_control_inbox.json'))
     )
     learned_json = Path(args.learned_json) if args.learned_json else None
     preferred_mats: tuple[str, ...] = ()
-    if not args.learn_only:
+    if not args.learn_only and not probe_live:
         try:
             preferred_mats = tuple(parse_goal_spec(args.goal).keys())
         except ValueError:
@@ -187,10 +197,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         control_inbox_path=inbox_path,
         dry_run=dry_run,
         max_task_duration_sec=float(args.max_duration),
-        enable_hotkey_monitor=not dry_run,
+        enable_hotkey_monitor=(not dry_run and not probe_live),
     )
 
     with AutonomousCollectorApp(cfg) as app:
+        if probe_live:
+            probe_res = app.probe_live_localization(region_id=explicit_region or None)
+            print(json.dumps(probe_res, ensure_ascii=False, indent=2))
+            return 0
         learn_inputs: List[Path] = []
         if args.learn_video:
             learn_inputs.append(Path(args.learn_video))

@@ -28,6 +28,7 @@ import numpy as np
 
 from core.contracts import (
     ConfidenceLevel,
+    FramePacket,
     LocalizationDecision,
     PoseEstimate,
     RecoveryState,
@@ -77,9 +78,13 @@ from core.task import (
     TaskState,
     TaskTelemetrySnapshot,
 )
+from core.task.collector import load_interaction_modes_from_json
 from core.vision import (
     CollectibleDetector,
+    FrameNormalizer,
+    LocatorConfig,
     MapCoordinateTransform,
+    MinimapConfig,
     OpenWorldVideoLearner,
     VideoLearningConfig,
     VideoLearningReport,
@@ -110,6 +115,9 @@ class AppRuntimeConfig:
     max_unfocused_sec: float = 10.0
     cell_size_world: float = 10.0
     enable_hotkey_monitor: bool = False
+    adaptive_multiscale_vision: bool = True
+    multiscale_factors: Tuple[float, ...] = (0.14, 0.16, 0.20, 0.26, 0.34, 0.48, 0.70, 1.0)
+    min_multiscale_tpl_px: int = 14
 
 
 class _DryRunInputBus:
@@ -625,9 +633,14 @@ class AutonomousCollectorApp:
             config=NavControllerConfig(map_check_cooldown_sec=15.0, max_map_opens_per_task=5),
         )
 
-        # 4. P5-01 采集物检测与交互执行器（优先加载 configs/collectible_profiles.json）
+        # 4. P5-01 采集物检测与交互执行器（优先加载 configs/collectible_profiles.json 及其 interaction_mode）
+        contact_mats: Tuple[str, ...] = ('starlight_pursuit',)
         if self._config.profiles_path is not None and Path(self._config.profiles_path).is_file():
             self._detector = CollectibleDetector.from_profiles_json(self._config.profiles_path)
+            modes = load_interaction_modes_from_json(self._config.profiles_path)
+            parsed_contacts = tuple(sorted(m for m, mode in modes.items() if mode == 'contact'))
+            if parsed_contacts:
+                contact_mats = parsed_contacts
         else:
             self._detector = CollectibleDetector()
         self._collector = CollectionInteractor(
@@ -640,6 +653,7 @@ class AutonomousCollectorApp:
                 presence_check_frames=2,
                 max_interact_attempts=3,
                 interact_cooldown_sec=0.1 if self._config.dry_run else 0.5,
+                contact_materials=contact_mats,
             ),
         )
 
@@ -672,19 +686,7 @@ class AutonomousCollectorApp:
                     title_pat = re.compile(escaped)
             self._window_locator = GameWindowLocator(title_pattern=title_pat, ensure_dpi_aware=True)
             self._capturer = Win32BitBltCapture(locator=self._window_locator)
-            active_reg = self._region_registry.get_region(self._active_region_id)
-            map_img = None
-            if active_reg.base_map_path and Path(active_reg.base_map_path).is_file():
-                map_img = cv2.imdecode(np.fromfile(active_reg.base_map_path, dtype=np.uint8), cv2.IMREAD_COLOR)
-            if map_img is None:
-                map_img = np.zeros((256, 256, 3), dtype=np.uint8)
-            self._vision_pipeline = VisionPipeline(
-                region_map=map_img,
-                transform=MapCoordinateTransform(
-                    region_id=self._active_region_id,
-                    origin_px=(-float(active_reg.bounds.min_x), -float(active_reg.bounds.min_y)),
-                ),
-            )
+            self._vision_pipeline = self._build_vision_pipeline_for_region(self._active_region_id)
 
         # 6. P5-02 17 状态动态采集任务引擎
         self._engine = CollectionTaskEngine(
@@ -707,6 +709,139 @@ class AutonomousCollectorApp:
         self._initialized = True
         self._write_telemetry(self._engine._snapshot(self._sim_clock))
 
+    def _build_vision_pipeline_for_region(self, region_id: str) -> VisionPipeline:
+        """为指定区域构建与视频学习器参数对齐的 VisionPipeline（全景图/自适应模式自动启用低倍率多尺度）。"""
+        assert self._region_registry is not None
+        active_reg = self._region_registry.get_region(region_id)
+        map_img = None
+        if active_reg.base_map_path and Path(active_reg.base_map_path).is_file():
+            map_img = cv2.imdecode(np.fromfile(active_reg.base_map_path, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if map_img is None:
+            map_img = np.zeros((256, 256, 3), dtype=np.uint8)
+
+        is_panoramic = max(map_img.shape[:2]) <= 1280
+        use_adaptive = bool(self._config.adaptive_multiscale_vision) or is_panoramic
+        if use_adaptive:
+            mm_cfg = MinimapConfig(center_norm=(90.1, 82.0), radius_px=51, auto_detect_circle=True)
+            loc_cfg = LocatorConfig(
+                multiscale_enabled=True,
+                multiscale_factors=tuple(self._config.multiscale_factors),
+                min_multiscale_tpl_px=int(self._config.min_multiscale_tpl_px),
+            )
+        else:
+            mm_cfg = MinimapConfig()
+            loc_cfg = LocatorConfig()
+
+        return VisionPipeline(
+            region_map=map_img,
+            transform=MapCoordinateTransform(
+                region_id=region_id,
+                origin_px=(-float(active_reg.bounds.min_x), -float(active_reg.bounds.min_y)),
+            ),
+            minimap_config=mm_cfg,
+            locator_config=loc_cfg,
+        )
+
+    def probe_live_localization(
+        self,
+        *,
+        frame_bgr: Optional[np.ndarray] = None,
+        region_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """零输入实机定位自检：仅抓取 1 帧（或使用注入测试帧）并运行 VisionPipeline，绝不发送任何键鼠。"""
+        self.initialize()
+        target_rid = str(region_id or self._active_region_id)
+        vp = (
+            self._vision_pipeline
+            if (self._vision_pipeline is not None and target_rid == self._active_region_id)
+            else self._build_vision_pipeline_for_region(target_rid)
+        )
+
+        raw_img = frame_bgr
+        window_found = True
+        is_foreground = True
+        if raw_img is None:
+            if self._config.dry_run:
+                raw_img = _make_dry_run_frame()
+            else:
+                assert self._window_locator is not None and self._capturer is not None
+                try:
+                    win = self._window_locator.locate()
+                except Exception as exc:
+                    return {
+                        'schema_version': 'live_probe_v1',
+                        'status': 'no_game_window',
+                        'region_id': target_rid,
+                        'window_found': False,
+                        'message': f'未检测到可访问的游戏窗口（若游戏以管理员运行，请用管理员终端执行）: {exc}',
+                        'inputs_sent': 0,
+                    }
+                if win is None or win.is_minimized:
+                    return {
+                        'schema_version': 'live_probe_v1',
+                        'status': 'no_game_window',
+                        'region_id': target_rid,
+                        'window_found': False,
+                        'message': '游戏窗口不存在或已最小化，已安全退出。',
+                        'inputs_sent': 0,
+                    }
+                try:
+                    cap_pkt = self._capturer.capture()
+                except CaptureError as exc:
+                    return {
+                        'schema_version': 'live_probe_v1',
+                        'status': 'capture_failed',
+                        'region_id': target_rid,
+                        'window_found': True,
+                        'message': f'抓帧失败: {exc}',
+                        'inputs_sent': 0,
+                    }
+                raw_img = cap_pkt.raw_bgr
+                is_foreground = bool(cap_pkt.is_foreground)
+
+        h, w = raw_img.shape[:2]
+        norm_res = FrameNormalizer().normalize(raw_img)
+        pkt = FramePacket(
+            frame_id=1,
+            timestamp_monotonic=time.monotonic(),
+            raw_bgr=raw_img,
+            norm_bgr=norm_res.frame_bgr,
+            raw_size=(w, h),
+            client_rect=(0, 0, w, h),
+            is_foreground=is_foreground,
+        )
+        t0 = time.perf_counter()
+        vres = vp.process_frame(pkt)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        patch = getattr(vres, 'patch', None) or getattr(vres, 'minimap', None)
+        pose = vres.pose
+        return {
+            'schema_version': 'live_probe_v1',
+            'status': 'ok',
+            'region_id': target_rid,
+            'window_found': bool(window_found),
+            'is_foreground': bool(is_foreground),
+            'window_size': [int(w), int(h)],
+            'minimap': {
+                'radius_px': int(patch.radius_px) if patch is not None else 0,
+                'is_occluded': bool(patch.is_occluded) if patch is not None else True,
+                'valid_terrain_px': int(cv2.countNonZero(patch.terrain_mask)) if patch is not None else 0,
+            },
+            'pose': {
+                'region_id': pose.coord.region_id if pose.coord is not None else target_rid,
+                'x': round(float(pose.coord.x), 3) if pose.coord is not None else None,
+                'y': round(float(pose.coord.y), 3) if pose.coord is not None else None,
+                'heading_deg': round(float(pose.heading_deg), 2) if pose.heading_deg is not None else None,
+                'score': round(float(pose.score), 4),
+                'tracking_mode': pose.tracking_mode,
+            },
+            'locked_scale': round(float(vp.locator.locked_scale), 4),
+            'confidence_level': pose.confidence_level.value,
+            'is_pose_trusted': bool(vres.decision.is_pose_trusted),
+            'elapsed_ms': round(float(elapsed_ms), 2),
+            'inputs_sent': 0,
+        }
+
     def has_game_window(self) -> bool:
         """检查当前是否存在运行中的游戏窗口（dry-run 恒返回 True）。"""
         self.initialize()
@@ -714,10 +849,10 @@ class AutonomousCollectorApp:
             return True
         assert self._window_locator is not None
         try:
-            win = self._window_locator.find_window()
+            win = self._window_locator.locate()
             self._window_found = win is not None and not win.is_minimized
             return self._window_found
-        except WindowNotFoundError:
+        except (WindowNotFoundError, Exception):
             self._window_found = False
             return False
 

@@ -498,6 +498,12 @@ class CollectionTaskEngine:
             if self._active_target is None:
                 self._fsm.transition_to(TaskState.REPLANNING, 'missing_active_target', ts)
                 return self._snapshot(ts)
+            dist_to_target: Optional[float] = None
+            if pose.coord is not None and pose.coord.region_id == self._active_target.coord.region_id:
+                dist_to_target = math.hypot(
+                    float(pose.coord.x) - float(self._active_target.coord.x),
+                    float(pose.coord.y) - float(self._active_target.coord.y),
+                )
             c_res = self._collector.step(
                 node_id=self._active_target.node_id,
                 material_type=self._active_target.material_type,
@@ -506,6 +512,7 @@ class CollectionTaskEngine:
                 is_foreground=is_foreground,
                 should_halt_movement=decision.should_halt_movement,
                 now_ts=ts,
+                distance_to_target=dist_to_target,
             )
             if c_res.status == CollectionOutcomeStatus.HALTED_BY_SAFETY:
                 if self._executor.safety_guard.is_stopped:
@@ -519,7 +526,10 @@ class CollectionTaskEngine:
                     elif state == TaskState.INTERACTING_COLLECT:
                         self._fsm.transition_to(TaskState.CONFIRMING_COLLECTION, c_res.message, ts)
             elif c_res.status == CollectionOutcomeStatus.SUCCESS:
-                if state == TaskState.INTERACTING_COLLECT:
+                if state == TaskState.VERIFYING_PRESENCE:
+                    self._fsm.transition_to(TaskState.INTERACTING_COLLECT, 'contact_pickup_absorb', ts)
+                    self._fsm.transition_to(TaskState.CONFIRMING_COLLECTION, 'confirming_pickup', ts)
+                elif state == TaskState.INTERACTING_COLLECT:
                     self._fsm.transition_to(TaskState.CONFIRMING_COLLECTION, 'confirming_pickup', ts)
                 self._collections_succeeded += 1
                 mat = self._active_target.material_type
