@@ -234,6 +234,28 @@ class ProbeLiveCliTest(unittest.TestCase):
         self.assertIn('locked_scale', payload)
         self.assertIn('confidence_level', payload)
 
+    def test_focus_game_flag_supported_in_dry_run_probe(self) -> None:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / 'start_nav.py'),
+                '--probe-live',
+                '--focus-game',
+                '--dry-run',
+                '--region',
+                'wishfield',
+            ],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, f'CLI 异常退出: stderr={proc.stderr}')
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload['schema_version'], 'live_probe_v1')
+        self.assertEqual(payload['inputs_sent'], 0)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -9,6 +9,6 @@
   - `P4`（`P4-01` ~ `P4-04` + `P4-VERIFY`）：**已正式验收签收**（17/17 P4 单测通过；路径到达率 `100.0%`、异常恢复 `100.0%`、安全释放率 `100.0%`、开图限流 `1` 次、单步均值 `0.0396 ms`）
   - `P5`（`P5-01` ~ `P5-04`）：**已完成离线全链路开发与基准验收**（16/16 P5 单测通过；十项核心指标离线 10/10 填充完整；端到端采集成功率 `100.0%`（6/6）、任务模拟总耗时 `13.1 s` / CPU `916.41 ms`、急停全键释放率 `100.0%`）
   - `P6-01` ~ `P6-08`：历史固定路线清理、多集视频学习、光流修复、任意分辨率自适应、多尺度锁定跟踪、触碰吸收采集、多区域拼接与异构粗筛 Top-2（24/24 单测通过；全 6 区域双集实跑综合定位率 `57.64%`，学出 `222` 个 `starlight_pursuit` 节点与 `511` 格 `ROAD` 走廊）。
-  - `P6-09`（实机运行时多尺度参数对齐 + 触碰型采集模式 `interaction_mode: contact` + `start_nav.py --probe-live` 零输入实机定位探针）：**已完成（4/4 新单测通过；1024px 全景底图实机管线自动启用 `auto_detect_circle=True`/`multiscale_enabled=True`/`min_multiscale_tpl_px=14`；`starlight_pursuit` 无 `F` 提示零按键自动确认采集成功并回写冷却；`--probe-live` 零盲发输出 JSON 退出码 0）**
-- **基线代码状态**：`core/`、`start_nav.py` 及全部独立工具对 `ok` / `pynput` / `PySide6` / `shiboken6` 零依赖；全量 380 项单测通过（`OK (skipped=13)`）。
+  - `P6-09`（实机运行时多尺度参数对齐 + 触碰型采集模式 `interaction_mode: contact` + `start_nav.py --probe-live` 零输入实机定位探针 + `--focus-game` 自动前台切窗）：**已完成（5/5 新单测通过；1024px 全景底图实机管线自动启用 `auto_detect_circle=True`/`multiscale_enabled=True`/`min_multiscale_tpl_px=14`；`starlight_pursuit` 无 `F` 提示零按键自动确认采集成功并回写冷却；`--probe-live` / `--focus-game` 全部验收通过）**
+- **基线代码状态**：`core/`、`start_nav.py` 及全部独立工具对 `ok` / `pynput` / `PySide6` / `shiboken6` 零依赖；全量 381 项单测通过（`OK (skipped=13)`）。
 - **当前下一步**：管理员终端先运行 `python start_nav.py --probe-live --region stoneville` 零输入确认实机小地图锁定，再运行 `python start_nav.py --goal starlight_pursuit=3 --region stoneville --db data/nav.db`（随时 `F12`/`End` 急停）开展实机首跑验证。

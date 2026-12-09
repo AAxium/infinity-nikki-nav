@@ -161,7 +161,7 @@
     - 实测真机小地图圆心为 `(90.0, 82.0), r≈50.7`（较原硬编码 `(90.0, 60.0), r=53` 存在 `+22 px` 纵向偏移），`MinimapPreprocessor(auto_detect_circle=True)` 已自动对齐；
     - 实测校准暖金白四芒星光球 HSV（`H∈[1,18], S∈[24,66], V∈[210,255]`）并启用 `ContactPickupTracker` 后，无 `F` 提示触碰吸收事件检出 **`324` 次**（修复前 `0` 次）；
     - 如实记录定位瓶颈：两集录像实际区域为心愿原野/花焰群岛（蜗牛农场/落石谷/迷雾森林/纪念山地等），而当前 `maps/wishfield/_map-frame.png` 实为星海总览底图，导致有效定位帧仅 `21/6199`（`0.34%`），后续补充对应区域底图后即可全图精确定位。
-- **AST 纯度与全量回归**：`core/` + `start_nav.py` + `tools/{learn_from_video,build_region_map,extract_map_from_video,capture_region_map}.py` 违规导入为 **0**；P6-01~P6-09 共 28 项单测通过，全仓库全量 **380 项单测全部通过**（`OK (skipped=13)`）。
+- **AST 纯度与全量回归**：`core/` + `start_nav.py` + `tools/{learn_from_video,build_region_map,extract_map_from_video,capture_region_map}.py` 违规导入为 **0**；P6-01~P6-09 共 29 项单测通过，全仓库全量 **381 项单测全部通过**（`OK (skipped=13)`）。
 - **P6-09 实机运行时参数对齐、触碰采集模式与 `--probe-live` 探针验证（2026-12-09）**：
   - `AutonomousCollectorApp._build_vision_pipeline_for_region` 对 `<=1280px` 全景底图与自适应配置自动启用 `auto_detect_circle=True`、`multiscale_enabled=True`、`min_multiscale_tpl_px=14` 与 `(0.14..1.0)` 多尺度，单测验证 `1024×1024` 底图 `0.20x` 小地图零输入探针精准锁定；
   - `configs/collectible_profiles.json` 为 `starlight_pursuit` 标记 `"interaction_mode": "contact"`，`CollectionInteractor` + `CollectionTaskEngine` 验证无 `F` 提示零按键自动确认采集并回写 `COLLECTED_COOLDOWN`，同时保留 `stardust` 的 `F` 键交互逻辑；

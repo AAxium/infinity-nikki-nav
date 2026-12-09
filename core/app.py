@@ -842,6 +842,33 @@ class AutonomousCollectorApp:
             'inputs_sent': 0,
         }
 
+    def focus_game_window(self, settle_sec: float = 0.25) -> bool:
+        """通过 Win32 API 自动将《无限暖暖》游戏窗口前置激活（dry-run 恒返回 True，绝不发送键鼠）。"""
+        self.initialize()
+        if self._config.dry_run:
+            return True
+        assert self._window_locator is not None
+        try:
+            win = self._window_locator.locate(require_visible=True, allow_minimized=True)
+        except (WindowNotFoundError, Exception):
+            return False
+        if win is None or not getattr(win, 'hwnd', 0):
+            return False
+        try:
+            u32 = ctypes.windll.user32
+            hwnd = int(win.hwnd)
+            if win.is_minimized:
+                u32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            else:
+                u32.ShowWindow(hwnd, 5)  # SW_SHOW
+            u32.BringWindowToTop(hwnd)
+            ok = bool(u32.SetForegroundWindow(hwnd))
+            if settle_sec > 0.0:
+                time.sleep(float(settle_sec))
+            return ok or bool(u32.GetForegroundWindow() == hwnd)
+        except Exception:
+            return False
+
     def has_game_window(self) -> bool:
         """检查当前是否存在运行中的游戏窗口（dry-run 恒返回 True）。"""
         self.initialize()

@@ -151,6 +151,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action='store_true',
         help='零输入实机定位自检：仅抓取当前游戏窗口 1 帧并输出小地图圆环、区域坐标、锁定尺度与置信度后退出',
     )
+    parser.add_argument(
+        '--focus-game',
+        action='store_true',
+        help='运行前通过 Win32 API 自动前置激活《无限暖暖》游戏窗口（免手动切窗）',
+    )
     return parser
 
 
@@ -201,6 +206,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
 
     with AutonomousCollectorApp(cfg) as app:
+        if args.focus_game and not dry_run:
+            app.focus_game_window()
+
         if probe_live:
             probe_res = app.probe_live_localization(region_id=explicit_region or None)
             print(json.dumps(probe_res, ensure_ascii=False, indent=2))
