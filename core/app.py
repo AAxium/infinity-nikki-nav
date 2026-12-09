@@ -1106,7 +1106,7 @@ class AutonomousCollectorApp:
                 assert self._window_locator is not None
                 assert self._capturer is not None
                 try:
-                    win = self._window_locator.find_window()
+                    win = self._window_locator.locate()
                     if win is None or win.is_minimized:
                         self._window_found = False
                         self._executor.keyboard.release_all()
