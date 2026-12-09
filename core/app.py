@@ -813,8 +813,17 @@ class AutonomousCollectorApp:
         t0 = time.perf_counter()
         vres = vp.process_frame(pkt)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        patch = getattr(vres, 'patch', None) or getattr(vres, 'minimap', None)
+        patch = getattr(vres, 'minimap_patch', None) or getattr(vres, 'patch', None) or vp.preprocessor.preprocess(norm_res.frame_bgr)
         pose = vres.pose
+        saved_frame_path: Optional[str] = None
+        if not self._config.dry_run and frame_bgr is None:
+            try:
+                diag_out = Path('cache/probe_live.png')
+                diag_out.parent.mkdir(parents=True, exist_ok=True)
+                cv2.imencode('.png', norm_res.frame_bgr)[1].tofile(str(diag_out))
+                saved_frame_path = str(diag_out)
+            except Exception:
+                saved_frame_path = None
         return {
             'schema_version': 'live_probe_v1',
             'status': 'ok',
@@ -822,10 +831,14 @@ class AutonomousCollectorApp:
             'window_found': bool(window_found),
             'is_foreground': bool(is_foreground),
             'window_size': [int(w), int(h)],
+            'frame_brightness_mean': round(float(norm_res.frame_bgr.mean()), 2),
+            'saved_frame_path': saved_frame_path,
             'minimap': {
-                'radius_px': int(patch.radius_px) if patch is not None else 0,
-                'is_occluded': bool(patch.is_occluded) if patch is not None else True,
-                'valid_terrain_px': int(cv2.countNonZero(patch.terrain_mask)) if patch is not None else 0,
+                'center_norm': [round(float(patch.center_norm[0]), 2), round(float(patch.center_norm[1]), 2)],
+                'radius_px': int(patch.radius_px),
+                'is_occluded': bool(patch.is_occluded),
+                'ui_occluded_ratio': round(float(patch.ui_occluded_ratio), 4),
+                'valid_terrain_px': int(cv2.countNonZero(patch.terrain_mask)),
             },
             'pose': {
                 'region_id': pose.coord.region_id if pose.coord is not None else target_rid,
