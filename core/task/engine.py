@@ -40,6 +40,52 @@ from core.vision.pipeline import VisionPipeline
 PoseProviderFn = Callable[[np.ndarray, float], Tuple[PoseEstimate, LocalizationDecision]]
 
 
+def compute_assist_guidance(
+    pose: Optional[PoseEstimate],
+    active_target: Optional[TargetCandidate],
+    active_path: Optional[PlannedPath],
+) -> Tuple[Optional[float], str, Optional[float]]:
+    """计算纯只读领航指引：(相对偏转角 turn_deg, 中文方向提示 turn_hint, 目标剩余距离 target_distance)。
+
+    角度约定：+x 东=0°，-y 北=+90°，逆时针为正；turn_deg > 0 表示向左偏转，turn_deg < 0 表示向右偏转。
+    """
+    if pose is None or pose.coord is None or active_target is None:
+        return None, '', None
+    if pose.coord.region_id != active_target.coord.region_id:
+        return None, f'请前往 {active_target.coord.region_id}', None
+
+    px, py = float(pose.coord.x), float(pose.coord.y)
+    tx, ty = float(active_target.coord.x), float(active_target.coord.y)
+    target_dist = math.hypot(tx - px, ty - py)
+
+    # 优先指向路径上的下一有效路点，避免绕障时直指障碍物后方
+    guide_x, guide_y = tx, ty
+    if active_path is not None and active_path.waypoints:
+        for wp in active_path.waypoints:
+            if wp.region_id == pose.coord.region_id and math.hypot(float(wp.x) - px, float(wp.y) - py) > 2.5:
+                guide_x, guide_y = float(wp.x), float(wp.y)
+                break
+
+    if target_dist <= 3.0:
+        return 0.0, '已抵达目标附近', round(target_dist, 2)
+
+    if pose.heading_deg is None:
+        return None, '等待朝向锁定', round(target_dist, 2)
+
+    desired_deg = math.degrees(math.atan2(-(guide_y - py), guide_x - px))
+    turn_deg = ((desired_deg - float(pose.heading_deg) + 180.0) % 360.0) - 180.0
+    abs_t = abs(turn_deg)
+    if abs_t <= 15.0:
+        hint = '直行'
+    elif abs_t >= 150.0:
+        hint = '向后掉头'
+    elif turn_deg > 0.0:
+        hint = f'左前方 {int(round(abs_t))}°' if abs_t <= 75.0 else f'向左转 {int(round(abs_t))}°'
+    else:
+        hint = f'右前方 {int(round(abs_t))}°' if abs_t <= 75.0 else f'向右转 {int(round(abs_t))}°'
+    return round(turn_deg, 1), hint, round(target_dist, 2)
+
+
 @dataclass(frozen=True)
 class TaskEngineConfig:
     """动态采集任务引擎配置。"""
@@ -53,6 +99,11 @@ class TaskEngineConfig:
     discovery_ahead_world: float = 3.0
     discovery_min_confidence: float = 0.65
     discovery_merge_radius: float = 4.0
+    discovery_cooldown_sec: float = 0.0
+    max_lost_frames: int = 30
+    max_lost_sec: float = 5.0
+    assist_mode: bool = False
+    assist_arrival_radius: float = 3.5
 
 
 @dataclass(frozen=True)
@@ -74,6 +125,10 @@ class TaskTelemetrySnapshot:
     discovered_nodes_count: int
     elapsed_sec: float
     exit_reason: str = ''
+    assist_mode: bool = False
+    turn_deg: Optional[float] = None
+    turn_hint: str = ''
+    target_distance: Optional[float] = None
 
 
 class CollectionTaskEngine:
@@ -107,7 +162,7 @@ class CollectionTaskEngine:
         self._config: TaskEngineConfig = config or TaskEngineConfig()
 
         self._fsm = CollectionStateMachine(
-            on_terminal_release=self._executor.keyboard.release_all,
+            on_terminal_release=(lambda: None) if self._config.assist_mode else self._executor.keyboard.release_all,
         )
         self._goal: CollectionGoal = CollectionGoal(
             target_counts=dict(self._config.target_counts),
@@ -162,11 +217,16 @@ class CollectionTaskEngine:
         self._collections_depleted = 0
         self._collections_timeout = 0
         self._discovered_nodes_count = 0
+        self._consecutive_lost_frames: int = 0
+        self._consecutive_lost_sec: float = 0.0
+        self._last_discovery_ts: float = -1e9
+        self._seen_discovery_ids: Set[str] = set()
         self._fsm.transition_to(TaskState.PRECHECK_SAFETY, 'task_started', now_ts)
 
     def stop(self, reason: str = 'user_stopped', now_ts: float = 0.0) -> None:
         """受控人工停止任务并释放全部按键。"""
-        self._executor.keyboard.release_all()
+        if not self._config.assist_mode:
+            self._executor.keyboard.release_all()
         if not self._fsm.is_terminal:
             self._exit_reason = str(reason)
             self._fsm.transition_to(TaskState.ABORTED_SAFE, reason, now_ts)
@@ -175,6 +235,11 @@ class CollectionTaskEngine:
         conf = (
             self._last_pose.confidence_level
             if self._last_pose is not None else ConfidenceLevel.LOST
+        )
+        turn_deg, turn_hint, target_dist = compute_assist_guidance(
+            self._last_pose,
+            self._active_target,
+            self._active_path,
         )
         return TaskTelemetrySnapshot(
             state=self._fsm.current_state,
@@ -192,11 +257,16 @@ class CollectionTaskEngine:
             discovered_nodes_count=self._discovered_nodes_count,
             elapsed_sec=max(0.0, float(now_ts) - self._started_at),
             exit_reason=self._exit_reason,
+            assist_mode=bool(self._config.assist_mode),
+            turn_deg=turn_deg,
+            turn_hint=turn_hint,
+            target_distance=target_dist,
         )
 
     def _abort_safe(self, reason: str, now_ts: float) -> TaskTelemetrySnapshot:
         self._exit_reason = str(reason)
-        self._executor.keyboard.release_all()
+        if not self._config.assist_mode:
+            self._executor.keyboard.release_all()
         if not self._fsm.is_terminal:
             self._fsm.transition_to(TaskState.ABORTED_SAFE, reason, now_ts)
         return self._snapshot(now_ts)
@@ -249,6 +319,8 @@ class CollectionTaskEngine:
         """在 NAVIGATING 过程中检测前方新资源点，空间去重入库并在更优时触发抢占重规划。"""
         if not self._config.enable_en_route_discovery or pose.coord is None:
             return False
+        if self._config.discovery_cooldown_sec > 0.0 and (now_ts - self._last_discovery_ts) < self._config.discovery_cooldown_sec:
+            return False
         pending_mats = set(self._goal.pending_materials())
         if not pending_mats:
             return False
@@ -282,8 +354,12 @@ class CollectionTaskEngine:
             source='en_route_vision',
             now_ts=now_ts,
         )
+        self._last_discovery_ts = float(now_ts)
         if self._active_target is not None and disc_node.node_id == self._active_target.node_id:
             return False
+        if disc_node.node_id in self._seen_discovery_ids:
+            return False
+        self._seen_discovery_ids.add(disc_node.node_id)
 
         self._discovered_nodes_count += 1
         rctx = ReplanContext(
@@ -323,7 +399,8 @@ class CollectionTaskEngine:
             return self._abort_safe(reason, ts)
 
         if not is_foreground:
-            self._executor.keyboard.release_all()
+            if not self._config.assist_mode:
+                self._executor.keyboard.release_all()
             self._unfocused_elapsed += max(0.0, float(dt_sec))
             if self._unfocused_elapsed >= self._config.max_unfocused_sec:
                 return self._abort_safe('window_unfocused_timeout', ts)
@@ -336,6 +413,9 @@ class CollectionTaskEngine:
         # 2. 获取实时位姿与定位置信度决策
         pose, decision = self._get_pose_and_decision(frame_bgr, is_foreground, ts)
         self._last_pose = pose
+        if pose.coord is not None and decision.is_pose_trusted:
+            self._consecutive_lost_frames = 0
+            self._consecutive_lost_sec = 0.0
         state = self._fsm.current_state
 
         # 3. 17 状态分派处理
@@ -352,10 +432,26 @@ class CollectionTaskEngine:
             return self._snapshot(ts)
 
         if state == TaskState.RECOVERING_LOCALIZATION:
-            self._nav.step(pose, decision, self._goal, is_foreground=is_foreground, dt_sec=dt_sec, now_ts=ts)
+            if not self._config.assist_mode:
+                self._nav.step(pose, decision, self._goal, is_foreground=is_foreground, dt_sec=dt_sec, now_ts=ts)
             if decision.is_pose_trusted and pose.coord is not None and not decision.should_halt_movement:
-                next_s = TaskState.NAVIGATING if self._active_target is not None else TaskState.EVALUATING_QUOTA
+                self._consecutive_lost_frames = 0
+                self._consecutive_lost_sec = 0.0
+                if self._pending_trigger is not None:
+                    next_s = TaskState.REPLANNING
+                elif self._active_target is not None:
+                    next_s = TaskState.NAVIGATING
+                else:
+                    next_s = TaskState.EVALUATING_QUOTA
                 self._fsm.transition_to(next_s, 'localization_restored', ts)
+            else:
+                self._consecutive_lost_frames += 1
+                self._consecutive_lost_sec += max(0.0, float(dt_sec))
+                if (
+                    self._consecutive_lost_frames >= max(1, int(self._config.max_lost_frames))
+                    and self._consecutive_lost_sec >= float(self._config.max_lost_sec)
+                ):
+                    return self._abort_safe('localization_lost_timeout', ts)
             return self._snapshot(ts)
 
         if state == TaskState.EVALUATING_QUOTA:
@@ -368,7 +464,11 @@ class CollectionTaskEngine:
 
         if state == TaskState.PLANNING_TARGET:
             if pose.coord is None:
-                return self._abort_safe('missing_pose_for_planning', ts)
+                self._consecutive_lost_frames += 1
+                self._consecutive_lost_sec += max(0.0, float(dt_sec))
+                self._recovery_count += 1
+                self._fsm.transition_to(TaskState.RECOVERING_LOCALIZATION, 'planning_pose_missing_recover', ts)
+                return self._snapshot(ts)
             plan_res = self._planner.plan_next(pose.coord, self._goal, now_ts=ts)
             if plan_res.goal_completed:
                 self._exit_reason = 'goal_completed'
@@ -379,25 +479,28 @@ class CollectionTaskEngine:
 
             self._target_started_at = ts
             self._sync_nav_plan(plan_res.selected_target, plan_res.planned_path, teleport_completed=False)
-            if plan_res.planned_path.via_teleport_id:
+            if plan_res.planned_path.via_teleport_id and not self._config.assist_mode:
                 self._fsm.transition_to(TaskState.PREPARING_TELEPORT, 'teleport_route_selected', ts)
             else:
                 self._fsm.transition_to(TaskState.NAVIGATING, 'walk_route_selected', ts)
             return self._snapshot(ts)
 
         if state == TaskState.PREPARING_TELEPORT:
-            self._executor.keyboard.release_all()
+            if not self._config.assist_mode:
+                self._executor.keyboard.release_all()
             self._fsm.transition_to(TaskState.EXECUTING_TELEPORT, 'teleport_ready', ts)
             return self._snapshot(ts)
 
         if state == TaskState.EXECUTING_TELEPORT:
-            self._nav.step(pose, decision, self._goal, is_foreground=is_foreground, dt_sec=dt_sec, now_ts=ts)
+            if not self._config.assist_mode:
+                self._nav.step(pose, decision, self._goal, is_foreground=is_foreground, dt_sec=dt_sec, now_ts=ts)
             self._fsm.transition_to(TaskState.NAVIGATING, 'teleport_executed', ts)
             return self._snapshot(ts)
 
         if state == TaskState.NAVIGATING:
             if decision.should_halt_movement or not decision.is_pose_trusted or pose.coord is None:
-                self._executor.keyboard.release_all()
+                if not self._config.assist_mode:
+                    self._executor.keyboard.release_all()
                 self._recovery_count += 1
                 self._fsm.transition_to(TaskState.RECOVERING_LOCALIZATION, 'nav_localization_lost', ts)
                 return self._snapshot(ts)
@@ -407,9 +510,24 @@ class CollectionTaskEngine:
                 self._fsm.transition_to(TaskState.REPLANNING, 'single_target_timeout', ts)
                 return self._snapshot(ts)
 
-            # 沿途动态发现未入库资源点并在更优时抢占重规划
-            if self._try_en_route_discovery(frame_bgr, pose, ts):
+            # 沿途动态发现未入库资源点并在更优时抢占重规划（纯只读领航模式下禁用自动发现抢占，专注既定采集点）
+            if not self._config.assist_mode and self._try_en_route_discovery(frame_bgr, pose, ts):
                 self._fsm.transition_to(TaskState.REPLANNING, 'en_route_resource_discovered', ts)
+                return self._snapshot(ts)
+
+            if self._config.assist_mode:
+                if self._active_target is None:
+                    self._fsm.transition_to(TaskState.REPLANNING, 'assist_missing_target', ts)
+                    return self._snapshot(ts)
+                dist = math.hypot(
+                    float(pose.coord.x) - float(self._active_target.coord.x),
+                    float(pose.coord.y) - float(self._active_target.coord.y),
+                )
+                if (
+                    pose.coord.region_id == self._active_target.coord.region_id
+                    and dist <= float(self._config.assist_arrival_radius)
+                ):
+                    self._fsm.transition_to(TaskState.APPROACHING_COLLECTIBLE, 'assist_arrived_at_target', ts)
                 return self._snapshot(ts)
 
             nav_res = self._nav.step(pose, decision, self._goal, is_foreground=is_foreground, dt_sec=dt_sec, now_ts=ts)
@@ -447,7 +565,16 @@ class CollectionTaskEngine:
 
         if state == TaskState.REPLANNING:
             if pose.coord is None:
-                return self._abort_safe('missing_pose_for_replan', ts)
+                self._consecutive_lost_frames += 1
+                self._consecutive_lost_sec += max(0.0, float(dt_sec))
+                self._recovery_count += 1
+                if (
+                    self._consecutive_lost_frames >= max(1, int(self._config.max_lost_frames))
+                    and self._consecutive_lost_sec >= float(self._config.max_lost_sec)
+                ):
+                    return self._abort_safe('localization_lost_timeout', ts)
+                self._fsm.transition_to(TaskState.RECOVERING_LOCALIZATION, 'replan_pose_missing_recover', ts)
+                return self._snapshot(ts)
             if self._pending_trigger is not None:
                 trig = self._pending_trigger
                 disc = self._pending_discovered_node
@@ -471,7 +598,7 @@ class CollectionTaskEngine:
                     return self._abort_safe('NO_REACHABLE_TARGETS', ts)
                 self._target_started_at = ts
                 self._sync_nav_plan(plan_res.selected_target, plan_res.planned_path, teleport_completed=False)
-                if plan_res.planned_path.via_teleport_id:
+                if plan_res.planned_path.via_teleport_id and not self._config.assist_mode:
                     self._fsm.transition_to(TaskState.PREPARING_TELEPORT, 'replanned_teleport', ts)
                 else:
                     self._fsm.transition_to(TaskState.NAVIGATING, 'replanned_walk', ts)
@@ -485,7 +612,8 @@ class CollectionTaskEngine:
             return self._snapshot(ts)
 
         if state == TaskState.APPROACHING_COLLECTIBLE:
-            self._executor.keyboard.release_all()
+            if not self._config.assist_mode:
+                self._executor.keyboard.release_all()
             self._collector.reset()
             self._fsm.transition_to(TaskState.VERIFYING_PRESENCE, 'stationary_ready_to_verify', ts)
             return self._snapshot(ts)
@@ -513,6 +641,7 @@ class CollectionTaskEngine:
                 should_halt_movement=decision.should_halt_movement,
                 now_ts=ts,
                 distance_to_target=dist_to_target,
+                assist_mode=bool(self._config.assist_mode),
             )
             if c_res.status == CollectionOutcomeStatus.HALTED_BY_SAFETY:
                 if self._executor.safety_guard.is_stopped:

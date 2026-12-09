@@ -115,6 +115,7 @@ class AppRuntimeConfig:
     max_unfocused_sec: float = 10.0
     cell_size_world: float = 10.0
     enable_hotkey_monitor: bool = False
+    assist_mode: bool = False
     adaptive_multiscale_vision: bool = True
     multiscale_factors: Tuple[float, ...] = (0.14, 0.16, 0.20, 0.26, 0.34, 0.48, 0.70, 1.0)
     min_multiscale_tpl_px: int = 14
@@ -278,6 +279,10 @@ def snapshot_to_dict(
         'discovered_nodes_count': int(snap.discovered_nodes_count),
         'elapsed_sec': round(float(snap.elapsed_sec), 3),
         'exit_reason': snap.exit_reason,
+        'assist_mode': bool(snap.assist_mode),
+        'turn_deg': snap.turn_deg,
+        'turn_hint': snap.turn_hint,
+        'target_distance': snap.target_distance,
         'safety': {
             'is_stopped': bool(is_stopped),
             'stop_reason': stop_reason,
@@ -585,8 +590,22 @@ class AutonomousCollectorApp:
             )
         else:
             self._safety_guard = SafetyGuard(emergency_vks=(VK_F12, VK_END))
-            self._keyboard = Win32KeyboardDriver(register_atexit=True)
-            self._mouse = Win32MouseDriver(pixels_per_deg=6.0)
+            if self._config.assist_mode:
+                # 纯只读领航模式：强制注入空操作 SendInput，物理级杜绝任何键鼠注入
+                _noop_send = lambda _n, _p, _cb: 0  # noqa: E731
+                self._keyboard = Win32KeyboardDriver(
+                    send_input_fn=_noop_send,
+                    register_atexit=False,
+                    sleep_fn=lambda _: None,
+                )
+                self._mouse = Win32MouseDriver(
+                    send_input_fn=_noop_send,
+                    pixels_per_deg=6.0,
+                    sleep_fn=lambda _: None,
+                )
+            else:
+                self._keyboard = Win32KeyboardDriver(register_atexit=True)
+                self._mouse = Win32MouseDriver(pixels_per_deg=6.0)
             if self._config.enable_hotkey_monitor:
                 self._safety_guard.start_monitoring()
 
@@ -703,7 +722,10 @@ class AutonomousCollectorApp:
                 max_task_duration_sec=self._config.max_task_duration_sec,
                 max_target_duration_sec=self._config.max_target_duration_sec,
                 max_unfocused_sec=self._config.max_unfocused_sec,
-                enable_en_route_discovery=True,
+                enable_en_route_discovery=(not self._config.assist_mode),
+                discovery_min_confidence=0.65 if self._config.dry_run else 0.82,
+                discovery_cooldown_sec=0.0 if self._config.dry_run else 3.0,
+                assist_mode=bool(self._config.assist_mode),
             ),
         )
         self._initialized = True

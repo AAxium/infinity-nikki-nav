@@ -9,11 +9,11 @@
   "profiles": {
     "starlight_pursuit": {
       "interaction_mode": "contact",
-      "hsv_low": [0, 12, 205],
-      "hsv_high": [120, 115, 255],
-      "min_area_px": 20.0,
-      "max_area_px": 4500.0,
-      "min_v_peak": 225
+      "hsv_low": [10, 18, 232],
+      "hsv_high": [95, 72, 255],
+      "min_area_px": 40.0,
+      "max_area_px": 1400.0,
+      "min_v_peak": 242
     },
     "stardust": {
       "hsv_low": [125, 65, 165],

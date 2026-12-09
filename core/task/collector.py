@@ -157,42 +157,60 @@ class CollectionInteractor:
         pickup_feedback_detected: bool = False,
         interaction_mode: Optional[str] = None,
         distance_to_target: Optional[float] = None,
+        assist_mode: bool = False,
     ) -> CollectionStepResult:
         """执行单帧采集核验、受控交互或结果确认，并自动回写资源数据库。"""
         ts = float(time.time() if now_ts is None else now_ts)
 
-        # 1. 前置安全门控（急停 / 失焦 / 低置信度立即释放全键并阻断交互）
-        allowed, guard_reason = self._executor.enforce_guard(
-            is_foreground=is_foreground,
-            should_halt_movement=should_halt_movement,
-        )
-        if not allowed:
-            return CollectionStepResult(
-                status=CollectionOutcomeStatus.HALTED_BY_SAFETY,
-                node_id=node_id,
-                material_type=material_type,
-                attempt_count=self._attempt_count,
-                actual_yield=0,
-                detection=None,
-                message=f'safety_blocked:{guard_reason}',
+        # 1. 前置安全门控（急停 / 失焦 / 低置信度立即释放全键并阻断交互；纯只读领航模式下零键鼠调用）
+        if assist_mode:
+            if self._executor.safety_guard.poll_once() or self._executor.safety_guard.is_stopped:
+                return CollectionStepResult(
+                    status=CollectionOutcomeStatus.HALTED_BY_SAFETY,
+                    node_id=node_id,
+                    material_type=material_type,
+                    attempt_count=0,
+                    actual_yield=0,
+                    detection=None,
+                    message='safety_blocked:estop',
+                )
+        else:
+            allowed, guard_reason = self._executor.enforce_guard(
+                is_foreground=is_foreground,
+                should_halt_movement=should_halt_movement,
             )
+            if not allowed:
+                return CollectionStepResult(
+                    status=CollectionOutcomeStatus.HALTED_BY_SAFETY,
+                    node_id=node_id,
+                    material_type=material_type,
+                    attempt_count=self._attempt_count,
+                    actual_yield=0,
+                    detection=None,
+                    message=f'safety_blocked:{guard_reason}',
+                )
 
         # 切换新点位时重置会话状态
         if self._active_node_id != node_id:
             self.reset()
             self._active_node_id = node_id
 
-        # 静止交互：先确保移动按键完全释放，避免边走边按 F 走过头
-        self._executor.keyboard.release_all()
+        # 静止交互：先确保移动按键完全释放，避免边走边按 F 走过头（assist_mode 下禁止任何键鼠调用）
+        if not assist_mode:
+            self._executor.keyboard.release_all()
 
         det = self._detector.detect(frame_bgr, target_material=material_type)
 
-        # 1.5 触碰型采集模式（例如「星光的追寻」starlight_pursuit）：
+        # 1.5 触碰型采集模式（例如「星光的追寻」starlight_pursuit）或纯只读领航模式：
         # 无需按 F 键，也无需等待 F 提示框；角色近距抵达或光球吸收消失即直接确认采集成功
         mode = (
-            str(interaction_mode).strip().lower()
-            if interaction_mode is not None
-            else ('contact' if material_type in self._config.contact_materials else 'key')
+            'contact'
+            if assist_mode
+            else (
+                str(interaction_mode).strip().lower()
+                if interaction_mode is not None
+                else ('contact' if material_type in self._config.contact_materials else 'key')
+            )
         )
         if mode == 'contact':
             contact_sig = self._contact_tracker.update(det, target_materials={material_type})

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import json
 from pathlib import Path
 import sys
@@ -23,7 +24,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from core.app import AppRuntimeConfig, AutonomousCollectorApp, snapshot_to_dict  # noqa: E402
-from core.task import TaskState  # noqa: E402
+from core.task import TaskState, TaskTelemetrySnapshot  # noqa: E402
 from core.vision import (  # noqa: E402
     MapCoordinateTransform,
     OpenWorldVideoLearner,
@@ -31,6 +32,29 @@ from core.vision import (  # noqa: E402
     VisionPipeline,
     discover_videos_in_dir,
 )
+
+
+def format_heartbeat_line(snap: TaskTelemetrySnapshot, now_str: Optional[str] = None) -> str:
+    """格式化 1 Hz 结构化终端心跳行（含区域、坐标、朝向、目标、距离、指引方向与进度）。"""
+    ts_label = now_str or datetime.now().strftime('%H:%M:%S')
+    if snap.pose is not None and snap.pose.coord is not None:
+        region = snap.pose.coord.region_id
+        coord_str = f'({snap.pose.coord.x:.1f},{snap.pose.coord.y:.1f})'
+        hdg_str = f'{snap.pose.heading_deg:.1f}°' if snap.pose.heading_deg is not None else '--'
+    else:
+        region = '--'
+        coord_str = '(--,--)'
+        hdg_str = '--'
+    target_str = snap.active_target_id or '--'
+    dist_str = f'{snap.target_distance:.1f}' if snap.target_distance is not None else '--'
+    hint_str = snap.turn_hint or '--'
+    done = sum(snap.collected_counts.values())
+    total = sum(snap.target_counts.values())
+    mode_tag = '[领航]' if snap.assist_mode else ''
+    return (
+        f'[{ts_label}] [{snap.state.value}]{mode_tag} {region} | 坐标{coord_str} '
+        f'| 朝向 {hdg_str} | 目标 {target_str} | 距离 {dist_str} | 指引 {hint_str} | 进度 {done}/{total}'
+    )
 
 
 def parse_goal_spec(spec: str) -> Dict[str, int]:
@@ -156,6 +180,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action='store_true',
         help='运行前通过 Win32 API 自动前置激活《无限暖暖》游戏窗口（免手动切窗）',
     )
+    parser.add_argument(
+        '--assist-mode',
+        action='store_true',
+        help='纯只读实机视觉领航模式（强制零键鼠注入，实时打印方向/距离指引并自动触碰销点）',
+    )
     return parser
 
 
@@ -201,6 +230,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         telemetry_path=telemetry_path,
         control_inbox_path=inbox_path,
         dry_run=dry_run,
+        assist_mode=bool(args.assist_mode),
         max_task_duration_sec=float(args.max_duration),
         enable_hotkey_monitor=(not dry_run and not probe_live),
     )
@@ -278,9 +308,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         max_ticks = int(args.max_ticks) if int(args.max_ticks) > 0 else (200 if dry_run else 1000000)
         dt = max(0.01, float(args.dt))
         last_snap = app.engine._snapshot(0.0)
+        last_hb_wall = time.monotonic() - 1.0
 
         for _ in range(max_ticks):
             last_snap = app.tick(dt_sec=dt)
+            now_wall = time.monotonic()
+            if not dry_run and (now_wall - last_hb_wall) >= 1.0:
+                print(format_heartbeat_line(last_snap), file=sys.stderr, flush=True)
+                last_hb_wall = now_wall
             if last_snap.state in (TaskState.COMPLETED, TaskState.ABORTED_SAFE):
                 break
             if not dry_run:
