@@ -126,9 +126,9 @@
 - [x] **P6-09：实机运行时多尺度底图参数对齐、触碰采集模式、零输入定位探针与 `--focus-game` 自动切窗**
   - 交付：`configs/collectible_profiles.json`、`core/app.py`、`core/task/{collector.py,engine.py}`、`start_nav.py`、`tests/test_p6_09_live_runtime_alignment.py`
   - 验收：AST 零禁用依赖；`AutonomousCollectorApp` 对全景底图/自适应模式自动开启 `auto_detect_circle=True`、`multiscale_enabled=True`、`min_multiscale_tpl_px=14` 与 `0.14x–1.0x` 多尺度；`starlight_pursuit` 启用 `interaction_mode: contact` 无 `F` 提示零按键自动确认采集成功并回写冷却（普通材料仍保留 `F` 交互）；`start_nav.py --probe-live` 零盲发输出定位自检 JSON，`--focus-game` 自动 Win32 前置激活游戏窗口；5 项新单测 + 376 项既有单测（全量 381 项）全部通过。
-- [x] **P6-10：3 项实机稳定性修复与纯只读视觉领航助手模式（`--assist-mode`）**
-  - 交付：`configs/collectible_profiles.json`、`core/task/{state_machine.py,collector.py,engine.py}`、`core/app.py`、`start_nav.py`、`tests/test_p6_10_read_only_assist_and_stability.py`
-  - 验收：AST 零禁用依赖；收紧 `starlight_pursuit` 饱和度/亮度/面积阈值并增加沿途发现冷却与去重门控，暖色背景干扰 0 误发现；`REPLANNING`/`PLANNING_TARGET` 遇短时 `pose=None` 自动转 `RECOVERING_LOCALIZATION` 恢复而非中断；`--assist-mode` 物理零 `SendInput` 注入，实时解算相对偏转角 `turn_deg` / 中文方向指引 `turn_hint` / 剩余距离 `target_distance` 并写入 `nav_runtime_v1` 遥测与 1 Hz 终端心跳，手动靠近目标自动触碰销点切下一点；4 项新单测 + 381 项既有单测（全量 385 项）全部通过。
+- [x] **P6-10：多通道输入后端（`--input-backend`）、输入通道探针、3 项实机稳定性修复与纯只读视觉领航模式（`--assist-mode`）**
+  - 交付：`core/input_ctrl/{__init__.py,keyboard.py,window.py,serial_hid.py}`、`tools/probe_input_channels.py`、`configs/collectible_profiles.json`、`core/task/{state_machine.py,collector.py,engine.py}`、`core/app.py`、`start_nav.py`、`tests/test_p6_10_read_only_assist_and_stability.py`、`tests/test_p6_10_input_bypass_and_stability.py`
+  - 验收：AST 零禁用依赖；修复 64 位 `SendInput` `argtypes` 并实现 5 种可切换输入后端（`scancode` / `dev_compat` / `hwnd_msg` / `xinput` / `serial_hid`）与 `SafetyGuard` `F12`/`End` 急停全释放；新增 `tools/probe_input_channels.py` 受控 MAD 通道自动探针；收紧 `starlight_pursuit` 阈值与发现冷却、`REPLANNING` 失锁转 `RECOVERING_LOCALIZATION`、`--assist-mode` 零注入实时领航与 1 Hz 心跳；11 项新单测 + 381 项既有单测（全量 392 项）全部通过。
 
 ---
 

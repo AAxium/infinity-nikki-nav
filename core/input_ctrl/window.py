@@ -178,3 +178,31 @@ class GameWindowLocator:
                 f'未找到游戏窗口（进程={self.exe_names}, 类={self.window_class}, 可见={require_visible}）'
             )
         return matches[0]
+
+
+def find_viewport_hwnd(parent_hwnd: int) -> int:
+    """定位 UE5 主窗口下的最大可见子渲染视口句柄；若无子视口则回退返回主窗口句柄。"""
+    if not parent_hwnd or win32gui is None:
+        return int(parent_hwnd)
+    best_hwnd = int(parent_hwnd)
+    best_area = -1
+
+    def _visit_child(child_hwnd: int, _extra: object) -> bool:
+        nonlocal best_hwnd, best_area
+        try:
+            if not win32gui.IsWindowVisible(child_hwnd):
+                return True
+            left, top, right, bottom = win32gui.GetClientRect(child_hwnd)
+            area = max(0, right - left) * max(0, bottom - top)
+            if area > best_area:
+                best_area = area
+                best_hwnd = int(child_hwnd)
+        except Exception:
+            pass
+        return True
+
+    try:
+        win32gui.EnumChildWindows(int(parent_hwnd), _visit_child, None)
+    except Exception:
+        return int(parent_hwnd)
+    return best_hwnd

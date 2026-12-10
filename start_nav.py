@@ -24,6 +24,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from core.app import AppRuntimeConfig, AutonomousCollectorApp, snapshot_to_dict  # noqa: E402
+from core.input_ctrl import SUPPORTED_INPUT_BACKENDS  # noqa: E402
 from core.task import TaskState, TaskTelemetrySnapshot  # noqa: E402
 from core.vision import (  # noqa: E402
     MapCoordinateTransform,
@@ -185,6 +186,19 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action='store_true',
         help='纯只读实机视觉领航模式（强制零键鼠注入，实时打印方向/距离指引并自动触碰销点）',
     )
+    parser.add_argument(
+        '--input-backend',
+        type=str,
+        choices=list(SUPPORTED_INPUT_BACKENDS),
+        default='scancode',
+        help='实机输入后端通道：scancode / dev_compat / hwnd_msg / xinput / serial_hid（默认 scancode）',
+    )
+    parser.add_argument(
+        '--serial-port',
+        type=str,
+        default='',
+        help='配合 --input-backend serial_hid 使用：USB HID 硬件模拟器串口号（如 COM3）',
+    )
     return parser
 
 
@@ -231,6 +245,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         control_inbox_path=inbox_path,
         dry_run=dry_run,
         assist_mode=bool(args.assist_mode),
+        input_backend=str(args.input_backend),
+        serial_port=str(args.serial_port or ''),
         max_task_duration_sec=float(args.max_duration),
         enable_hotkey_monitor=(not dry_run and not probe_live),
     )

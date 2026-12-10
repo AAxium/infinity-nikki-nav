@@ -1,12 +1,14 @@
 # 变更日志（CHANGELOG）
 
-## [P6-10] 2026-12 — 3 项实机稳定性修复与纯只读视觉领航助手模式（`--assist-mode`）
+## [P6-10] 2026-12 — 多通道输入后端（`--input-backend`）、实机输入探针、3 项稳定性修复与纯只读视觉领航模式（`--assist-mode`）
 
 ### 修复与新增
+- `core/input_ctrl/{keyboard.py,window.py,serial_hid.py,__init__.py}`、`core/app.py`、`start_nav.py`：显式绑定 64 位 `user32.SendInput` `argtypes`/`restype`，新增 `find_viewport_hwnd` 与 5 种可切换输入后端（`--input-backend scancode|dev_compat|hwnd_msg|xinput|serial_hid`、`--serial-port`）：其中 `dev_compat` 同时填充 `wVk` + `MapVirtualKeyW` `wScan`，`hwnd_msg` 向 UE5 子视口投递带扫描码 `lParam` 的窗口消息，`xinput` 可选支持 `vgamepad` 并在未安装时优雅降级，`serial_hid` 预留外接 RP2040/Arduino USB HID 串口协议；全部后端受 `SafetyGuard`（`F12`/`End` 急停全释放）保护。
+- `tools/probe_input_channels.py`：新增实机输入通道自动探测工具，依次以受控 0.35s `W` + 视角微调结合操作前后画面像素 MAD 自动判定有效通道，无窗口/失焦/急停时严格零输入安全退出。
 - `configs/collectible_profiles.json`、`core/task/engine.py`：收紧 `starlight_pursuit` 在线视觉特征阈值（`hsv_low=[10,18,232]`, `hsv_high=[95,72,255]`, `area=40..1400`, `min_v_peak=242`），并在 `CollectionTaskEngine` 中新增沿途发现冷却（`discovery_cooldown_sec`）、空间去重集合与高置信度门控，彻底消除暖色背景误发现刷屏。
 - `core/task/state_machine.py`、`core/task/engine.py`：允许 `REPLANNING` 与 `PLANNING_TARGET` 在遇单帧/短时 `pose=None` 时转入 `RECOVERING_LOCALIZATION` 尝试恢复，仅当连续失锁同时超过 `max_lost_frames=30` 且 `max_lost_sec=5.0` 时才安全退出，修复 `missing_pose_for_replan` 过早中断问题。
 - `core/task/engine.py`、`core/task/collector.py`、`core/app.py`、`start_nav.py`：新增纯只读实机视觉领航模式 `--assist-mode`（空操作 `SendInput` 物理级零键鼠注入、实时计算 `compute_assist_guidance` 相对偏转角 `turn_deg` / 中文方向提示 `turn_hint` / 剩余距离 `target_distance`、手动靠近自动触碰销点并切下一点、同步写入 `nav_runtime_v1` 遥测），并新增 1 Hz 结构化终端心跳日志 `format_heartbeat_line`。
-- `tests/test_p6_10_read_only_assist_and_stability.py`：4 项单测（AST 零依赖、`REPLANNING` 失锁恢复、暖色干扰防误检、`--assist-mode` 零输入指引/触碰销点/1Hz 心跳）；全量 385 项单测 100% 通过。
+- `tests/test_p6_10_read_only_assist_and_stability.py`、`tests/test_p6_10_input_bypass_and_stability.py`：共 11 项新单测（AST 零依赖、5 种输入后端与急停全释放、通道探针 Mock、`REPLANNING` 失锁恢复、暖色干扰防误检、`--assist-mode` 零输入指引/触碰销点/1Hz 心跳）；全量 392 项单测 100% 通过。
 
 ## [P6-09] 2026-12 — 实机运行时多尺度底图参数对齐、触碰采集模式与 `--probe-live` 零输入探针
 

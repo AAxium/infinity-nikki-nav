@@ -38,15 +38,22 @@ from core.contracts import (
 from core.input_ctrl import (
     CaptureError,
     GameWindowLocator,
+    HwndMessageKeyboardDriver,
     INPUT,
     INPUT_KEYBOARD,
     INPUT_MOUSE,
     KEYEVENTF_KEYUP,
+    SUPPORTED_INPUT_BACKENDS,
     SafeInputExecutor,
+    SerialHIDKeyboardDriver,
+    SerialHIDMouseDriver,
+    SerialHIDTransport,
     Win32BitBltCapture,
     Win32KeyboardDriver,
     Win32MouseDriver,
     WindowNotFoundError,
+    XInputGamepadDriver,
+    find_viewport_hwnd,
 )
 from core.mapping import (
     CoordinateTransform,
@@ -119,6 +126,9 @@ class AppRuntimeConfig:
     adaptive_multiscale_vision: bool = True
     multiscale_factors: Tuple[float, ...] = (0.14, 0.16, 0.20, 0.26, 0.34, 0.48, 0.70, 1.0)
     min_multiscale_tpl_px: int = 14
+    input_backend: str = 'scancode'
+    serial_port: str = ''
+    serial_baudrate: int = 115200
 
 
 class _DryRunInputBus:
@@ -300,9 +310,11 @@ class AutonomousCollectorApp:
         self._closed: bool = False
 
         self._safety_guard: Optional[SafetyGuard] = None
-        self._keyboard: Optional[Win32KeyboardDriver] = None
-        self._mouse: Optional[Win32MouseDriver] = None
+        self._keyboard: Any = None
+        self._mouse: Any = None
         self._executor: Optional[SafeInputExecutor] = None
+        self._active_input_backend: str = str(self._config.input_backend or 'scancode')
+        self._serial_transport: Optional[SerialHIDTransport] = None
         self._window_locator: Optional[GameWindowLocator] = None
         self._capturer: Optional[Win32BitBltCapture] = None
 
@@ -373,6 +385,54 @@ class AutonomousCollectorApp:
     @property
     def active_region_id(self) -> str:
         return self._active_region_id
+
+    @property
+    def active_input_backend(self) -> str:
+        return self._active_input_backend
+
+    def _create_live_input_drivers(self) -> Tuple[Any, Any, str]:
+        """根据配置构造实机输入后端驱动（支持 scancode / dev_compat / hwnd_msg / xinput / serial_hid）。"""
+        backend = str(self._config.input_backend or 'scancode').strip().lower()
+        if backend not in SUPPORTED_INPUT_BACKENDS:
+            raise ValueError(
+                f'不支持的 input_backend={backend!r}，可选值：{SUPPORTED_INPUT_BACKENDS}'
+            )
+        if backend == 'dev_compat':
+            return (
+                Win32KeyboardDriver(register_atexit=True, mode='dev_compat'),
+                Win32MouseDriver(pixels_per_deg=6.0),
+                'dev_compat',
+            )
+        if backend == 'hwnd_msg':
+            return (
+                HwndMessageKeyboardDriver(hwnd=0, register_atexit=True),
+                Win32MouseDriver(pixels_per_deg=6.0),
+                'hwnd_msg',
+            )
+        if backend == 'xinput':
+            pad = XInputGamepadDriver(register_atexit=True)
+            if pad.is_available:
+                return pad, pad, 'xinput'
+            # 环境未安装 vgamepad / ViGEmBus 时优雅降级为 dev_compat，不崩溃
+            return (
+                Win32KeyboardDriver(register_atexit=True, mode='dev_compat'),
+                Win32MouseDriver(pixels_per_deg=6.0),
+                'dev_compat(fallback_from_xinput)',
+            )
+        if backend == 'serial_hid':
+            port = str(self._config.serial_port or 'COM3').strip()
+            transport = SerialHIDTransport(port=port, baudrate=int(self._config.serial_baudrate))
+            self._serial_transport = transport
+            return (
+                SerialHIDKeyboardDriver(transport=transport, register_atexit=True),
+                SerialHIDMouseDriver(transport=transport, pixels_per_deg=6.0),
+                f'serial_hid({port})',
+            )
+        return (
+            Win32KeyboardDriver(register_atexit=True, mode='scancode'),
+            Win32MouseDriver(pixels_per_deg=6.0),
+            'scancode',
+        )
 
     @property
     def region_registry(self) -> RegionRegistry:
@@ -604,8 +664,7 @@ class AutonomousCollectorApp:
                     sleep_fn=lambda _: None,
                 )
             else:
-                self._keyboard = Win32KeyboardDriver(register_atexit=True)
-                self._mouse = Win32MouseDriver(pixels_per_deg=6.0)
+                self._keyboard, self._mouse, self._active_input_backend = self._create_live_input_drivers()
             if self._config.enable_hotkey_monitor:
                 self._safety_guard.start_monitoring()
 
@@ -1136,6 +1195,8 @@ class AutonomousCollectorApp:
                         self._write_telemetry(snap)
                         return snap
                     self._window_found = True
+                    if isinstance(self._keyboard, HwndMessageKeyboardDriver):
+                        self._keyboard.set_hwnd(find_viewport_hwnd(win.hwnd))
                     pkt = self._capturer.capture()
                     frame = pkt.norm_bgr
                     if fg is None:
@@ -1175,6 +1236,11 @@ class AutonomousCollectorApp:
         if self._capturer is not None:
             try:
                 self._capturer.close()
+            except Exception:
+                pass
+        if self._serial_transport is not None:
+            try:
+                self._serial_transport.close()
             except Exception:
                 pass
         if self._db is not None:

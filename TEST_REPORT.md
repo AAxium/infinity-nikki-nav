@@ -161,8 +161,10 @@
     - 实测真机小地图圆心为 `(90.0, 82.0), r≈50.7`（较原硬编码 `(90.0, 60.0), r=53` 存在 `+22 px` 纵向偏移），`MinimapPreprocessor(auto_detect_circle=True)` 已自动对齐；
     - 实测校准暖金白四芒星光球 HSV（`H∈[1,18], S∈[24,66], V∈[210,255]`）并启用 `ContactPickupTracker` 后，无 `F` 提示触碰吸收事件检出 **`324` 次**（修复前 `0` 次）；
     - 如实记录定位瓶颈：两集录像实际区域为心愿原野/花焰群岛（蜗牛农场/落石谷/迷雾森林/纪念山地等），而当前 `maps/wishfield/_map-frame.png` 实为星海总览底图，导致有效定位帧仅 `21/6199`（`0.34%`），后续补充对应区域底图后即可全图精确定位。
-- **AST 纯度与全量回归**：`core/` + `start_nav.py` + `tools/{learn_from_video,build_region_map,extract_map_from_video,capture_region_map}.py` 违规导入为 **0**；P6-01~P6-10 共 33 项单测通过，全仓库全量 **385 项单测全部通过**（`OK (skipped=13)`）。
-- **P6-10 实机稳定性修复与纯只读领航助手验证（2026-12-09）**：
+- **AST 纯度与全量回归**：`core/` + `start_nav.py` + `tools/{learn_from_video,build_region_map,extract_map_from_video,capture_region_map,probe_input_channels}.py` 违规导入为 **0**；P6-01~P6-10 共 40 项单测通过，全仓库全量 **392 项单测全部通过**（`OK (skipped=13)`）。
+- **P6-10 多通道输入后端、输入通道探针、稳定性修复与纯只读领航验证（2026-12-10）**：
+  - **多通道输入后端（`--input-backend`）**：对齐 64 位 `user32.SendInput` `argtypes`（`sizeof(INPUT) == 40`），实现 `scancode`、`dev_compat`（复刻 Dev/`pynput` 同时填充 `wVk` 与 `MapVirtualKeyW` `wScan`）、`hwnd_msg`（`find_viewport_hwnd` 定位 UE5 子视口并投递带扫描码 `lParam` 的 `WM_KEYDOWN`/`WM_KEYUP`）、`xinput`（可选 `vgamepad` 虚拟 Xbox 手柄，未安装时优雅降级为 `dev_compat`）与 `serial_hid`（标准串口 USB HID 行协议）；全部通道统一绑定 `SafetyGuard`（`F12`/`End` 急停全键释放）。
+  - **实机输入通道探针（`tools/probe_input_channels.py`）**：全 Mock 单测验证无窗口安全零输入退出、像素 MAD 有效通道自动判定与 `F12` 急停即时中止；非管理员终端实跑如实返回 `status="no_game_window"`, `inputs_sent=0`（需在管理员 PowerShell 中运行以访问管理员权限游戏窗口）。
   - 实机 `--probe-live --focus-game --region stoneville` 实测锁定真实 `1920×1080` 游戏窗口：`minimap.center_norm=[90.6, 61.8]`, `radius_px=53`, `score=0.826`, `locked_scale=0.14`, `confidence_level=HIGH`, `inputs_sent=0`；
   - 单测验证收紧后的 `starlight_pursuit` 在大面积暖色草地/阳光背景干扰下 `discovered_nodes_count=0`、`replan_count=0`；`REPLANNING` 连续 3 帧 `pose=None` 自动转 `RECOVERING_LOCALIZATION` 并在恢复后无缝续跑；
   - `--assist-mode` 全程严格 `0` 次键盘/鼠标 `SendInput`，准确解算相对偏转角、中文方向指引（`直行`/`左前方`/`右前方`/`向后掉头`）与剩余距离并写入 `nav_runtime_v1` 遥测与 1 Hz 心跳，手动靠近目标自动完成触碰销点并切换下一节点。

@@ -90,8 +90,35 @@ SendInputFn = Callable[[int, Any, int], int]
 
 
 def default_send_input(n_inputs: int, p_inputs: Any, cb_size: int) -> int:
-    """默认 Win32 user32.SendInput 绑定。"""
-    return int(ctypes.windll.user32.SendInput(int(n_inputs), p_inputs, int(cb_size)))
+    """默认 Win32 user32.SendInput 绑定（显式声明 64 位参数类型，防指针截断）。"""
+    fn = ctypes.windll.user32.SendInput
+    fn.argtypes = (wintypes.UINT, ctypes.c_void_p, ctypes.c_int)
+    fn.restype = wintypes.UINT
+    return int(fn(int(n_inputs), p_inputs, int(cb_size)))
+
+
+# 标准 Win32 虚拟键码映射（用于 dev_compat 与 hwnd_msg 通道）
+VIRTUAL_KEY_CODES: Dict[str, int] = {
+    'ESC': 0x1B,
+    '1': 0x31, '2': 0x32, '3': 0x33, '4': 0x34, '5': 0x35,
+    '6': 0x36, '7': 0x37, '8': 0x38, '9': 0x39, '0': 0x30,
+    'TAB': 0x09,
+    'Q': 0x51, 'W': 0x57, 'E': 0x45, 'R': 0x52, 'T': 0x54,
+    'ENTER': 0x0D,
+    'CTRL': 0x11, 'LCTRL': 0xA2,
+    'A': 0x41, 'S': 0x53, 'D': 0x44, 'F': 0x46, 'G': 0x47,
+    'SHIFT': 0x10, 'LSHIFT': 0xA0, 'RSHIFT': 0xA1,
+    'Z': 0x5A, 'X': 0x58, 'C': 0x43, 'V': 0x56, 'B': 0x42, 'N': 0x4E, 'M': 0x4D,
+    'ALT': 0x12, 'LALT': 0xA4,
+    'SPACE': 0x20,
+    'CAPSLOCK': 0x14,
+    'F12': 0x7B,
+    'UP': 0x26, 'LEFT': 0x25, 'RIGHT': 0x27, 'END': 0x23, 'DOWN': 0x28,
+}
+
+WM_KEYDOWN: int = 0x0100
+WM_KEYUP: int = 0x0101
+SUPPORTED_INPUT_BACKENDS: Tuple[str, ...] = ('scancode', 'dev_compat', 'hwnd_msg', 'xinput', 'serial_hid')
 
 
 # IBM PC AT Set-1 硬件扫描码映射（兼容无限暖暖 UE5 输入管线）
@@ -167,7 +194,7 @@ def normalize_key_name(key: str) -> str:
 
 
 def build_key_input(key: str, key_up: bool = False) -> INPUT:
-    """构造硬件扫描码模式的 Win32 INPUT 结构体。"""
+    """构造硬件扫描码模式的 Win32 INPUT 结构体（40 字节 64 位对齐）。"""
     norm = normalize_key_name(key)
     scan_code = SCAN_CODES[norm]
     flags = KEYEVENTF_SCANCODE
@@ -185,6 +212,46 @@ def build_key_input(key: str, key_up: bool = False) -> INPUT:
             dwExtraInfo=0,
         ),
     )
+
+
+def build_dev_compat_key_input(key: str, key_up: bool = False) -> INPUT:
+    """构造 Dev 兼容模式的 Win32 INPUT 结构体（同时填充 wVk 虚拟键码与 MapVirtualKeyW 扫描码）。"""
+    norm = normalize_key_name(key)
+    vk = VIRTUAL_KEY_CODES[norm]
+    scan_code = SCAN_CODES[norm]
+    try:
+        mapped = int(ctypes.windll.user32.MapVirtualKeyW(vk, 0))
+        if mapped > 0:
+            scan_code = mapped
+    except Exception:
+        pass
+    flags = 0
+    if norm in EXTENDED_KEYS:
+        flags |= KEYEVENTF_EXTENDEDKEY
+    if key_up:
+        flags |= KEYEVENTF_KEYUP
+    return INPUT(
+        type=INPUT_KEYBOARD,
+        ki=KEYBDINPUT(
+            wVk=vk,
+            wScan=scan_code,
+            dwFlags=flags,
+            time=0,
+            dwExtraInfo=0,
+        ),
+    )
+
+
+def build_hwnd_key_lparam(key: str, key_up: bool = False) -> int:
+    """构造带硬件扫描码位段的 WM_KEYDOWN / WM_KEYUP lParam。"""
+    norm = normalize_key_name(key)
+    scan_code = SCAN_CODES[norm]
+    lparam = 1 | ((scan_code & 0xFF) << 16)
+    if norm in EXTENDED_KEYS:
+        lparam |= 1 << 24
+    if key_up:
+        lparam |= (1 << 30) | (1 << 31)
+    return lparam
 
 
 class KeyStateTracker:
@@ -238,8 +305,10 @@ class Win32KeyboardDriver:
         send_input_fn: Optional[SendInputFn] = None,
         register_atexit: bool = True,
         sleep_fn: Callable[[float], None] = time.sleep,
+        mode: str = 'scancode',
     ) -> None:
         self._send_input: SendInputFn = send_input_fn or default_send_input
+        self._mode: str = str(mode or 'scancode').strip().lower()
         self._tracker = KeyStateTracker()
         self._sleep = sleep_fn
         self._lock = threading.RLock()
@@ -265,6 +334,11 @@ class Win32KeyboardDriver:
     def pressed_keys(self) -> Set[str]:
         return self._tracker.pressed_keys
 
+    def _build_input(self, key: str, key_up: bool = False) -> INPUT:
+        if self._mode == 'dev_compat':
+            return build_dev_compat_key_input(key, key_up=key_up)
+        return build_key_input(key, key_up=key_up)
+
     def _dispatch(self, inp: INPUT) -> int:
         arr = (INPUT * 1)(inp)
         return int(self._send_input(1, ctypes.byref(arr), ctypes.sizeof(INPUT)))
@@ -274,7 +348,7 @@ class Win32KeyboardDriver:
         with self._lock:
             if not self._tracker.mark_down(norm):
                 return False
-            self._dispatch(build_key_input(norm, key_up=False))
+            self._dispatch(self._build_input(norm, key_up=False))
             return True
 
     def key_up(self, key: str) -> bool:
@@ -282,7 +356,7 @@ class Win32KeyboardDriver:
         with self._lock:
             if not self._tracker.mark_up(norm):
                 return False
-            self._dispatch(build_key_input(norm, key_up=True))
+            self._dispatch(self._build_input(norm, key_up=True))
             return True
 
     def tap_key(self, key: str, hold_sec: float = 0.05) -> None:
@@ -312,7 +386,123 @@ class Win32KeyboardDriver:
         with self._lock:
             keys = self._tracker.pop_all()
             for k in keys:
-                self._dispatch(build_key_input(k, key_up=True))
+                self._dispatch(self._build_input(k, key_up=True))
+            return keys
+
+
+class XInputUnavailableError(RuntimeError):
+    """未安装 vgamepad 或 ViGEmBus 驱动不可用时抛出。"""
+
+
+class XInputGamepadDriver:
+    """可选虚拟 Xbox 360 手柄驱动（基于 vgamepad / ViGEmBus），同时兼容键盘移动与鼠标转向接口。"""
+
+    def __init__(
+        self,
+        gamepad_obj: Optional[Any] = None,
+        register_atexit: bool = False,
+    ) -> None:
+        self._tracker = KeyStateTracker()
+        self._lock = threading.RLock()
+        self._available = False
+        self._unavailable_reason = ''
+        self._pad = gamepad_obj
+        if self._pad is not None:
+            self._available = True
+        else:
+            try:
+                import vgamepad as vg  # type: ignore[import-not-found]
+                self._pad = vg.VX360Gamepad()
+                self._available = True
+            except Exception as exc:
+                self._available = False
+                self._unavailable_reason = f'vgamepad/ViGEmBus 不可用（可安装 vgamepad + ViGEmBus）: {exc}'
+        if register_atexit:
+            atexit.register(self.release_all)
+
+    @property
+    def is_available(self) -> bool:
+        return self._available
+
+    @property
+    def unavailable_reason(self) -> str:
+        return self._unavailable_reason
+
+    @property
+    def tracker(self) -> KeyStateTracker:
+        return self._tracker
+
+    @property
+    def pressed_keys(self) -> Set[str]:
+        return self._tracker.pressed_keys
+
+    def _sync_left_stick(self) -> None:
+        if not self._available or self._pad is None:
+            return
+        pressed = self._tracker.pressed_keys
+        lx = (1.0 if 'D' in pressed else 0.0) - (1.0 if 'A' in pressed else 0.0)
+        ly = (1.0 if 'W' in pressed else 0.0) - (1.0 if 'S' in pressed else 0.0)
+        self._pad.left_joystick_float(x_value_float=lx, y_value_float=ly)
+        self._pad.update()
+
+    def key_down(self, key: str) -> bool:
+        norm = normalize_key_name(key)
+        with self._lock:
+            if not self._tracker.mark_down(norm):
+                return False
+            self._sync_left_stick()
+            return True
+
+    def key_up(self, key: str) -> bool:
+        norm = normalize_key_name(key)
+        with self._lock:
+            if not self._tracker.mark_up(norm):
+                return False
+            self._sync_left_stick()
+            return True
+
+    def tap_key(self, key: str, hold_sec: float = 0.05) -> None:
+        _ = hold_sec
+        norm = normalize_key_name(key)
+        self.key_down(norm)
+        self.key_up(norm)
+
+    def set_movement_keys(self, desired_keys: Iterable[str]) -> Tuple[List[str], List[str]]:
+        desired_norm = {normalize_key_name(k) for k in desired_keys}
+        with self._lock:
+            current_move = self._tracker.pressed_keys & MOVEMENT_KEYS
+            to_release = sorted(current_move - desired_norm)
+            to_press = sorted(desired_norm - current_move)
+            for k in to_release:
+                self._tracker.mark_up(k)
+            for k in to_press:
+                self._tracker.mark_down(k)
+            self._sync_left_stick()
+            return to_release, to_press
+
+    def turn_yaw_deg(self, yaw_delta_deg: float, **_kwargs: Any) -> int:
+        if not self._available or self._pad is None:
+            return 0
+        rx = max(-1.0, min(1.0, float(yaw_delta_deg) / 45.0))
+        self._pad.right_joystick_float(x_value_float=rx, y_value_float=0.0)
+        self._pad.update()
+        return int(round(rx * 100))
+
+    def move_relative(self, dx: int, dy: int = 0) -> int:
+        if not self._available or self._pad is None:
+            return 0
+        rx = max(-1.0, min(1.0, float(dx) / 180.0))
+        ry = max(-1.0, min(1.0, -float(dy) / 180.0))
+        self._pad.right_joystick_float(x_value_float=rx, y_value_float=ry)
+        self._pad.update()
+        return 1
+
+    def release_all(self) -> List[str]:
+        with self._lock:
+            keys = self._tracker.pop_all()
+            if self._available and self._pad is not None:
+                self._pad.reset()
+                self._pad.update()
             return keys
 
 
