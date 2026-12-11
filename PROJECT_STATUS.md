@@ -1,6 +1,6 @@
 # 项目当前状态（PROJECT_STATUS）
 
-- **当前阶段**：`P6-12 已完成（学习点位叠图可视化、四类离群假点审计与带自动备份安全清洗工具验收通过；已完成 6 区域真实 data/nav.db 只读叠图与体检报告，待用户核验叠图后决定清洗阈值）`
+- **当前阶段**：`P6-13 已完成（运动遥测录制 --trace-movement、PID 转向防过冲阻尼与 3 级卡死脱困升级全部验收通过，具备 5–10 分钟连续实机压测与量化调参闭环能力）`
 - **子任务进度**：
   - `P0`（`P0-01` / `P0-02` / `P0-03`）：**已审批通过** → [docs/p0/](./docs/p0/)
   - `P1`（`P1-01` ~ `P1-05` + `P1-VERIFY`）：**已正式验收签收**（34/34 P1 单测通过；多场景离线基准定位成功率 `100.0%`、平均位置误差 `0.367 px`、平均朝向误差 `0.065°`、安全停车率 `100.0%`）
@@ -11,5 +11,6 @@
   - `P6-01` ~ `P6-09`：历史固定路线清理、全 6 区域双集视频学习（综合定位率 `57.64%`、222 节点、511 格走廊）、实机多尺度参数对齐、触碰采集模式与 `--probe-live` / `--focus-game`（29/29 单测通过；首次实机探针 `score=0.826`、`HIGH`、`locked_scale=0.14`）。
   - `P6-10`（多通道输入后端 + 输入通道探针 + 3 项稳定性修复 + `--assist-mode` 纯只读领航）：**已完成（11/11 新单测通过；新增 5 种可切换输入后端 `scancode`/`dev_compat`/`hwnd_msg`/`xinput`/`serial_hid`、64 位 `SendInput` `argtypes` 显式对齐、UE5 子视口 HWND 定位与 `tools/probe_input_channels.py` 像素 MAD 通道探针；同时包含收紧 `starlight_pursuit` 阈值与发现冷却、`REPLANNING` 失锁转 `RECOVERING_LOCALIZATION`、`--assist-mode` 零注入实时领航与 1 Hz 终端心跳）**
   - `P6-12`（学习点位叠图可视化、离群假点审计与安全清洗工具）：**已完成（3/3 新单测通过；新增 `tools/visualize_learned_world.py`，导出 6 区域叠图与 `overview_6regions.png` 总览图，内置越界/孤立/重复/低纹理四类体检规则与 `--prune-dry-run` 默认只读/`--apply-prune` SQLite 原子备份清洗；已完成真实 `data/nav.db` 226 节点只读体检，检出 37 越界、107 孤立、15 疑似重复、118 低纹理，零写库）**
-- **基线代码状态**：`core/`、`start_nav.py` 及全部独立工具（含 `tools/probe_input_channels.py`、`tools/visualize_learned_world.py`）对 `ok` / `pynput` / `PySide6` / `shiboken6` 零依赖；全量 395 项单测通过（`OK (skipped=13)`）。
-- **当前下一步**：用户查看 `cache/map_audit/overview_6regions.png` 与分区域叠图核验离群点，确认清洗阈值后再决定是否执行 `--apply-prune`，并继续推进 `P6-11`（`WALK_ONLY` 纯步行回退以打通实机触碰采集闭环）。
+  - `P6-13`（运动遥测录制、PID 转向防过冲阻尼与 3 级卡死脱困升级）：**已完成（4/4 新单测通过；在 `configs/v34_nav_params.json` 暴露 `pid_damping_and_recovery` 参数并升级 `HeadingPIDController` 航向死区 `6.0°`/单步最大像素限幅 `90 px`/变化率平滑 `12°/步` 与 `55°` 原地先转后走；升级 `UnstuckRecoveryController` 为 3 级递进脱困（1 级跳跃观察 1.5s → 2 级后退 0.35s+侧移跳跃 0.6s → 3 级障碍写入+目标临时冷却+`FULL_TARGET_RESELECT`）；新增 `--trace-movement` JSONL 录制与 `tools/analyze_live_trace.py` 振荡率/有效奔跑占比分析工具）**
+- **基线代码状态**：`core/`、`start_nav.py` 及全部独立工具（含 `tools/probe_input_channels.py`、`tools/visualize_learned_world.py`、`tools/analyze_live_trace.py`）对 `ok` / `pynput` / `PySide6` / `shiboken6` 零依赖；全量 399 项单测通过（`OK (skipped=13)`）。
+- **当前下一步**：在管理员 PowerShell 运行 5 分钟实机受控压测（`--input-backend scancode --focus-game --trace-movement`）并用 `tools/analyze_live_trace.py` 量化调参。

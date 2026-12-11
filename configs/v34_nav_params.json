@@ -46,5 +46,18 @@
     "map_px_per_walk_sec": 4.5,
     "screen_to_map_scale": 0.052,
     "screen_motion_blend": 0.35
+  },
+  "pid_damping_and_recovery": {
+    "heading_deadzone_deg": 6.0,
+    "max_steer_dx": 90.0,
+    "pixels_per_deg": 6.0,
+    "max_slew_rate_deg_per_step": 12.0,
+    "turn_in_place_threshold_deg": 55.0,
+    "stuck_window_sec": 2.5,
+    "stuck_min_displacement_world": 2.0,
+    "tier1_jump_observe_sec": 1.5,
+    "tier2_backoff_sec": 0.35,
+    "tier2_strafe_sec": 0.6,
+    "tier3_target_cooldown_sec": 180.0
   }
 }

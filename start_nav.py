@@ -199,6 +199,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default='',
         help='配合 --input-backend serial_hid 使用：USB HID 硬件模拟器串口号（如 COM3）',
     )
+    parser.add_argument(
+        '--trace-movement',
+        action='store_true',
+        help='启用轻量运动控制遥测录制（写入 cache/live_traces/trace_<timestamp>.jsonl，供 analyze_live_trace.py 量化调参）',
+    )
     return parser
 
 
@@ -247,6 +252,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         assist_mode=bool(args.assist_mode),
         input_backend=str(args.input_backend),
         serial_port=str(args.serial_port or ''),
+        trace_movement=bool(args.trace_movement),
         max_task_duration_sec=float(args.max_duration),
         enable_hotkey_monitor=(not dry_run and not probe_live),
     )

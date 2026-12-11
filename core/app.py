@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+from collections import deque
 import ctypes
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -21,7 +22,7 @@ import os
 from pathlib import Path
 import re
 import time
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 
 import cv2
 import numpy as np
@@ -72,6 +73,11 @@ from core.movement import (
     RealtimeNavigationController,
     RecoveryConfig,
     UnstuckRecoveryController,
+)
+from core.movement.pid import (
+    bearing_to_target_deg,
+    load_pid_damping_params,
+    shortest_angular_error_deg,
 )
 from core.planner import CollectionGoal, DynamicPlanner, ReplanConfig
 from core.resource import ResourceManager
@@ -129,6 +135,10 @@ class AppRuntimeConfig:
     input_backend: str = 'scancode'
     serial_port: str = ''
     serial_baudrate: int = 115200
+    nav_params_path: Optional[Path] = Path('configs/v34_nav_params.json')
+    trace_movement: bool = False
+    trace_dir: Path = Path('cache/live_traces')
+    trace_max_bytes: int = 8 * 1024 * 1024
 
 
 class _DryRunInputBus:
@@ -338,6 +348,11 @@ class AutonomousCollectorApp:
         self._last_snapshot: Optional[TaskTelemetrySnapshot] = None
         self._window_found: bool = False
         self._sim_clock: float = 0.0
+        self._trace_file_path: Optional[Path] = None
+        self._trace_fp: Optional[Any] = None
+        self._trace_bytes_written: int = 0
+        self._pose_history_2s: Deque[Tuple[float, str, float, float]] = deque()
+        self._pixels_per_deg: float = 6.0
 
     def __enter__(self) -> 'AutonomousCollectorApp':
         try:
@@ -693,15 +708,59 @@ class AutonomousCollectorApp:
             db=self._db,
             replan_config=ReplanConfig(off_route_threshold_world=12.0, off_route_cooldown_sec=1.0),
         )
-        follower = PathFollower(
-            config=FollowerConfig(
-                intermediate_arrival_radius=3.5,
-                final_arrival_radius=3.0,
-                off_route_threshold_world=12.0,
-            ),
-            pid_config=PIDConfig(kp=0.8, ki=0.02, kd=0.05, deadband_deg=1.5, max_output_deg=35.0),
-        )
-        recovery = UnstuckRecoveryController(RecoveryConfig())
+        if self._config.dry_run:
+            follower = PathFollower(
+                config=FollowerConfig(
+                    intermediate_arrival_radius=3.5,
+                    final_arrival_radius=3.0,
+                    off_route_threshold_world=12.0,
+                ),
+                pid_config=PIDConfig(kp=0.8, ki=0.02, kd=0.05, deadband_deg=1.5, max_output_deg=35.0),
+            )
+            recovery = UnstuckRecoveryController(RecoveryConfig())
+        else:
+            nav_params = (
+                load_pid_damping_params(self._config.nav_params_path)
+                if self._config.nav_params_path is not None
+                else load_pid_damping_params(Path('configs/v34_nav_params.json'))
+            )
+            self._pixels_per_deg = float(nav_params['pixels_per_deg'])
+            follower = PathFollower(
+                config=FollowerConfig(
+                    intermediate_arrival_radius=3.5,
+                    final_arrival_radius=3.0,
+                    off_route_threshold_world=12.0,
+                    turn_in_place_threshold_deg=float(nav_params['turn_in_place_threshold_deg']),
+                ),
+                pid_config=PIDConfig(
+                    kp=0.8,
+                    ki=0.02,
+                    kd=0.08,
+                    deadband_deg=float(nav_params['heading_deadzone_deg']),
+                    max_output_deg=35.0,
+                    max_slew_rate_deg_per_step=float(nav_params['max_slew_rate_deg_per_step']),
+                    max_steer_dx=float(nav_params['max_steer_dx']),
+                    pixels_per_deg=self._pixels_per_deg,
+                ),
+            )
+            recovery = UnstuckRecoveryController(
+                RecoveryConfig(
+                    stall_window_sec=float(nav_params['stuck_window_sec']),
+                    min_progress_world=float(nav_params['stuck_min_displacement_world']),
+                    staged_3tier_mode=True,
+                    tier1_jump_observe_sec=float(nav_params['tier1_jump_observe_sec']),
+                    tier2_backoff_sec=float(nav_params['tier2_backoff_sec']),
+                    tier2_strafe_sec=float(nav_params['tier2_strafe_sec']),
+                    tier3_target_cooldown_sec=float(nav_params['tier3_target_cooldown_sec']),
+                )
+            )
+        if self._config.trace_movement:
+            tdir = Path(self._config.trace_dir)
+            tdir.mkdir(parents=True, exist_ok=True)
+            ts_tag = datetime.now().strftime('%Y%m%d_%H%M%S')
+            self._trace_file_path = tdir / f'trace_{ts_tag}.jsonl'
+            self._trace_fp = self._trace_file_path.open('a', encoding='utf-8')
+            self._trace_bytes_written = 0
         self._nav_controller = RealtimeNavigationController(
             planner=self._planner,
             follower=follower,
@@ -1097,6 +1156,76 @@ class AutonomousCollectorApp:
         self._write_telemetry(snap)
         return snap
 
+    @property
+    def trace_file_path(self) -> Optional[Path]:
+        return self._trace_file_path
+
+    def _record_movement_trace(self, snap: TaskTelemetrySnapshot, ts: float) -> None:
+        """按主循环频率写入轻量运动控制遥测 JSONL（限制单文件体积不超上限）。"""
+        if self._trace_fp is None or self._trace_bytes_written >= int(self._config.trace_max_bytes):
+            return
+        pose = snap.pose
+        region_id = pose.coord.region_id if (pose is not None and pose.coord is not None) else None
+        px = round(float(pose.coord.x), 3) if (pose is not None and pose.coord is not None) else None
+        py = round(float(pose.coord.y), 3) if (pose is not None and pose.coord is not None) else None
+        hdg = round(float(pose.heading_deg), 2) if (pose is not None and pose.heading_deg is not None) else None
+
+        disp_2s = 0.0
+        if region_id is not None and px is not None and py is not None:
+            if self._pose_history_2s and self._pose_history_2s[-1][1] != region_id:
+                self._pose_history_2s.clear()
+            self._pose_history_2s.append((float(ts), region_id, float(px), float(py)))
+            cutoff = float(ts) - 2.0
+            while len(self._pose_history_2s) >= 2 and self._pose_history_2s[1][0] <= cutoff:
+                self._pose_history_2s.popleft()
+            _, _, ox, oy = self._pose_history_2s[0]
+            disp_2s = round(math.hypot(float(px) - ox, float(py) - oy), 3)
+
+        target_bearing = None
+        heading_err = None
+        steer_dx = 0.0
+        forward_held = False
+        recovery_stage = 'NONE'
+
+        nav_res = self._engine.last_nav_result if self._engine is not None else None
+        if nav_res is not None:
+            if nav_res.follow_result is not None:
+                heading_err = round(float(nav_res.follow_result.heading_error_deg), 2)
+            if nav_res.command is not None:
+                steer_dx = round(float(nav_res.command.yaw_delta_deg) * self._pixels_per_deg, 2)
+                forward_held = bool(float(nav_res.command.move_vec[1]) > 0.1)
+            if nav_res.recovery_output is not None:
+                recovery_stage = str(nav_res.recovery_output.tier.value)
+
+        active_tgt = self._engine._active_target if self._engine is not None else None
+        if active_tgt is not None and pose is not None and pose.coord is not None:
+            target_bearing = round(
+                bearing_to_target_deg(pose.coord.x, pose.coord.y, active_tgt.coord.x, active_tgt.coord.y),
+                2,
+            )
+            if heading_err is None and pose.heading_deg is not None:
+                heading_err = round(shortest_angular_error_deg(target_bearing, pose.heading_deg), 2)
+
+        row = {
+            'ts': round(float(ts), 3),
+            'state': snap.state.value,
+            'region_id': region_id,
+            'x': px,
+            'y': py,
+            'heading_deg': hdg,
+            'target_bearing_deg': target_bearing,
+            'heading_err_deg': heading_err,
+            'steer_dx': steer_dx,
+            'forward_held': forward_held,
+            'displacement_2s': disp_2s,
+            'recovery_stage': recovery_stage,
+            'active_target_id': snap.active_target_id,
+            'collections_succeeded': int(snap.collections_succeeded),
+        }
+        line = json.dumps(row, ensure_ascii=False) + '\n'
+        self._trace_fp.write(line)
+        self._trace_bytes_written += len(line.encode('utf-8'))
+
     def _consume_control_inbox(self, now_ts: float) -> None:
         inbox_path = self._config.control_inbox_path
         if inbox_path is None:
@@ -1216,6 +1345,8 @@ class AutonomousCollectorApp:
         if self._config.dry_run and self._dry_run_sim is not None:
             self._dry_run_sim.advance(float(dt_sec))
         self._write_telemetry(snap)
+        if self._config.trace_movement:
+            self._record_movement_trace(snap, ts)
         return snap
 
     def close(self) -> None:
@@ -1243,6 +1374,12 @@ class AutonomousCollectorApp:
                 self._serial_transport.close()
             except Exception:
                 pass
+        if self._trace_fp is not None:
+            try:
+                self._trace_fp.close()
+            except Exception:
+                pass
+            self._trace_fp = None
         if self._db is not None:
             try:
                 self._db.close()

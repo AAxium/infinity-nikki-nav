@@ -171,6 +171,7 @@ class CollectionTaskEngine:
         self._active_target: Optional[TargetCandidate] = None
         self._active_path: Optional[PlannedPath] = None
         self._last_pose: Optional[PoseEstimate] = None
+        self._last_nav_result: Optional[Any] = None
         self._started_at: float = 0.0
         self._target_started_at: float = 0.0
         self._unfocused_elapsed: float = 0.0
@@ -193,6 +194,10 @@ class CollectionTaskEngine:
     @property
     def goal(self) -> CollectionGoal:
         return self._goal
+
+    @property
+    def last_nav_result(self) -> Optional[Any]:
+        return self._last_nav_result
 
     def start(self, goal: Optional[CollectionGoal] = None, now_ts: float = 0.0) -> None:
         """启动动态采集任务会话，从 IDLE 进入 PRECHECK_SAFETY。"""
@@ -531,6 +536,7 @@ class CollectionTaskEngine:
                 return self._snapshot(ts)
 
             nav_res = self._nav.step(pose, decision, self._goal, is_foreground=is_foreground, dt_sec=dt_sec, now_ts=ts)
+            self._last_nav_result = nav_res
             if nav_res.status == 'ARRIVED':
                 self._fsm.transition_to(TaskState.APPROACHING_COLLECTIBLE, 'arrived_at_target', ts)
             elif nav_res.status == 'UNSTUCK_INTERVENING':
@@ -549,6 +555,7 @@ class CollectionTaskEngine:
 
         if state == TaskState.RECOVERING_STUCK:
             nav_res = self._nav.step(pose, decision, self._goal, is_foreground=is_foreground, dt_sec=dt_sec, now_ts=ts)
+            self._last_nav_result = nav_res
             if nav_res.status == 'NAVIGATING':
                 self._fsm.transition_to(TaskState.NAVIGATING, 'unstuck_recovered', ts)
             elif nav_res.status == 'REPLANNED':

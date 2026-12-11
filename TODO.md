@@ -132,6 +132,9 @@
 - [x] **P6-12：学习点位叠图可视化、离群假点审计与带自动备份安全清洗工具**
   - 交付：`tools/visualize_learned_world.py`、`tests/test_p6_12_world_audit_and_visualization.py`
   - 验收：AST 零禁用依赖；基于 `core/mapping/coords.py` 将 6 区域资源点与 ROAD 走廊投影叠图导出至 `cache/map_audit/<region>_overlay.png` 与 `overview_6regions.png`；四类异常体检（越界/孤立/重复/低纹理）、`--prune-dry-run` 零写库与 `--apply-prune` SQLite 原子备份清洗均通过单测；对真实 `data/nav.db`（226 节点）完成只读体检零改动；3 项新单测 + 392 项既有单测（全量 395 项）全部通过。
+- [x] **P6-13：运动遥测录制、PID 转向防过冲阻尼与分级卡死脱困升级**
+  - 交付：`configs/v34_nav_params.json`、`core/movement/{pid.py,recovery.py,controller.py}`、`core/task/engine.py`、`core/app.py`、`start_nav.py`、`tools/analyze_live_trace.py`、`tests/test_p6_13_pid_damping_and_stuck_recovery.py`
+  - 验收：AST 零禁用依赖；PID 航向死区 `6.0°`/单步像素限幅 `90 px`/变化率平滑 `12°/步` 与 `55°` 原地先转后走通过单测；3 级卡死脱困（过矮障跳跃观察 1.5s → 后退 0.35s+侧移跳跃 0.6s → 障碍写入+目标冷却+`FULL_TARGET_RESELECT`）与 `F12` 急停零粘滞通过单测；`--trace-movement` JSONL 录制与 `tools/analyze_live_trace.py` 振荡率/有效奔跑占比/单点耗时分析通过；4 项新单测 + 395 项既有单测（全量 399 项）全部通过。
 
 ---
 

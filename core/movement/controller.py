@@ -342,15 +342,29 @@ class RealtimeNavigationController:
             now_ts=ts,
         )
 
-        # Tier-4 升级：在前方注册硬阻断 DynamicObstacle 并立即触发 P3 PATH_BLOCKED 动态绕路
+        # Tier-4 / 3级 升级：在前方注册硬阻断 DynamicObstacle；若请求换点则施加目标冷却并触发 FULL_TARGET_RESELECT
         if rec_out.tier == UnstuckTier.TIER4_BLOCKED_ESCALATE and rec_out.obstacle_to_register is not None:
             self._telemetry.unstuck_count += 1
+            replan_trig = ReplanTrigger.PATH_BLOCKED
+            if rec_out.request_target_reselect and self._current_target is not None:
+                # 对卡死目标施加临时冷却，通知规划器执行 FULL_TARGET_RESELECT 避开死磕障碍
+                try:
+                    self._planner.resource_manager.mark_collected(
+                        self._current_target.node.node_id,
+                        actual_yield=0,
+                        respawn_seconds=float(self._recovery.config.tier3_target_cooldown_sec),
+                        now_ts=ts,
+                        notes='stuck_stage3_temp_cooldown',
+                    )
+                except Exception:
+                    pass
+                replan_trig = ReplanTrigger.TARGET_UNAVAILABLE
             blk_res = self._planner.plan_next(
                 pose.coord,
                 goal,
                 current_target=self._current_target,
                 current_path=self._current_path,
-                trigger=ReplanTrigger.PATH_BLOCKED,
+                trigger=replan_trig,
                 new_obstacle=rec_out.obstacle_to_register,
                 now_ts=ts,
                 last_replan_ts=self._last_replan_ts,

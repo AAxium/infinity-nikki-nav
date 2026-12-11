@@ -42,6 +42,11 @@ class RecoveryConfig:
     obstacle_radius_world: float = 2.5
     obstacle_ttl_sec: float = 300.0
     recovery_progress_world: float = 1.0
+    staged_3tier_mode: bool = False
+    tier1_jump_observe_sec: float = 1.5
+    tier2_backoff_sec: float = 0.35
+    tier2_strafe_sec: float = 0.60
+    tier3_target_cooldown_sec: float = 180.0
 
     def __post_init__(self) -> None:
         if self.stall_window_sec <= 0.0:
@@ -62,6 +67,7 @@ class RecoveryStepOutput:
     tier: UnstuckTier
     override_command: Optional[ControlCommand] = None
     obstacle_to_register: Optional[DynamicObstacle] = None
+    request_target_reselect: bool = False
     reason: str = ''
 
 
@@ -120,6 +126,7 @@ class UnstuckRecoveryController:
         self._stuck_anchor: Optional[WorldCoord] = None
         self._strafe_sign: float = 1.0
         self._attempts_count: int = 0
+        self._tier_first_step: bool = True
 
     @property
     def config(self) -> RecoveryConfig:
@@ -136,6 +143,7 @@ class UnstuckRecoveryController:
         self._tier_elapsed_sec = 0.0
         self._stuck_anchor = None
         self._attempts_count = 0
+        self._tier_first_step = True
 
     def _build_ahead_obstacle(self, pose: PoseEstimate, now_ts: float) -> DynamicObstacle:
         assert pose.coord is not None
@@ -169,6 +177,39 @@ class UnstuckRecoveryController:
         )
 
     def _command_for_tier(self, tier: UnstuckTier) -> ControlCommand:
+        if self._config.staged_3tier_mode:
+            if tier == UnstuckTier.TIER1_JUMP:
+                # 1 级（过矮障）：保持 W，首帧点按 Space 跳跃 1 次，后续保持 W 观察 1.5s 位移
+                do_jump = self._tier_first_step
+                self._tier_first_step = False
+                return ControlCommand(
+                    move_vec=(0.0, 1.0),
+                    yaw_delta_deg=0.0,
+                    jump=do_jump,
+                    sprint=False,
+                    reason='unstuck_stage1_jump_and_observe',
+                )
+            if tier == UnstuckTier.TIER2_STRAFE:
+                # 2 级（侧向绕障）：松开 W，先短时后退 S (0.35s)，再左/右侧移 A/D (0.6s) + 跳跃 + 轻微视角偏转
+                if self._tier_elapsed_sec < self._config.tier2_backoff_sec:
+                    return ControlCommand(
+                        move_vec=(0.0, -1.0),
+                        yaw_delta_deg=0.0,
+                        jump=False,
+                        sprint=False,
+                        reason='unstuck_stage2_backoff',
+                    )
+                do_jump = self._tier_first_step
+                self._tier_first_step = False
+                return ControlCommand(
+                    move_vec=(self._strafe_sign, 0.0),
+                    yaw_delta_deg=self._strafe_sign * 12.0,
+                    jump=do_jump,
+                    sprint=False,
+                    reason='unstuck_stage2_strafe_jump',
+                )
+            return ControlCommand(move_vec=(0.0, 0.0), reason='unstuck_stop')
+
         if tier == UnstuckTier.TIER1_JUMP:
             return ControlCommand(
                 move_vec=(0.0, 1.0),
@@ -230,6 +271,7 @@ class UnstuckRecoveryController:
             self._tier_elapsed_sec = 0.0
             self._stuck_anchor = pose.coord
             self._attempts_count = 1
+            self._tier_first_step = True
             return RecoveryStepOutput(
                 is_intervening=True,
                 tier=self._active_tier,
@@ -251,7 +293,32 @@ class UnstuckRecoveryController:
             )
 
         self._tier_elapsed_sec += max(0.0, float(dt_sec))
-        if self._tier_elapsed_sec >= self._config.tier_attempt_duration_sec:
+        if self._config.staged_3tier_mode:
+            stage1_dur = float(self._config.tier1_jump_observe_sec)
+            stage2_dur = float(self._config.tier2_backoff_sec + self._config.tier2_strafe_sec)
+            if self._active_tier == UnstuckTier.TIER1_JUMP and self._tier_elapsed_sec >= stage1_dur:
+                self._tier_elapsed_sec = 0.0
+                self._active_tier = UnstuckTier.TIER2_STRAFE
+                self._strafe_sign = -self._strafe_sign
+                self._tier_first_step = True
+                self._attempts_count += 1
+            elif self._active_tier == UnstuckTier.TIER2_STRAFE and self._tier_elapsed_sec >= stage2_dur:
+                obstacle = self._build_ahead_obstacle(pose, now_ts)
+                self.reset()
+                return RecoveryStepOutput(
+                    is_intervening=True,
+                    tier=UnstuckTier.TIER4_BLOCKED_ESCALATE,
+                    override_command=ControlCommand(
+                        move_vec=(0.0, 0.0),
+                        yaw_delta_deg=0.0,
+                        sprint=False,
+                        reason='unstuck_stage3_reselect_target',
+                    ),
+                    obstacle_to_register=obstacle,
+                    request_target_reselect=True,
+                    reason='stage3_blocked_escalate_full_reselect',
+                )
+        elif self._tier_elapsed_sec >= self._config.tier_attempt_duration_sec:
             self._tier_elapsed_sec = 0.0
             if self._active_tier == UnstuckTier.TIER1_JUMP:
                 self._active_tier = UnstuckTier.TIER2_STRAFE

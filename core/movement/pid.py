@@ -15,8 +15,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import math
-from typing import Optional
+from pathlib import Path
+from typing import Any, Dict, Optional
 
 
 def normalize_angle_deg(angle: float) -> float:
@@ -60,6 +62,9 @@ class PIDConfig:
     deadband_deg: float = 2.0
     max_output_deg: float = 35.0
     derivative_filter_alpha: float = 0.35
+    max_slew_rate_deg_per_step: float = 0.0
+    max_steer_dx: float = 0.0
+    pixels_per_deg: float = 6.0
 
     def __post_init__(self) -> None:
         if self.kp < 0.0 or self.ki < 0.0 or self.kd < 0.0:
@@ -74,6 +79,41 @@ class PIDConfig:
             raise ValueError(
                 f'derivative_filter_alpha 必须在 (0.0, 1.0] 范围内: {self.derivative_filter_alpha}'
             )
+        if self.max_slew_rate_deg_per_step < 0.0:
+            raise ValueError(f'max_slew_rate_deg_per_step 不能为负: {self.max_slew_rate_deg_per_step}')
+        if self.max_steer_dx < 0.0:
+            raise ValueError(f'max_steer_dx 不能为负: {self.max_steer_dx}')
+        if self.pixels_per_deg <= 0.0:
+            raise ValueError(f'pixels_per_deg 必须大于 0: {self.pixels_per_deg}')
+
+
+def load_pid_damping_params(path: Path = Path('configs/v34_nav_params.json')) -> Dict[str, Any]:
+    """从 v34_nav_params.json 读取 pid_damping_and_recovery 参数（缺失时返回安全默认值）。"""
+    defaults: Dict[str, Any] = {
+        'heading_deadzone_deg': 6.0,
+        'max_steer_dx': 90.0,
+        'pixels_per_deg': 6.0,
+        'max_slew_rate_deg_per_step': 12.0,
+        'turn_in_place_threshold_deg': 55.0,
+        'stuck_window_sec': 2.5,
+        'stuck_min_displacement_world': 2.0,
+        'tier1_jump_observe_sec': 1.5,
+        'tier2_backoff_sec': 0.35,
+        'tier2_strafe_sec': 0.60,
+        'tier3_target_cooldown_sec': 180.0,
+    }
+    try:
+        p = Path(path)
+        if p.is_file():
+            raw = json.loads(p.read_text(encoding='utf-8'))
+            sec = raw.get('pid_damping_and_recovery')
+            if isinstance(sec, dict):
+                for k in defaults:
+                    if k in sec and sec[k] is not None:
+                        defaults[k] = float(sec[k])
+    except Exception:
+        pass
+    return defaults
 
 
 class HeadingPIDController:
@@ -84,6 +124,7 @@ class HeadingPIDController:
         self._integral: float = 0.0
         self._prev_measurement_deg: Optional[float] = None
         self._filtered_deriv_dps: float = 0.0
+        self._prev_output_deg: float = 0.0
 
     @property
     def config(self) -> PIDConfig:
@@ -98,6 +139,7 @@ class HeadingPIDController:
         self._integral = 0.0
         self._prev_measurement_deg = None
         self._filtered_deriv_dps = 0.0
+        self._prev_output_deg = 0.0
 
     def update(
         self,
@@ -128,6 +170,7 @@ class HeadingPIDController:
             self._integral *= 0.5
             if abs(self._integral) < 1e-4:
                 self._integral = 0.0
+            self._prev_output_deg = 0.0
             return 0.0
 
         # 抗积分饱和（钳位在 [-integral_limit, +integral_limit]）
@@ -141,4 +184,21 @@ class HeadingPIDController:
         i_term = cfg.ki * self._integral
         d_term = -cfg.kd * self._filtered_deriv_dps
         raw_output = p_term + i_term + d_term
-        return max(-cfg.max_output_deg, min(cfg.max_output_deg, raw_output))
+
+        # 单步最大转向角度 / 像素限幅
+        eff_max_deg = float(cfg.max_output_deg)
+        if cfg.max_steer_dx > 0.0:
+            eff_max_deg = min(eff_max_deg, float(cfg.max_steer_dx) / float(cfg.pixels_per_deg))
+        clamped = max(-eff_max_deg, min(eff_max_deg, raw_output))
+
+        # 转向变化率限幅（slew-rate limit），防止单步突跳引起左右画龙振荡
+        if cfg.max_slew_rate_deg_per_step > 0.0:
+            delta = clamped - self._prev_output_deg
+            max_delta = float(cfg.max_slew_rate_deg_per_step)
+            if delta > max_delta:
+                clamped = self._prev_output_deg + max_delta
+            elif delta < -max_delta:
+                clamped = self._prev_output_deg - max_delta
+
+        self._prev_output_deg = clamped
+        return clamped

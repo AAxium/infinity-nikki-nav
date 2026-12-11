@@ -1,5 +1,13 @@
 # 变更日志（CHANGELOG）
 
+## [P6-13] 2026-12 — 运动遥测录制、PID 转向防过冲阻尼与 3 级卡死脱困升级
+
+### 新增与增强
+- `configs/v34_nav_params.json`、`core/movement/pid.py`、`core/app.py`：新增 `pid_damping_and_recovery` 可调参数区与 `load_pid_damping_params`；`HeadingPIDController` 新增变化率限幅（`max_slew_rate_deg_per_step`）与单步最大转向像素限幅（`max_steer_dx` / `pixels_per_deg`），实机模式默认启用 `6.0°` 航向死区、`90 px` 限幅、`12°/步` 阻尼平滑与 `55°` 大偏角原地先转后走门控。
+- `core/movement/recovery.py`、`core/movement/controller.py`：新增 `staged_3tier_mode` 3 级递进脱困（1 级 `W`+单次 `Space` 观察 `1.5s` → 2 级松 `W` 后退 `S` `0.35s` + 侧移 `A/D` `0.6s` 配合跳跃与视角微偏 → 3 级障碍写入 + 目标临时冷却 + `FULL_TARGET_RESELECT` 换点），全流程受 `SafetyGuard` 托管；保留原有默认配置兼容 P4 全部单测。
+- `core/task/engine.py`、`core/app.py`、`start_nav.py`、`tools/analyze_live_trace.py`：新增 `--trace-movement` 轻量运动控制 JSONL 录制（默认写入 `cache/live_traces/trace_<timestamp>.jsonl`，单文件体积受限）与只读分析脚本 `tools/analyze_live_trace.py`（输出航向误差、转向翻转频率、有效奔跑占比、卡死脱困次数与平均单点采集耗时）。
+- `tests/test_p6_13_pid_damping_and_stuck_recovery.py`：4 项单测（AST 零依赖、PID 死区/限幅/slew-rate/大偏角原地转向、3 级卡死脱困递进与 `F12` 急停零粘滞、遥测录制与分析校验）；全量 399 项单测 100% 通过。
+
 ## [P6-12] 2026-12 — 学习点位叠图可视化、四类离群假点审计与安全清洗工具
 
 ### 新增与增强
