@@ -129,6 +129,9 @@
 - [x] **P6-10：多通道输入后端（`--input-backend`）、输入通道探针、3 项实机稳定性修复与纯只读视觉领航模式（`--assist-mode`）**
   - 交付：`core/input_ctrl/{__init__.py,keyboard.py,window.py,serial_hid.py}`、`tools/probe_input_channels.py`、`configs/collectible_profiles.json`、`core/task/{state_machine.py,collector.py,engine.py}`、`core/app.py`、`start_nav.py`、`tests/test_p6_10_read_only_assist_and_stability.py`、`tests/test_p6_10_input_bypass_and_stability.py`
   - 验收：AST 零禁用依赖；修复 64 位 `SendInput` `argtypes` 并实现 5 种可切换输入后端（`scancode` / `dev_compat` / `hwnd_msg` / `xinput` / `serial_hid`）与 `SafetyGuard` `F12`/`End` 急停全释放；新增 `tools/probe_input_channels.py` 受控 MAD 通道自动探针；收紧 `starlight_pursuit` 阈值与发现冷却、`REPLANNING` 失锁转 `RECOVERING_LOCALIZATION`、`--assist-mode` 零注入实时领航与 1 Hz 心跳；11 项新单测 + 381 项既有单测（全量 392 项）全部通过。
+- [x] **P6-12：学习点位叠图可视化、离群假点审计与带自动备份安全清洗工具**
+  - 交付：`tools/visualize_learned_world.py`、`tests/test_p6_12_world_audit_and_visualization.py`
+  - 验收：AST 零禁用依赖；基于 `core/mapping/coords.py` 将 6 区域资源点与 ROAD 走廊投影叠图导出至 `cache/map_audit/<region>_overlay.png` 与 `overview_6regions.png`；四类异常体检（越界/孤立/重复/低纹理）、`--prune-dry-run` 零写库与 `--apply-prune` SQLite 原子备份清洗均通过单测；对真实 `data/nav.db`（226 节点）完成只读体检零改动；3 项新单测 + 392 项既有单测（全量 395 项）全部通过。
 
 ---
 

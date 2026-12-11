@@ -161,7 +161,10 @@
     - 实测真机小地图圆心为 `(90.0, 82.0), r≈50.7`（较原硬编码 `(90.0, 60.0), r=53` 存在 `+22 px` 纵向偏移），`MinimapPreprocessor(auto_detect_circle=True)` 已自动对齐；
     - 实测校准暖金白四芒星光球 HSV（`H∈[1,18], S∈[24,66], V∈[210,255]`）并启用 `ContactPickupTracker` 后，无 `F` 提示触碰吸收事件检出 **`324` 次**（修复前 `0` 次）；
     - 如实记录定位瓶颈：两集录像实际区域为心愿原野/花焰群岛（蜗牛农场/落石谷/迷雾森林/纪念山地等），而当前 `maps/wishfield/_map-frame.png` 实为星海总览底图，导致有效定位帧仅 `21/6199`（`0.34%`），后续补充对应区域底图后即可全图精确定位。
-- **AST 纯度与全量回归**：`core/` + `start_nav.py` + `tools/{learn_from_video,build_region_map,extract_map_from_video,capture_region_map,probe_input_channels}.py` 违规导入为 **0**；P6-01~P6-10 共 40 项单测通过，全仓库全量 **392 项单测全部通过**（`OK (skipped=13)`）。
+- **AST 纯度与全量回归**：`core/` + `start_nav.py` + `tools/{learn_from_video,build_region_map,extract_map_from_video,capture_region_map,probe_input_channels,visualize_learned_world}.py` 违规导入为 **0**；P6-01~P6-12 共 43 项单测通过，全仓库全量 **395 项单测全部通过**（`OK (skipped=13)`）。
+- **P6-12 学习点位叠图可视化与只读异常审计验证（2026-12-11）**：
+  - 单测验证 `tools/visualize_learned_world.py` 零禁用依赖、世界坐标到像素投影精度、四类异常规则（`out_of_bounds` / `isolated_from_road` / `near_duplicate` / `low_texture_surface`）准确检出、`--prune-dry-run` 严格零写库以及 `--apply-prune` 先执行 SQLite 原子备份再清洗并同步 `learned_world.json`。
+  - 对真实 `data/nav.db`（6 区域共 `226` 节点）执行 `--prune-dry-run` 只读审计与叠图导出：检出越界 `37`、孤立 `107`、疑似重复 `15`、低纹理 `118`（待清洗候选 `127`，`applied=false` 零写库），已生成 6 张单区叠图、`cache/map_audit/overview_6regions.png` 与 `cache/map_audit/audit_report.json`。
 - **P6-10 多通道输入后端、输入通道探针、稳定性修复与纯只读领航验证（2026-12-10）**：
   - **多通道输入后端（`--input-backend`）**：对齐 64 位 `user32.SendInput` `argtypes`（`sizeof(INPUT) == 40`），实现 `scancode`、`dev_compat`（复刻 Dev/`pynput` 同时填充 `wVk` 与 `MapVirtualKeyW` `wScan`）、`hwnd_msg`（`find_viewport_hwnd` 定位 UE5 子视口并投递带扫描码 `lParam` 的 `WM_KEYDOWN`/`WM_KEYUP`）、`xinput`（可选 `vgamepad` 虚拟 Xbox 手柄，未安装时优雅降级为 `dev_compat`）与 `serial_hid`（标准串口 USB HID 行协议）；全部通道统一绑定 `SafetyGuard`（`F12`/`End` 急停全键释放）。
   - **实机输入通道探针（`tools/probe_input_channels.py`）**：全 Mock 单测验证无窗口安全零输入退出、像素 MAD 有效通道自动判定与 `F12` 急停即时中止；非管理员终端实跑如实返回 `status="no_game_window"`, `inputs_sent=0`（需在管理员 PowerShell 中运行以访问管理员权限游戏窗口）。

@@ -1,5 +1,11 @@
 # 变更日志（CHANGELOG）
 
+## [P6-12] 2026-12 — 学习点位叠图可视化、四类离群假点审计与安全清洗工具
+
+### 新增与增强
+- `tools/visualize_learned_world.py`：新增只读叠图可视化与异常审计工具，支持读取 `data/nav.db`（兼容 `data/learned_world.json` 回退）与各区域底图/`_manifest.json`，通过 `CoordinateTransform` 投影绘制半透明青色 `ROAD` 走廊与分级着色节点（绿=高置信多次观测、黄=单次/低观测、红=异常标记）及短 ID，导出 `cache/map_audit/<region>_overlay.png`、`overview_6regions.png` 与 `audit_report.json`；内置 `out_of_bounds`、`isolated_from_road`、`near_duplicate`、`low_texture_surface` 四类体检规则，默认 `--prune-dry-run` 只读，显式 `--apply-prune` 时先使用 SQLite 原子备份至 `nav.db.bak.<timestamp>` 再清洗并同步 `learned_world.json`。
+- `tests/test_p6_12_world_audit_and_visualization.py`：3 项单测（AST 零禁用依赖、投影与四类异常检出、dry-run 零写库与 apply-prune 先备份再清洗）；全量 395 项单测 100% 通过。
+
 ## [P6-10] 2026-12 — 多通道输入后端（`--input-backend`）、实机输入探针、3 项稳定性修复与纯只读视觉领航模式（`--assist-mode`）
 
 ### 修复与新增
