@@ -23,6 +23,8 @@ def validate_daily(data):
         raise ValueError('日常数据须为 JSON 对象')
     _number(data.get('score'), '当前积分')
     _number(data.get('energy'), '现有体力')
+    if 'stock_units' in data:
+        _number(data['stock_units'], '当前材料可兑换份数')
     _number(data.get('exchange_seconds'), '兑换预计秒数', 1)
     wishes = data.get('wishes')
     if not isinstance(wishes, list) or len(wishes) != 6:
@@ -61,6 +63,7 @@ def plan_daily(data):
     score, energy = data['score'], data['energy']
     points = {w['name']: w['points'] for w in wishes}
     tasks = [w for w in wishes if w['kind'] == 'task']
+    tasks.sort(key=lambda w: (w['seconds'], -w['points']))
     sweeps = [w for w in wishes if w['kind'] == 'sweep' and w['energy'] <= energy]
     thresholds = [w for w in wishes if w['kind'] == 'energy']
 
@@ -71,7 +74,9 @@ def plan_daily(data):
     max_score = score
     for sweep in [None, *sweeps]:
         reserve = sweep['energy'] if sweep else 0
-        exchange, leftover = divmod(energy - reserve, EXCHANGE_UNIT)
+        affordable = (energy - reserve) // EXCHANGE_UNIT
+        exchange = min(affordable, data.get('stock_units', affordable))
+        leftover = energy - reserve - exchange * EXCHANGE_UNIT
         available = reserve + exchange * EXCHANGE_UNIT
         earned = credit(reserve)
         if sweep:

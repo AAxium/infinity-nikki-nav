@@ -1,43 +1,32 @@
-"""追寻卡识别与四页能力轮盘预选。只装备起始能力，不发动技能。"""
+"""追寻卡识别与四页能力轮盘预选。预选与执行共用识别及验收。"""
 
+import json
+from pathlib import Path
+
+from tasks.route_graph import RouteGraph
 from tasks.visual_flow import KEYS, compile_steps, execute
 
-# 对应跟跑手册里的首次使用顺序，不计可选能力和场景互动。
-ROUTES = {
-    '纪念山地': (),
-    '栖愿遗迹': (),
-    '心愿洞窟': ('漂浮', '变小'),
-    '花树高地': (),
-    '花田民居': ('飞花滑翔',),
-    '落石谷': ('飞花滑翔',),
-    '星空钓场': ('飞花滑翔', '漂浮'),
-    '花焰群岛遗迹区': ('飞花滑翔',),
-    '布灵村': ('飞花滑翔',),
-    '菇菇聚落': ('变大', '漂浮', '黏黏爪'),
-    '蜗牛农场': ('黏黏爪', '漂浮'),
-    '迷雾森林': ('变大',),
-    '万相境彩魇城': (),
-    '埋骨地': (),
-    '乐佳朵街区': (),
-    '蒂多尼村': (),
-    '表达之冠': ('漂浮',),
-}
-OUTFITS = {
-    '漂浮': '轻盈泡泡',
-    '飞花滑翔': '飞花的追忆',
-    '变小': '迷你星芒',
-    '变大': '森野茸裔',
-    '黏黏爪': '掠影飞梭',
-}
+KNOWLEDGE = json.loads(
+    (Path(__file__).resolve().parents[1] / 'routes/pursuit.json').read_text(encoding='utf8')
+)
+ROUTES = {name: tuple(data['abilities']) for name, data in KNOWLEDGE['routes'].items()}
 
 
-def _stable(device, read, label):
+def _templates(spec, ability):
+    names = spec.get(ability, [])
+    return [names] if isinstance(names, str) else names
+
+
+def _stable(device, read, label, *, dwell=0):
     deadline = device.now() + 3
+    since = device.now()
     previous = None
     while device.now() < deadline:
         frame = device.frame()
         value = read(frame)
-        if value is not None and value == previous and device.now() <= deadline:
+        if value != previous:
+            since = device.now()
+        if value is not None and value == previous and since + dwell <= device.now() <= deadline:
             return value, frame
         previous = value
         device.pause()
@@ -58,20 +47,20 @@ def _send(device, markers, frame, action):
     device.send(action)
 
 
-def _equip(spec, markers, device, card, ability, log):
+def _controls(spec, markers, ability):
     pages = spec['pages']
     slots = spec['slots']
     if not isinstance(pages, list) or len(pages) != 4 or len(set(pages)) != 4:
         raise ValueError('需要四个不同的轮盘页标记')
-    icon, equipped = spec['icons'].get(ability), spec['equipped'].get(ability)
-    if not icon or not equipped or icon == equipped:
+    icon, equipped = (_templates(spec[k], ability) for k in ('icons', 'equipped'))
+    if not icon or not equipped or set(icon).intersection(equipped):
         raise ValueError(f'请分别标定{ability}的轮盘图标与已装备状态')
     if 'loaded' in spec and spec['loaded'] not in markers.regions:
         raise ValueError('缺少轮盘加载完成标记')
     if (
         not slots
         or not isinstance(slots, list)
-        or any(name not in markers.regions for name in [icon, equipped, *pages, *slots])
+        or any(name not in markers.regions for name in [*icon, *equipped, *pages, *slots])
     ):
         raise ValueError('缺少轮盘标记')
     # 用标定框中心定位槽位，在每个槽位上匹配同一个能力图标。
@@ -85,23 +74,27 @@ def _equip(spec, markers, device, card, ability, log):
     if opening['action'] == 'hold' and opening['key'] == advance.get('key'):
         raise ValueError('翻页键与长按键冲突')
 
+    return pages, icon, equipped, points, opening, advance
+
+
+def _equip(spec, markers, device, card, ability, log, *, waypoint=None):
+    pages, icon, equipped, points, opening, advance = _controls(spec, markers, ability)
+
     def ready(frame):
-        if 'enter' in spec:
+        if waypoint is not None:
+            if not markers.matches(frame, waypoint):
+                return None
+        elif 'enter' in spec:
             if not markers.matches(frame, spec['ready']):
                 return None
-        elif markers.read(frame, spec['cards']) != card:
-            raise ValueError('追寻卡已变化')
-        return markers.matches(frame, equipped)
+        else:
+            current = markers.read(frame, spec['cards'], pending=True)
+            if current is None:
+                return None
+            if current != card:
+                raise ValueError('追寻卡已变化')
+        return any(markers.matches(frame, name) for name in equipped)
 
-    if 'enter' in spec:
-        if spec.get('ready') not in markers.regions:
-            raise ValueError('需要标定轮盘打开前的就绪画面')
-        enter = compile_steps(spec['enter'][card], markers, {})
-        if not enter or any(step['action'] not in ('click', 'key', 'wait') for step in enter):
-            raise ValueError('追寻卡退出步骤错误')
-        if not any(name in enter[0]['before'] and value == card for name, value in spec['cards'].items()):
-            raise ValueError('退出前需要核对追寻卡')
-        execute(enter, markers, device, log)
     active, frame = _stable(device, ready, '当前装备')
     if active:
         log(f'{ability} 已装备')
@@ -118,11 +111,13 @@ def _equip(spec, markers, device, card, ability, log):
             raise ValueError('轮盘页识别冲突')
         if not visible or visible[0] == last:
             return None
-        hits = tuple(pt for pt in points if markers.matches(frame, icon, center=pt))
+        hits = tuple(pt for pt in points if any(markers.matches(frame, name, center=pt) for name in icon))
         return visible[0], hits
 
     for index in range(4):
-        (page, hits), frame = _stable(device, scan, '轮盘翻页及图标')
+        (page, hits), frame = _stable(
+            device, scan, '轮盘翻页及图标', dwell=0.13 if 'loaded' in spec else 0.24
+        )
         if page in seen:
             raise ValueError('轮盘重复，停止翻页')
         seen.add(page)
@@ -137,7 +132,8 @@ def _equip(spec, markers, device, card, ability, log):
                 device,
                 lambda f: (
                     True
-                    if markers.matches(f, equipped) and not any(markers.matches(f, p) for p in pages)
+                    if any(markers.matches(f, name) for name in equipped)
+                    and not any(markers.matches(f, p) for p in pages)
                     else None
                 ),
                 f'{ability}装备结果',
@@ -149,28 +145,91 @@ def _equip(spec, markers, device, card, ability, log):
     raise ValueError(f'四个轮盘均未找到{ability}，请检查套装或图标标定')
 
 
-def pursue(config, markers, device, log=print, *, prepare_only=False):
+def pursue(config, markers, device, log=print, *, prepare_only=False, require_run=False):
     spec = config['pursuit']
     try:
-        card, _ = _stable(device, lambda f: markers.read(f, spec['cards']), '追寻路线')
+        card, _ = _stable(device, lambda f: markers.read(f, spec['cards'], pending=True), '追寻路线')
         if card not in ROUTES:
             raise ValueError(f'未知追寻路线：{card}')
         abilities = ROUTES[card]
         log(f'{card} · ' + (' → '.join(abilities) or '暂无已确认的套装需求'))
         routes = spec.get('steps')
+        equipment = {}
+        for ability, waypoint in spec.get('switch_at', {}).items():
+            if ability not in KNOWLEDGE['abilities'] or waypoint not in markers.regions:
+                raise ValueError('途中换装的能力或地标无效')
+            _controls(spec, markers, ability)
+            equipment[ability] = lambda a=ability, w=waypoint: _equip(
+                spec, markers, device, card, a, log, waypoint=w
+            )
+        graph = None
+        graphs = spec.get('graphs', {})
+        if not prepare_only and card in graphs:
+            graph = RouteGraph(graphs[card], markers, config.get('bindings', {}), equipment=equipment)
         steps = []
-        if routes is not None and not prepare_only:
+        if routes is not None and not prepare_only and graph is None:
             raw = routes.get(card)
             if not isinstance(raw, list) or not raw:
                 raise ValueError(f'{card} 缺少执行路线')
-            steps = compile_steps(raw, markers, config.get('bindings', {}))
+            steps = compile_steps(raw, markers, config.get('bindings', {}), equipment=equipment)
+        running = bool(steps or graph)
+        if (require_run or (graphs and not prepare_only)) and not running:
+            raise ValueError(f'{card} 缺少标定步骤，未执行')
+        checks = spec.get('checks', {}).get(card, {})
+        if running:
+            for key in ('region', 'finish', 'pickup'):
+                if checks.get(key) not in markers.regions:
+                    raise ValueError(f'{card} 缺少区域、拾取或完成标记 {key}')
+            if len({checks[k] for k in ('region', 'finish', 'pickup')}) != 3:
+                raise ValueError('区域、拾取和完成标记必须独立')
+            for node in KNOWLEDGE['routes'][card]['nodes']:
+                if checks.get(node) not in markers.regions:
+                    raise ValueError(f'缺少节点标定 {node}')
+            required = [checks[k] for k in KNOWLEDGE['routes'][card]['nodes']]
+            if required:
+                _stable(
+                    device,
+                    lambda f: True if all(markers.matches(f, n) for n in required) else None,
+                    '能力节点',
+                )
         if abilities:
-            first = abilities[0]
-            log(f'预选{first} · {OUTFITS[first]}')
-            _equip(spec, markers, device, card, first, log)
-        if steps:
-            execute(steps, markers, device, log)
-            log(f'已核对 {len(steps)} 步画面结果')
+            _controls(spec, markers, abilities[0])
+        if 'enter' in spec:
+            if spec.get('ready') not in markers.regions:
+                raise ValueError('需要标定轮盘打开前的就绪画面')
+            enter = compile_steps(spec['enter'][card], markers, {})
+            if not enter or any(step['action'] not in ('click', 'key', 'wait') for step in enter):
+                raise ValueError('追寻卡退出步骤错误')
+            if not any(
+                name in enter[0]['before'] and value == card for name, value in spec['cards'].items()
+            ):
+                raise ValueError('退出前需要核对追寻卡')
+            execute(enter, markers, device, log)
+        if abilities:
+            log(f'预选能力 · {abilities[0]}')
+            _equip(spec, markers, device, card, abilities[0], log)
+        if running:
+
+            def at_start(frame):
+                if not markers.matches(frame, checks['region']):
+                    return None
+                if markers.matches(frame, checks['pickup']) or markers.matches(frame, checks['finish']):
+                    raise ValueError('出发前已有拾取或完成标记，无法证明本次增量')
+                return True
+
+            _stable(device, at_start, '路线区域')
+            if graph:
+                graph.travel(markers, device, log, _stable)
+            else:
+                execute(steps, markers, device, log)
+            _stable(
+                device,
+                lambda f: (
+                    True if all(markers.matches(f, checks[k]) for k in ('pickup', 'finish')) else None
+                ),
+                '拾取和追寻完成',
+            )
+            log('已核对拾取和追寻完成画面')
         return card, abilities
     finally:
         device.release()

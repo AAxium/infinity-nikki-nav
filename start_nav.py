@@ -242,10 +242,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         except ValueError:
             preferred_mats = ()
 
+    if not dry_run and not args.assist_mode and 'starlight_pursuit' in preferred_mats:
+        parser.error('请使用 start_flow.py 的 pursuit 标定配置启动星光追寻')
     explicit_region = str(args.region or '').strip()
     try:
         map_dir = resolve_region_dir(explicit_region or 'wishfield', Path(args.maps_root or 'maps'),
-                                     Path(args.map_dir) if args.map_dir else None)
+                                     Path(args.map_dir) if args.map_dir else None,
+                                     simulation=args.dry_run and not (args.learn_video or args.videos or args.video_dir))
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
     cfg = AppRuntimeConfig(

@@ -32,12 +32,13 @@ class PursuitTest(unittest.TestCase):
         )
 
     def test_other_slot_and_prepare_only(self):
-        frames = [self.device.frame() for _ in range(14)]
+        frames = [self.device.frame() for _ in range(30)]
         a, b = (self.markers.regions[k][0] for k in ('Claw', 'Slot2'))
-        for frame in frames[10:12]:
+        for frame in frames[22:28]:
             frame[b] = frame[a]
             frame[a] = 0
         self.device.frame = Mock(side_effect=frames)
+        self.device.now = lambda: self.device.frame.call_count / 20
         self.assertEqual(self.prepare(), ('蜗牛农场', ('黏黏爪', '漂浮')))
         self.assertEqual(self.device.sent[-1]['point'], self.markers.regions['Slot2'][2])
 
@@ -91,12 +92,55 @@ class PursuitTest(unittest.TestCase):
         self.assertNotIn('click', [s['action'] for s in self.device.sent])
 
     def test_card_closed_before_wheel(self):
-        self.spec['enter'] = {'蜗牛农场': [
-            {'action': 'key', 'key': 'ESC', 'before': ['Card'], 'after': ['Start']}
-        ]}
+        self.spec['enter'] = {
+            '蜗牛农场': [{'action': 'key', 'key': 'ESC', 'before': ['Card'], 'after': ['Start']}]
+        }
         self.spec['ready'] = 'Start'
         frames = list(self.device.frames)
-        self.device.frames = iter(frames[:4] + frames[14:16] * 2 + frames[4:])
+        self.device.frames = iter(frames[:4] + frames[32:34] * 2 + frames[4:])
         self.prepare()
         self.assertEqual(self.device.sent[0]['key'], 'ESC')
         self.assertEqual(self.device.sent[-1]['action'], 'click')
+
+    def test_transient_missing_card_slow_icon_and_alternate(self):
+        frames = [self.device.frame() for _ in range(30)]
+        early = frames[22].copy()
+        early[self.markers.regions['Claw'][0]] = 0
+        self.device.frame = Mock(side_effect=[early] + frames[:22] + [early, early] + frames[22:])
+        self.device.now = lambda: self.device.frame.call_count / 20
+        self.spec['icons']['黏黏爪'] = ['Start', 'Claw']
+        self.spec['equipped']['黏黏爪'] = ['Finish', 'Equipped']
+        self.prepare()
+        self.assertEqual(self.device.sent[-1]['point'], self.markers.regions['Claw'][2])
+
+    def test_exit_card_without_outfit(self):
+        self.spec['cards']['Card'] = '蒂多尼村'
+        self.spec['enter'] = {
+            '蒂多尼村': [{'action': 'key', 'key': 'ESC', 'before': ['Card'], 'after': ['Start']}]
+        }
+        self.spec['ready'] = 'Start'
+        frames = list(self.device.frames)
+        self.device.frames = iter(frames[:4] + frames[32:34])
+        self.prepare()
+        self.assertEqual(self.device.sent[0]['key'], 'ESC')
+
+    def test_missing_final_pickup(self):
+        frames = list(self.device.frames)
+        self.device.frames = iter(frames[:-2] + frames[-4:-2] * 40)
+        with self.assertRaisesRegex(TimeoutError, '拾取'):
+            run(self.config, self.markers, self.device, Mock())
+        self.assertEqual(len(self.device.sent), 6)
+
+    def test_unverified_region(self):
+        self.spec['checks']['蜗牛农场']['region'] = 'Start'
+        frames = list(self.device.frames)
+        self.device.frames = iter(frames[:32] + frames[30:32] * 40)
+        with self.assertRaisesRegex(TimeoutError, '路线区域'):
+            run(self.config, self.markers, self.device, Mock())
+        self.assertNotIn('move', [s['action'] for s in self.device.sent])
+
+    def test_no_action_when_execution_not_calibrated(self):
+        del self.spec['steps']
+        with self.assertRaisesRegex(ValueError, '缺少标定步骤'):
+            pursue(self.config, self.markers, self.device, Mock(), require_run=True)
+        self.assertEqual(self.device.sent, [])

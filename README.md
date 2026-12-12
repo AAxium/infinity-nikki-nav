@@ -18,9 +18,10 @@ py -3.12 -m venv .venv
 
 ## 画面驱动的追寻和心愿流程（实验）
 
-[标定、回放与执行指南](docs/visual_flow.md)提供三段合成样例。可按标记验证移动、起跳、漂浮、落地和能力切换，也可识别已标定的六项心愿，按最优方案核对扫荡与泡泡兑换。尚无真实游戏的整条路线和消费确认模板，实机操作需要本地标定。
+[标定、回放与执行指南](docs/visual_flow.md)提供四段合成样例和一段漏拾反例。可按标记验证移动、起跳、漂浮、落地和能力切换，也可识别已标定的六项心愿，按最优方案核对扫荡与泡泡兑换。尚无真实游戏的整条路线和消费确认模板，实机操作需要本地标定。
 
 ```powershell
+python tools/verify_offline.py cache/check
 python examples/build_flows.py cache/demo
 python start_flow.py cache/demo/pursuit/profile.json --replay cache/demo/pursuit/frames
 python start_flow.py cache/demo/route/profile.json --replay cache/demo/route/frames
@@ -29,13 +30,13 @@ python start_flow.py cache/demo/daily/profile.json --replay cache/demo/daily/fra
 
 ## 星光的追寻 · 跟跑手册
 
-按 F2，点“识别路线并预选套装”可使用[本地轮盘标定](docs/visual_flow.md)识别当前追寻卡、查找四个轮盘、装备并验证首项能力。尚未附带真实客户端模板。
+按 F2，“执行标定路线”会对照标定画面执行输入，须核验区域、拾取和完成画面。点“识别路线并预选套装”可使用[本地轮盘标定](docs/visual_flow.md)识别当前追寻卡、查找四个轮盘、装备并验证首项能力。尚未附带真实客户端模板。
 
-在桌面选择“星光追寻”，点击路线名称或“打开跟跑手册”，或直接打开 [独立 HTML 手册](routes/starlight_pursuit.html)。可按地名、能力或套装名查找 17 个分区、点击时间码跳转和手动勾选。选择地区后可查看换装、节点和地形提示，详见[能力套装核对表](docs/starlight_abilities.md)。浏览器允许本地存储时记录保存在当前浏览器内。
+在桌面选择“星光追寻”，点击路线名称或“跟跑手册”，或直接打开 [独立 HTML 手册](routes/starlight_pursuit.html)。可按地名、能力或套装名查找 17 个分区、点击时间码跳转和手动勾选。选择地区后可查看换装、节点和地形提示，详见[能力套装核对表](docs/starlight_abilities.md)。浏览器允许本地存储时记录保存在当前浏览器内。
 
 [彤梨咚咚 2026 年 12 月 7 日攻略](https://www.bilibili.com/video/BV1YRkDzdEbM/) 的三个分 P 依次是蒂多尼村、表达之冠和万相境彩魇城。先对照自己游戏里的追寻卡，其他周次可查 [分区合集](https://www.bilibili.com/video/BV1mBDYBAELq/)。提示来自抽样预览帧及字幕，时间为近似值。小红书搜索需要登录，暂未核实笔记。
 
-这三条是手动跟跑提示，未写入自动导航库。当前仓库的 `maps/wishfield` 与 `maps/star_sea` 为相同星海底图，不能用来标定以上三个区域。自动学习需要与实际区域匹配的独立底图和本地连续录像，少量预览帧无法还原可靠的游戏坐标。
+这三条是手动跟跑提示，未写入自动导航库。17 区的 69 条攻略提示见 [JSON 知识库](routes/pursuit.json)，位置和阶段需要本地标定。当前仓库的 `maps/wishfield` 与 `maps/star_sea` 为相同星海底图，不能用来标定以上三个区域。自动学习需要与实际区域匹配的独立底图和本地连续录像，少量预览帧无法还原可靠的游戏坐标。
 
 ## 朝夕心愿规划
 
@@ -81,11 +82,11 @@ python start_nav.py --learn-only --video-dir videos --region your_region --mater
 
 ### Windows 实机
 
-登录后让游戏保持前台且无遮挡。先用下列命令检查定位，再开启只读领航，由你手动移动角色。
+请将 your_region 换成已标定的区域。内置 wishfield 是重复样图，只供离线演练。实机和录像学习会拒绝这张重复底图。登录后让游戏保持前台且无遮挡。先用下列命令检查定位，再开启只读领航，由你手动移动角色。
 
 ```powershell
-python start_nav.py --probe-live
-python start_nav.py --assist-mode --goal starlight_pursuit=2
+python start_nav.py --probe-live --region your_region
+python start_nav.py --assist-mode --region your_region --goal starlight_pursuit=2
 ```
 
 桌面的“自动采集”模式会发送键鼠输入，按 **F12 或 End** 急停。仅在确认定位和目标正确后使用。默认扫描码后端不需要额外包。可选串口、虚拟手柄后端分别需要 pyserial、vgamepad 和相应设备或驱动。

@@ -65,6 +65,7 @@ from core.mapping import (
     WaypointGraph,
     WorldBounds,
 )
+from core.mapping.region import resolve_region_dir
 from core.movement import (
     FollowerConfig,
     NavControllerConfig,
@@ -238,7 +239,9 @@ class _DryRunKinematicSim:
 
 def _make_dry_run_frame(material_type: Optional[str] = None, with_prompt: bool = False) -> np.ndarray:
     frame = np.full((540, 960, 3), (95, 125, 100), dtype=np.uint8)
-    if material_type == 'stardust':
+    if material_type == 'starlight_pursuit':
+        cv2.circle(frame, (480, 300), 14, (220, 240, 255), -1)
+    elif material_type == 'stardust':
         cv2.circle(frame, (480, 310), 14, (240, 75, 245), -1)
     elif material_type == 'starlight_crystal':
         cv2.circle(frame, (480, 310), 14, (245, 220, 60), -1)
@@ -851,15 +854,19 @@ class AutonomousCollectorApp:
         self._initialized = True
         self._write_telemetry(self._engine._snapshot(self._sim_clock))
 
-    def _build_vision_pipeline_for_region(self, region_id: str) -> VisionPipeline:
+    def _build_vision_pipeline_for_region(self, region_id: str, *, simulation=False) -> VisionPipeline:
         """为指定区域构建与视频学习器参数对齐的 VisionPipeline（全景图/自适应模式自动启用低倍率多尺度）。"""
         assert self._region_registry is not None
         active_reg = self._region_registry.get_region(region_id)
+        if not active_reg.base_map_path:
+            raise ValueError(f'区域 {region_id} 无可用底图')
+        base = Path(active_reg.base_map_path).parent
+        resolve_region_dir(region_id, Path(self._config.maps_root or base.parent), base, simulation=simulation)
         map_img = None
         if active_reg.base_map_path and Path(active_reg.base_map_path).is_file():
             map_img = cv2.imdecode(np.fromfile(active_reg.base_map_path, dtype=np.uint8), cv2.IMREAD_COLOR)
         if map_img is None:
-            map_img = np.zeros((256, 256, 3), dtype=np.uint8)
+            raise ValueError(f'区域 {region_id} 底图读取失败')
 
         is_panoramic = max(map_img.shape[:2]) <= 1280
         use_adaptive = bool(self._config.adaptive_multiscale_vision) or is_panoramic
@@ -896,7 +903,7 @@ class AutonomousCollectorApp:
         vp = (
             self._vision_pipeline
             if (self._vision_pipeline is not None and target_rid == self._active_region_id)
-            else self._build_vision_pipeline_for_region(target_rid)
+            else self._build_vision_pipeline_for_region(target_rid, simulation=self._config.dry_run and frame_bgr is None)
         )
 
         raw_img = frame_bgr
@@ -1102,6 +1109,8 @@ class AutonomousCollectorApp:
         now_ts: Optional[float] = None,
     ) -> TaskTelemetrySnapshot:
         """启动多材料动态采集任务。"""
+        if not self._config.dry_run and not self._config.assist_mode and target_counts.get('starlight_pursuit', 0) > 0:
+            raise ValueError('星光追寻须通过 F2 的标定路线执行，不能按普通材料计数')
         self.initialize()
         ts = self._sim_clock if now_ts is None else float(now_ts)
         if self._safety_guard is not None and self._safety_guard.is_stopped:
@@ -1319,7 +1328,10 @@ class AutonomousCollectorApp:
                 st = self._engine.state_machine.current_state
                 active = self._engine._active_target
                 if st == TaskState.VERIFYING_PRESENCE and active is not None:
-                    frame = _make_dry_run_frame(active.material_type, with_prompt=True)
+                    contact = active.material_type in self._collector.config.contact_materials
+                    # 离线演练也要实际经过光球出现、吸收两种画面。
+                    visible = not contact or not self._collector.contact_visible
+                    frame = _make_dry_run_frame(active.material_type if visible else None, with_prompt=not contact)
                 else:
                     frame = _make_dry_run_frame(None, with_prompt=False)
                 if fg is None:

@@ -365,7 +365,7 @@ class Navigation(OceanPage):
         self.status = tk.StringVar(self, value=self.hints[0])
         self.running = False
         self.goal = ttk.Entry(self)
-        self.goal.insert(0, 'starlight_pursuit=2')
+        self.goal.insert(0, 'stardust=2')
         self.trace_box = ttk.Checkbutton(self, variable=self.trace, text='  录制运动轨迹', cursor='hand2')
         self.readout = Readout(self, self.status, MUTED, PAPER)
         self.start = ttk.Button(self, text='开始', style='Action.TButton', cursor='hand2')
@@ -374,6 +374,7 @@ class Navigation(OceanPage):
         self.options = ttk.Button(self, text='设置', command=self.toggle_settings, cursor='hand2')
         self.plan = ttk.Button(self, text='进入心愿规划', style='Action.TButton', command=lambda: self.switch(1), cursor='hand2')
         self.guide = ttk.Button(self, text='跟跑手册', style='TButton', cursor='hand2')
+        self.pursue = ttk.Button(self, text='执行标定路线', style='Action.TButton', cursor='hand2')
         self.prepare = ttk.Button(self, text='识别路线并预选套装', style='Action.TButton', cursor='hand2')
         self.routes = {key: ttk.Button(self, text=name, style='Guide.TButton', cursor='hand2')
                        for key, name, _ in self.paths}
@@ -383,7 +384,7 @@ class Navigation(OceanPage):
     def set_running(self, running):
         self.running = running
         state = 'disabled' if running else 'normal'
-        for widget in (self.goal, self.trace_box, self.start, self.options, self.guide, self.prepare, self.plan, *self.routes.values()):
+        for widget in (self.goal, self.trace_box, self.start, self.options, self.guide, self.prepare, self.pursue, self.plan, *self.routes.values()):
             widget.configure(state=state)
         self.tabs.tab(1, state=state)
         self.cancel.configure(state='normal' if running else 'disabled')
@@ -629,9 +630,10 @@ class Navigation(OceanPage):
             if i < 2:
                 self.line('#f6e2eb', x + 56, cy + 36, x + 445, cy + 36)
         if not daily:
-            self.place_control(self.prepare, x, y + 522, 302, 60)
-            self.place_control(self.cancel if self.running else self.guide, x + 313, y + 522, 137, 60)
-            self.text(x, y + 624, '选择标定文件后切回游戏  ·  F12 / End 急停', 14, MUTED, False)
+            self.place_control(self.prepare, x, y + 510, 224, 56)
+            self.place_control(self.pursue, x + 236, y + 510, 214, 56)
+            self.place_control(self.cancel if self.running else self.guide, x + 320, y + 586, 130, 46)
+            self.text(x, y + 610, '选文件后切回游戏  ·  F12 / End 急停', 14, MUTED, False)
             return
         button = self.plan
         self.poly(BERRY, x + 10, y + 522, x + 451, y + 522, x + 436, y + 582, x - 5, y + 582)

@@ -1,0 +1,732 @@
+{
+  "abilities": {
+    "漂浮": {
+      "tip": "空中调整落点、减缓下落，检查高处结晶。",
+      "outfits": [
+        {
+          "name": "轻盈泡泡",
+          "source": "无限之心",
+          "url": "https://wiki.biligame.com/wxnn/套装轻盈泡泡"
+        },
+        {
+          "name": "如雨坠，如花开",
+          "source": "限定共鸣",
+          "url": "https://wiki.biligame.com/wxnn/套装如雨坠，如花开"
+        },
+        {
+          "name": "花漾梦萦",
+          "source": "限定共鸣",
+          "url": "https://wiki.biligame.com/wxnn/套装花漾梦萦"
+        }
+      ]
+    },
+    "飞花滑翔": {
+      "tip": "提前装备，按提示在风圈前展开。普通漂浮不能直接当作飞花。",
+      "outfits": [
+        {
+          "name": "飞花的追忆",
+          "source": "无限之心",
+          "url": "https://wiki.biligame.com/wxnn/套装飞花的追忆"
+        },
+        {
+          "name": "绽响黎明前",
+          "source": "限定共鸣",
+          "url": "https://wiki.biligame.com/wxnn/套装绽响黎明前"
+        }
+      ]
+    },
+    "变小": {
+      "tip": "应对狭小洞口，先核对入口方向。",
+      "outfits": [
+        {
+          "name": "迷你星芒",
+          "source": "无限之心",
+          "url": "https://wiki.biligame.com/wxnn/套装迷你星芒"
+        }
+      ]
+    },
+    "变大": {
+      "tip": "够到高处结晶。特定蹦床需要主动解除变大。",
+      "outfits": [
+        {
+          "name": "森野茸裔",
+          "source": "无限之心",
+          "url": "https://wiki.biligame.com/wxnn/套装森野茸裔"
+        }
+      ]
+    },
+    "黏黏爪": {
+      "tip": "等待可锁定的瞄准点。需要拖拽时，还要核对无限之心节点。",
+      "outfits": [
+        {
+          "name": "掠影飞梭",
+          "source": "无限之心",
+          "url": "https://wiki.biligame.com/wxnn/套装掠影飞梭"
+        },
+        {
+          "name": "隐于祷音",
+          "source": "限定共鸣",
+          "url": "https://wiki.biligame.com/wxnn/套装隐于祷音"
+        }
+      ]
+    }
+  },
+  "regions": {
+    "心愿原野": [
+      "纪念山地",
+      "栖愿遗迹",
+      "心愿洞窟",
+      "花树高地",
+      "花田民居",
+      "落石谷",
+      "星空钓场",
+      "花焰群岛遗迹区",
+      "布灵村"
+    ],
+    "伊赞之土": [
+      "菇菇聚落",
+      "蜗牛农场",
+      "迷雾森林",
+      "万相境彩魇城",
+      "埋骨地"
+    ],
+    "西西亚": [
+      "乐佳朵街区",
+      "蒂多尼村",
+      "表达之冠"
+    ]
+  },
+  "routes": {
+    "纪念山地": {
+      "region": "心愿原野",
+      "area": "心愿原野",
+      "aliases": [],
+      "url": "https://www.bilibili.com/video/BV1mBDYBAELq/?p=1",
+      "duration": 153,
+      "abilities": [],
+      "nodes": [],
+      "segments": [
+        {
+          "second": 25,
+          "action": "地形",
+          "note": "两个草堆内有结晶，靠近后检查草堆。",
+          "conditional": false
+        },
+        {
+          "second": 35,
+          "action": "检查",
+          "note": "检查草堆后确认结晶是否出现。",
+          "conditional": false
+        },
+        {
+          "second": 85,
+          "action": "织梦网",
+          "note": "起跳前看清落点。",
+          "conditional": false
+        }
+      ]
+    },
+    "栖愿遗迹": {
+      "region": "心愿原野",
+      "area": "花愿镇",
+      "aliases": [],
+      "url": "https://www.bilibili.com/video/BV1mBDYBAELq/?p=2",
+      "duration": 168,
+      "abilities": [],
+      "nodes": [],
+      "segments": [
+        {
+          "second": 42,
+          "action": "地形",
+          "note": "台阶旁跳不上去时，把箱子向前推。",
+          "conditional": false
+        },
+        {
+          "second": 52,
+          "action": "锚点",
+          "note": "接近锚点后稍等。",
+          "conditional": false
+        },
+        {
+          "second": 78,
+          "action": "楼梯",
+          "note": "沿旋转楼梯上行。",
+          "conditional": false
+        },
+        {
+          "second": 129,
+          "action": "恢复",
+          "note": "跌落后检查第三段锚点能否传送。",
+          "conditional": false
+        }
+      ]
+    },
+    "心愿洞窟": {
+      "region": "心愿原野",
+      "area": "祈愿森林",
+      "aliases": [],
+      "url": "https://www.bilibili.com/video/BV1mBDYBAELq/?p=3",
+      "duration": 259,
+      "abilities": [
+        "漂浮",
+        "变小"
+      ],
+      "nodes": [],
+      "segments": [
+        {
+          "second": 31,
+          "action": "变大",
+          "note": "可选，方便控制收集范围。",
+          "conditional": true
+        },
+        {
+          "second": 118,
+          "action": "漂浮",
+          "note": "向前方小船调整落点。",
+          "conditional": false
+        },
+        {
+          "second": 144,
+          "action": "变小",
+          "note": "切换后再进小洞，出来时原路返回。",
+          "conditional": false
+        },
+        {
+          "second": 164,
+          "action": "返回",
+          "note": "出洞后原路返回。",
+          "conditional": false
+        },
+        {
+          "second": 229,
+          "action": "大炮",
+          "note": "确认发射方向再移动。",
+          "conditional": false
+        }
+      ]
+    },
+    "花树高地": {
+      "region": "心愿原野",
+      "area": "微风绿野",
+      "aliases": [],
+      "url": "https://www.bilibili.com/video/BV1mBDYBAELq/?p=4",
+      "duration": 137,
+      "abilities": [],
+      "nodes": [],
+      "segments": [
+        {
+          "second": 10,
+          "action": "草堆",
+          "note": "检查第三段锚点前草堆。",
+          "conditional": false
+        },
+        {
+          "second": 83,
+          "action": "载具",
+          "note": "第三段慢骑，留意路线上的噗灵。",
+          "conditional": false
+        },
+        {
+          "second": 129,
+          "action": "恢复",
+          "note": "骑过终点时关闭后检查终点附近。",
+          "conditional": false
+        }
+      ]
+    },
+    "花田民居": {
+      "region": "心愿原野",
+      "area": "小石树田村",
+      "aliases": [],
+      "url": "https://www.bilibili.com/video/BV1mBDYBAELq/?p=5",
+      "duration": 111,
+      "abilities": [
+        "飞花滑翔"
+      ],
+      "nodes": [],
+      "segments": [
+        {
+          "second": 10,
+          "action": "绕行",
+          "note": "提前观察湖心岛的绕行路线。",
+          "conditional": false
+        },
+        {
+          "second": 15,
+          "action": "飞花滑翔",
+          "note": "先装备好飞花，留意湖心岛附近的风圈。",
+          "conditional": false
+        },
+        {
+          "second": 68,
+          "action": "方向",
+          "note": "在湖心岛由左向右检查。",
+          "conditional": false
+        }
+      ]
+    },
+    "落石谷": {
+      "region": "心愿原野",
+      "area": "小石树田村",
+      "aliases": [],
+      "url": "https://www.bilibili.com/video/BV1mBDYBAELq/?p=6",
+      "duration": 123,
+      "abilities": [
+        "飞花滑翔"
+      ],
+      "nodes": [],
+      "segments": [
+        {
+          "second": 10,
+          "action": "飞花滑翔",
+          "note": "出发前切好套装。",
+          "conditional": false
+        },
+        {
+          "second": 26,
+          "action": "视角",
+          "note": "第二个锚点右转视角。",
+          "conditional": false
+        },
+        {
+          "second": 57,
+          "action": "飞花滑翔",
+          "note": "先展开，再进入风圈。",
+          "conditional": false
+        },
+        {
+          "second": 83,
+          "action": "织梦网",
+          "note": "回头寻找织梦网。",
+          "conditional": false
+        }
+      ]
+    },
+    "星空钓场": {
+      "region": "心愿原野",
+      "area": "石树田无人区",
+      "aliases": [
+        "星光钓场"
+      ],
+      "url": "https://www.bilibili.com/video/BV1mBDYBAELq/?p=7",
+      "duration": 137,
+      "abilities": [
+        "飞花滑翔",
+        "漂浮"
+      ],
+      "nodes": [],
+      "segments": [
+        {
+          "second": 37,
+          "action": "飞花滑翔",
+          "note": "进风圈前开启，注意小船上的结晶。",
+          "conditional": false
+        },
+        {
+          "second": 52,
+          "action": "小船",
+          "note": "确认船上结晶没有漏掉。",
+          "conditional": false
+        },
+        {
+          "second": 118,
+          "action": "漂浮",
+          "note": "后段改用漂浮调整落点。",
+          "conditional": false
+        }
+      ]
+    },
+    "花焰群岛遗迹区": {
+      "region": "心愿原野",
+      "area": "花焰群岛",
+      "aliases": [],
+      "url": "https://www.bilibili.com/video/BV1mBDYBAELq/?p=8",
+      "duration": 159,
+      "abilities": [
+        "飞花滑翔"
+      ],
+      "nodes": [],
+      "segments": [
+        {
+          "second": 10,
+          "action": "飞花滑翔",
+          "note": "建议提前装备。",
+          "conditional": false
+        },
+        {
+          "second": 26,
+          "action": "风场",
+          "note": "这里先借风场升空，不用开飞花。",
+          "conditional": false
+        },
+        {
+          "second": 37,
+          "action": "载具",
+          "note": "自行车路段控制方向。",
+          "conditional": false
+        },
+        {
+          "second": 93,
+          "action": "飞花滑翔",
+          "note": "后段建议展开，看准落点。",
+          "conditional": false
+        },
+        {
+          "second": 149,
+          "action": "视角",
+          "note": "第三个风场后回头。",
+          "conditional": false
+        }
+      ]
+    },
+    "布灵村": {
+      "region": "心愿原野",
+      "area": "无忧岛",
+      "aliases": [],
+      "url": "https://www.bilibili.com/video/BV1mBDYBAELq/?p=9",
+      "duration": 178,
+      "abilities": [
+        "飞花滑翔"
+      ],
+      "nodes": [],
+      "segments": [
+        {
+          "second": 31,
+          "action": "木板",
+          "note": "过木板时防止掉落。",
+          "conditional": false
+        },
+        {
+          "second": 139,
+          "action": "高处",
+          "note": "检查左侧风车顶部。",
+          "conditional": false
+        },
+        {
+          "second": 159,
+          "action": "飞花滑翔",
+          "note": "靠近大喷泉风圈前展开。",
+          "conditional": false
+        }
+      ]
+    },
+    "菇菇聚落": {
+      "region": "伊赞之土",
+      "area": "伊赞之土",
+      "aliases": [],
+      "url": "https://www.bilibili.com/video/BV1mBDYBAELq/?p=10",
+      "duration": 167,
+      "abilities": [
+        "变大",
+        "黏黏爪"
+      ],
+      "nodes": [
+        "黏黏爪拖拽"
+      ],
+      "segments": [
+        {
+          "second": 5,
+          "action": "变大",
+          "note": "先准备变大能力。",
+          "conditional": false
+        },
+        {
+          "second": 21,
+          "action": "织梦网",
+          "note": "跳起后检查上方结晶。",
+          "conditional": false
+        },
+        {
+          "second": 52,
+          "action": "漂浮",
+          "note": "飞过目标时可回调位置。",
+          "conditional": true
+        },
+        {
+          "second": 73,
+          "action": "黏黏爪",
+          "note": "检查无限之心的拖拽节点。教程在 1:18 指出是第二个节点。",
+          "conditional": false
+        },
+        {
+          "second": 78,
+          "action": "节点",
+          "note": "拖拽依赖黏黏爪第二个节点。",
+          "conditional": false
+        },
+        {
+          "second": 93,
+          "action": "吊篮",
+          "note": "等吊篮下降再跳入。",
+          "conditional": false
+        }
+      ]
+    },
+    "蜗牛农场": {
+      "region": "伊赞之土",
+      "area": "伊赞之土",
+      "aliases": [],
+      "url": "https://www.bilibili.com/video/BV1mBDYBAELq/?p=11",
+      "duration": 143,
+      "abilities": [
+        "黏黏爪",
+        "漂浮"
+      ],
+      "nodes": [],
+      "segments": [
+        {
+          "second": 5,
+          "action": "黏黏爪",
+          "note": "出发前切换，找叶片上方的黄色三角。",
+          "conditional": false
+        },
+        {
+          "second": 10,
+          "action": "瞄准",
+          "note": "寻找叶片上方的黄色三角。",
+          "conditional": false
+        },
+        {
+          "second": 15,
+          "action": "黏黏爪",
+          "note": "瞄准点出现后再放技能，空中再接下一点。没出现就先靠近。",
+          "conditional": false
+        },
+        {
+          "second": 37,
+          "action": "靠近",
+          "note": "没有瞄准点时先靠近。",
+          "conditional": false
+        },
+        {
+          "second": 103,
+          "action": "漂浮",
+          "note": "在空中三个结晶处放慢下落，确认收齐。",
+          "conditional": false
+        },
+        {
+          "second": 108,
+          "action": "恢复",
+          "note": "船不动时下船后重新登船。",
+          "conditional": false
+        }
+      ]
+    },
+    "迷雾森林": {
+      "region": "伊赞之土",
+      "area": "伊赞之土",
+      "aliases": [],
+      "url": "https://www.bilibili.com/video/BV1mBDYBAELq/?p=12",
+      "duration": 161,
+      "abilities": [
+        "变大"
+      ],
+      "nodes": [],
+      "segments": [
+        {
+          "second": 10,
+          "action": "转向",
+          "note": "从叶片起跳拿完结晶后右转。",
+          "conditional": false
+        },
+        {
+          "second": 73,
+          "action": "变大",
+          "note": "站上平台再变大，拿最高的结晶。",
+          "conditional": false
+        },
+        {
+          "second": 118,
+          "action": "变大",
+          "note": "在蹦床上保持变大，站稳后解除，借反弹升空。",
+          "conditional": false
+        },
+        {
+          "second": 123,
+          "action": "解除",
+          "note": "解除变大，确认角色弹起。",
+          "conditional": false
+        }
+      ]
+    },
+    "万相境彩魇城": {
+      "region": "伊赞之土",
+      "area": "伊赞之土",
+      "aliases": [
+        "彩靥城"
+      ],
+      "url": "https://www.bilibili.com/video/BV1mBDYBAELq/?p=13",
+      "duration": 204,
+      "abilities": [],
+      "nodes": [],
+      "segments": [
+        {
+          "second": 21,
+          "action": "方向",
+          "note": "沿石壁到尽头左转。",
+          "conditional": false
+        },
+        {
+          "second": 113,
+          "action": "云朵",
+          "note": "走到云朵尽头再下落。",
+          "conditional": false
+        },
+        {
+          "second": 139,
+          "action": "跳跃",
+          "note": "先跳柱子再上云朵，留意上下层。",
+          "conditional": false
+        },
+        {
+          "second": 169,
+          "action": "落点",
+          "note": "第二片云走到尽头再下跳。",
+          "conditional": false
+        }
+      ]
+    },
+    "埋骨地": {
+      "region": "伊赞之土",
+      "area": "伊赞之土",
+      "aliases": [],
+      "url": "https://www.bilibili.com/video/BV1mBDYBAELq/?p=14",
+      "duration": 219,
+      "abilities": [],
+      "nodes": [],
+      "segments": [
+        {
+          "second": 47,
+          "action": "蹦床",
+          "note": "沿蹦床前进。",
+          "conditional": false
+        },
+        {
+          "second": 78,
+          "action": "地标",
+          "note": "检查骨焰花旁的结晶。",
+          "conditional": false
+        },
+        {
+          "second": 88,
+          "action": "转向",
+          "note": "第二段锚点左转。",
+          "conditional": false
+        },
+        {
+          "second": 189,
+          "action": "视角",
+          "note": "检查右侧石头旁的结晶。",
+          "conditional": false
+        }
+      ]
+    },
+    "乐佳朵街区": {
+      "region": "西西亚",
+      "area": "西西亚城",
+      "aliases": [],
+      "url": "https://www.bilibili.com/video/BV1mBDYBAELq/?p=15",
+      "duration": 85,
+      "abilities": [],
+      "nodes": [],
+      "segments": [
+        {
+          "second": 5,
+          "action": "解锁",
+          "note": "核对主线进度和地图是否开放。",
+          "conditional": false
+        },
+        {
+          "second": 21,
+          "action": "转向",
+          "note": "拿完结晶左转。",
+          "conditional": false
+        },
+        {
+          "second": 52,
+          "action": "地形",
+          "note": "跳上黄线。",
+          "conditional": false
+        },
+        {
+          "second": 68,
+          "action": "地形",
+          "note": "这里可以继续向前，无需附身球。",
+          "conditional": false
+        }
+      ]
+    },
+    "蒂多尼村": {
+      "region": "西西亚",
+      "area": "西西亚城",
+      "aliases": [],
+      "url": "https://www.bilibili.com/video/BV1YRkDzdEbM/?p=1",
+      "duration": 119,
+      "abilities": [],
+      "nodes": [],
+      "segments": [
+        {
+          "second": 25,
+          "action": "匿影可省",
+          "note": "弹床会挡住直接匿影的路线，直接跳上弹床。",
+          "conditional": false
+        },
+        {
+          "second": 35,
+          "action": "转向",
+          "note": "在弹床后向右看，沿噗灵前进。",
+          "conditional": false
+        },
+        {
+          "second": 70,
+          "action": "屋顶",
+          "note": "上屋顶右转后再过缺口。",
+          "conditional": false
+        }
+      ]
+    },
+    "表达之冠": {
+      "region": "西西亚",
+      "area": "西西亚 · 茜尔梅斯",
+      "aliases": [],
+      "url": "https://www.bilibili.com/video/BV1YRkDzdEbM/?p=2",
+      "duration": 179,
+      "abilities": [
+        "漂浮"
+      ],
+      "nodes": [],
+      "segments": [
+        {
+          "second": 10,
+          "action": "滑索",
+          "note": "出现滑行提示后互动，这段不用能力套。",
+          "conditional": false
+        },
+        {
+          "second": 21,
+          "action": "互动",
+          "note": "左转视角，出现滑行提示再点击。",
+          "conditional": false
+        },
+        {
+          "second": 88,
+          "action": "叶片",
+          "note": "借叶片弹到屋顶。",
+          "conditional": false
+        },
+        {
+          "second": 108,
+          "action": "漂浮",
+          "note": "离开屋顶时用漂浮控制下落。",
+          "conditional": false
+        },
+        {
+          "second": 149,
+          "action": "滑索",
+          "note": "跳到可互动距离，再点滑行。",
+          "conditional": false
+        }
+      ]
+    }
+  }
+}

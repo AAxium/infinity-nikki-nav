@@ -113,6 +113,11 @@ class CollectionInteractor:
             confirm_absent_frames=1,
         )
         self._contact_seen_frames: int = 0
+        self._contact_view = None
+
+    @property
+    def contact_visible(self) -> bool:
+        return self._contact_seen_frames > 0
 
     @property
     def config(self) -> CollectorConfig:
@@ -125,6 +130,7 @@ class CollectionInteractor:
         self._last_interact_ts = -1e9
         self._contact_tracker.reset()
         self._contact_seen_frames = 0
+        self._contact_view = None
 
     def _safe_mark_collected(self, node_id: str, actual_yield: int, now_ts: float) -> None:
         if self._resource_manager.get_node(node_id) is not None:
@@ -180,6 +186,7 @@ class CollectionInteractor:
                 should_halt_movement=should_halt_movement,
             )
             if not allowed:
+                self._contact_tracker.reset()
                 return CollectionStepResult(
                     status=CollectionOutcomeStatus.HALTED_BY_SAFETY,
                     node_id=node_id,
@@ -202,7 +209,7 @@ class CollectionInteractor:
         det = self._detector.detect(frame_bgr, target_material=material_type)
 
         # 1.5 触碰型采集模式（例如「星光的追寻」starlight_pursuit）或纯只读领航模式：
-        # 无需按 F 键，也无需等待 F 提示框；角色近距抵达或光球吸收消失即直接确认采集成功
+        # 无需按 F 键，也无需等待 F 提示框；距离只用于限制核验范围，不作为拾取证据
         mode = (
             'contact'
             if assist_mode
@@ -213,12 +220,19 @@ class CollectionInteractor:
             )
         )
         if mode == 'contact':
-            contact_sig = self._contact_tracker.update(det, target_materials={material_type})
-            close_enough = (
-                distance_to_target is not None
-                and float(distance_to_target) <= float(self._config.contact_confirm_distance_world)
-            )
-            if pickup_feedback_detected or contact_sig.triggered:
+            nearby = distance_to_target is None or distance_to_target <= self._config.contact_confirm_distance_world
+            valid = nearby and det.reason not in ('black_screen', 'overexposed_screen')
+            # 镜头大幅转动、加载或失焦时，画面中消失的光球不能算拾取。
+            view = frame_bgr[::12, ::12].astype(np.int16)
+            previous = self._contact_view
+            if not valid or (
+                previous is not None
+                and (view.shape != previous.shape or np.mean(np.abs(view - previous)) > 16)
+            ):
+                self._contact_tracker.reset()
+            self._contact_view = view if valid else None
+            signal = valid and self._contact_tracker.update(det, target_materials={material_type}).triggered
+            if pickup_feedback_detected or (signal and not det.detected):
                 self._safe_mark_collected(node_id, actual_yield=expected_yield, now_ts=ts)
                 self.reset()
                 return CollectionStepResult(
@@ -230,20 +244,15 @@ class CollectionInteractor:
                     detection=det,
                     message='contact_pickup_confirmed',
                 )
-            if close_enough and (not det.detected or self._contact_seen_frames >= 1):
-                self._safe_mark_collected(node_id, actual_yield=expected_yield, now_ts=ts)
-                self.reset()
-                return CollectionStepResult(
-                    status=CollectionOutcomeStatus.SUCCESS,
-                    node_id=node_id,
-                    material_type=material_type,
-                    attempt_count=0,
-                    actual_yield=int(expected_yield),
-                    detection=det,
-                    message='contact_proximity_confirmed',
-                )
             if det.detected:
                 self._contact_seen_frames += 1
+                if self._contact_seen_frames >= max(12, self._config.presence_check_frames * 4):
+                    self._safe_mark_unavailable(node_id, reason='CONTACT_UNCONFIRMED', now_ts=ts)
+                    self.reset()
+                    return CollectionStepResult(
+                        CollectionOutcomeStatus.INTERACTION_TIMEOUT, node_id, material_type, 0, 0, det,
+                        'contact_still_visible',
+                    )
                 self._absent_frames = 0
                 return CollectionStepResult(
                     status=CollectionOutcomeStatus.INTERACTION_RETRYING,
@@ -279,7 +288,9 @@ class CollectionInteractor:
 
         # 2. 已触发过交互 -> 确认结果或冷却后重试/超时放弃
         if self._attempt_count > 0:
-            if pickup_feedback_detected or (not det.detected and not det.prompt_visible):
+            if pickup_feedback_detected or (
+                not det.detected and not det.prompt_visible and det.reason == 'not_found'
+            ):
                 attempts = self._attempt_count
                 self._safe_mark_collected(node_id, actual_yield=expected_yield, now_ts=ts)
                 self.reset()

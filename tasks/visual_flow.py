@@ -49,7 +49,7 @@ class Markers:
             x, y = center[0] - w // 2, center[1] - h // 2
             if x < 0 or y < 0 or x + w > 960 or y + h > 540:
                 raise ValueError('图标超出槽位画面')
-            region = np.s_[y:y+h, x:x+w]
+            region = np.s_[y : y + h, x : x + w]
         actual = frame[region]
         # 相关度排除轮廓变化，绝对差排除同形异色的禁用按钮。
         diff = cv2.absdiff(actual, patch)
@@ -59,8 +59,10 @@ class Markers:
             and cv2.matchTemplate(actual, patch, cv2.TM_CCOEFF_NORMED)[0, 0] >= 0.97
         )
 
-    def read(self, frame, choices):
+    def read(self, frame, choices, *, pending=False):
         hits = [value for name, value in choices.items() if self.matches(frame, name)]
+        if not hits and pending:
+            return None
         if not hits or any(value != hits[0] for value in hits[1:]):
             raise ValueError(f'画面识别不唯一：{list(choices)}，匹配 {len(hits)} 项')
         return hits[0]
@@ -76,6 +78,8 @@ def read_daily(spec, markers, frame):
     if len(spec['rows']) != 6:
         raise ValueError('需要六条心愿的标定数据')
     data = {field: markers.read(frame, spec[field]) for field in ('score', 'energy')}
+    if 'stock_units' in spec:
+        data['stock_units'] = markers.read(frame, spec['stock_units'])
     data['exchange_seconds'] = spec['exchange_seconds']
     data['wishes'] = [markers.read(frame, choices) for choices in spec['rows']]
     validate_daily(data)
@@ -110,8 +114,11 @@ def daily_steps(data, recipes):
             if steps[-1]['action'] != 'click' or (kind == 'bubbles' and cost != EXCHANGE_UNIT * count):
                 raise ValueError('消费须以画面确认按钮结束')
             # 不接受配置传入的余额、费用或数量，全部由当天最优方案派生。
+            if any(s.get('target') == steps[-1]['target'] for s in recipe[:-1] if s['action'] == 'click'):
+                raise ValueError('同一消费操作不得重复点击确认')
             steps[-1]['before'] = [
                 *steps[-1]['before'],
+                *(['stock/ready'] if kind == 'bubbles' else []),
                 f'item/{name}',
                 f'count/{count}',
                 f'cost/{cost}',
@@ -125,16 +132,25 @@ def daily_steps(data, recipes):
                 raise ValueError('返回心愿页的步骤无效')
             steps.append(dict(step))
         steps[-1]['after'] = [*steps[-1]['after'], 'full_reward']
+    blocked = recipes.get('blocked', [])
+    if not isinstance(blocked, list):
+        raise TypeError('日常拦截标记必须为列表')
+    for step in steps:
+        step['blocked'] = [*blocked, *step.get('blocked', [])]
     return steps
 
 
-def compile_steps(steps, markers, bindings):
+def compile_steps(steps, markers, bindings, *, equipment=None):
     """执行首步前检查整条路线，包括最后的验收标记。"""
     result = []
     for raw in steps:
         step = dict(raw)
         action = step['action']
-        if action not in ('ability', 'jump', 'glide', 'move', 'wait', 'click', 'key'):
+        if action == 'equip':
+            if equipment is None or step['ability'] not in equipment:
+                raise ValueError('缺少途中换装配置')
+            step['switch'] = equipment[step['ability']]
+        elif action not in ('ability', 'jump', 'glide', 'move', 'wait', 'click', 'key'):
             raise ValueError(f'未知动作：{action}')
         for field in ('before', 'after'):
             names = step[field]
@@ -142,10 +158,16 @@ def compile_steps(steps, markers, bindings):
                 raise ValueError(f'缺少画面标记：{field} {names}')
         if not set(step['after']).difference(step['before']):
             raise ValueError('操作后须有新的画面证据')
+        if any(n not in markers.regions for n in step.get('blocked', ())):
+            raise ValueError('缺少拦截画面标记')
         if action in ('ability', 'glide'):
             ability = step['ability']
             if ability not in ABILITIES or (action == 'glide' and ability not in ABILITIES[:2]):
                 raise ValueError(f'能力不匹配：{ability}')
+            if 'form' in step:
+                old, new = step['form']
+                if old == new or old not in step['before'] or new not in step['after']:
+                    raise ValueError('形态切换必须标定切换前后的不同形态')
             binding = bindings[ability]
             step['key'] = binding[action] if isinstance(binding, dict) else binding
         elif action == 'jump':
@@ -176,11 +198,13 @@ def _wait(step, markers, device, label, *, before):
     previous = None
     while device.now() < deadline:
         frame = device.frame()
+        if any(markers.matches(frame, n) for n in step.get('blocked', ())):
+            raise ValueError(f'{label} 遇到禁止操作的画面')
         ready = all(markers.matches(frame, n) for n in names)
         done = before and all(markers.matches(frame, n) for n in step['after'])
         if ready and done:
             raise ValueError(f'{label} 前后状态冲突')
-        if done and step['action'] == 'ability':
+        if done and step['action'] in ('ability', 'equip'):
             state = 'skip'
         else:
             state = 'match' if ready else None
@@ -200,7 +224,9 @@ def execute(steps, markers, device, log=print):
                 log(label + ' 已就绪')
                 continue
             log(label + ' → ' + str(step['after']))
-            if step['action'] != 'wait':
+            if step['action'] == 'equip':
+                step['switch']()
+            elif step['action'] != 'wait':
                 device.send(step)
             _wait(step, markers, device, label, before=False)
             device.release()

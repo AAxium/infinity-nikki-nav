@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
@@ -294,7 +295,17 @@ class RegionRegistry:
         )
 
 
-def resolve_region_dir(region_id: str, maps_root: Path, map_dir: Optional[Path] = None) -> Path:
+STAR_SEA = '1f9ecd9878f2376d24b92fbd8673628c08dfb8f5f5f0354742b0060fc21b770e'
+
+
+def map_fingerprint(image: Path) -> str:
+    pixels = cv2.imdecode(np.fromfile(image, dtype=np.uint8), cv2.IMREAD_COLOR) if image.stat().st_size else None
+    if pixels is None:
+        raise ValueError(f'底图无法解码 {image}')
+    return hashlib.sha256(str(pixels.shape).encode() + pixels.tobytes()).hexdigest()
+
+
+def resolve_region_dir(region_id: str, maps_root: Path, map_dir: Optional[Path] = None, *, simulation=False) -> Path:
     """按指定区域选择底图，禁止缺图时把默认地图当成新区写入数据库。"""
     directory = map_dir if map_dir is not None else maps_root / region_id
     manifest = directory / '_manifest.json'
@@ -307,6 +318,20 @@ def resolve_region_dir(region_id: str, maps_root: Path, map_dir: Optional[Path] 
     declared = metadata.get('region_id')
     if declared and declared != region_id:
         raise ValueError(f'底图标注的区域 {declared} 与指定区域 {region_id} 不一致')
-    if not image.stat().st_size or cv2.imdecode(np.fromfile(image, dtype=np.uint8), cv2.IMREAD_COLOR) is None:
-        raise ValueError(f'底图无法解码 {image}')
+    fingerprint = map_fingerprint(image)
+    if not simulation:
+        for other in maps_root.glob('*/_map-frame.png'):
+            if other.parent.name == region_id or other.parent.name == 'raw':
+                continue
+            try:
+                other_fingerprint = map_fingerprint(other)
+            except (ValueError, OSError, cv2.error):
+                continue
+            if fingerprint == other_fingerprint:
+                # 内置的心愿原野样图来自星海，只有星海可以使用原图。
+                if region_id == 'star_sea' and other.parent.name == 'wishfield' and fingerprint == STAR_SEA:
+                    continue
+                raise ValueError(f'区域 {region_id} 与 {other.parent.name} 底图重复，禁止实机定位和录像学习')
+        if region_id == 'wishfield' and fingerprint == STAR_SEA:
+            raise ValueError('心愿原野使用星海样图，请替换底图后再定位')
     return directory

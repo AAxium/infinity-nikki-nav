@@ -142,6 +142,12 @@ def run(config, markers, device, log=print):
             raise ValueError('两帧心愿数据不一致')
         log(describe_plan(plan_daily(data)))
         raw = daily_steps(data, config['recipes'])
+        if (
+            isinstance(device, Live)
+            and raw
+            and not {'refill', 'stock/low'}.issubset(config['recipes'].get('blocked', []))
+        ):
+            raise ValueError('实机心愿须标定补充体力与材料不足画面')
     else:
         raw = config['route']
         if not isinstance(raw, list) or not raw:
@@ -174,11 +180,14 @@ def main(argv=None):
     parser.add_argument('--seconds', type=int, default=10, help='录制秒数，1 到 30')
     mode.add_argument('--capture', type=Path, help='仅保存一张前台游戏截图')
     mode.add_argument('--scan', type=Path, help='从截图识别六项心愿，输出可导入的 JSON')
+    parser.add_argument('--report', type=Path, help='回放结果与模拟输入 JSON，写入新文件')
     mode.add_argument('--replay', type=Path, help='仅回放按文件名排序的 PNG')
     mode.add_argument('--live', action='store_true', help='执行已校准的追寻路线，会输入键鼠')
     mode.add_argument('--live-daily', action='store_true', help='执行心愿，可能扫荡一次和兑换闪亮泡泡')
     args = parser.parse_args(argv)
     try:
+        if args.report and not args.replay:
+            parser.error('--report 仅用于离线回放')
         if args.record and not 1 <= args.seconds <= 30:
             parser.error('录制时间应为 1 到 30 秒')
         if not args.capture and not args.record:
@@ -191,7 +200,27 @@ def main(argv=None):
                 return 0
             if args.replay:
                 print('离线回放，不发送输入')
-                run(config, markers, Replay(args.replay))
+                device = Replay(args.replay)
+                if args.report:
+                    with args.report.open('x', encoding='utf8') as report:
+                        events = []
+
+                        def trace(message):
+                            print(message)
+                            events.append({'frame': device.tick, 'message': message})
+
+                        result = {'passed': False, 'events': events, 'inputs': device.sent}
+                        try:
+                            run(config, markers, device, trace)
+                            result['passed'] = True
+                        except Exception as exc:
+                            result['error'] = str(exc)
+                            raise
+                        finally:
+                            result['frames'] = device.tick
+                            json.dump(result, report, ensure_ascii=False, indent=2)
+                else:
+                    run(config, markers, device)
                 return 0
             if config.get('simulation') or args.live_daily != ('daily' in config):
                 raise ValueError('模拟配置或实机模式与配置不符')

@@ -1,6 +1,6 @@
 # 星光追寻和心愿的画面标定
 
-`start_flow.py` 使用前台画面中固定位置的图标、文字或地标作为操作条件。随包提供三段可重建的**合成回放**，未提供已校准的国服实机路线、能力键位或消费确认模板。已有手册的 17 区攻略仍供人工参考。
+`start_flow.py` 使用前台画面中固定位置的图标、文字或地标作为操作条件。随包提供四段可重建的**合成回放**，未提供已校准的国服实机路线、能力键位或消费确认模板。已有手册的 17 区攻略仍供人工参考。
 
 ## 先跑离线样例
 
@@ -34,7 +34,7 @@ python tools/mark_flow.py cache/wishes.json cache/wishes.png --wishes cache/toda
 
 ## 星光追寻前预选能力套装
 
-任务主页按 F2，点“识别路线并预选套装”，选择本地实机 JSON 后在 5 秒内切回游戏。让当前追寻卡的路线名称清晰可见。桌面入口只负责预选，确认后由你开始追寻。F12、End 或“停止”可中断。此操作可能实际改变当前装备，不改写轮盘配置。
+任务主页按 F2，点“识别路线并预选套装”，选择本地实机 JSON 后在 5 秒内切回游戏。让当前追寻卡的路线名称清晰可见。此按钮只负责预选。另一个“执行标定路线”按钮会按配置实际输入。F12、End 或“停止”可中断。此操作可能实际改变当前装备，不改写轮盘配置。
 
 根据[路线资料](starlight_abilities.md)整理的 17 条路线使用顺序见 `tasks/pursuit.py`。程序先匹配卡片，只预选第一项。菇菇聚落先选变大，蜗牛农场先选黏黏爪，花田民居先选飞花滑翔。其余能力留给途中切换。没有明确套装要求的路线保持原装备。路线名、轮盘页、图标和选中状态都需要你自己客户端的模板。程序不会识别没有标定过的文字。
 
@@ -105,3 +105,34 @@ python start_flow.py cache/route.json --replay cache/run01
 python start_flow.py cache/route.json --live
 python start_flow.py cache/wishes.json --live-daily
 ```
+
+## 追寻执行与离线验收
+
+在项目根目录运行以下命令。输出目录必须是新目录。
+
+```powershell
+python tools/verify_offline.py cache/check
+python tools/replay_video.py videos/run.mp4 cache/input --start 5 --seconds 30
+python start_flow.py cache/my-profile.json --replay cache/input --report cache/run-report.json
+```
+
+第一条命令可独立运行。它生成移动与变身、心愿、蜗牛农场预选、落石谷跨层和落石谷漏拾五组用例。最后一组预期停止，查看 summary.json 的 as_expected 和各目录的 result.json。日志包含帧号、模拟输入和失败原因。另两条命令演示使用自有无黑边 16∶9 录像和本地标定文件，原视频至少 20 FPS。回放只检验已有画面与预期输入序列，无法证明输入导致了下一帧。
+
+### 从预选到跑图
+
+F2 下“识别路线并预选套装”只做准备。“执行标定路线”会产生游戏输入，必须提供所识别卡片的 steps 或 graphs。F3 输入星光追寻目标会转到 F2，不按通用资源配额启动。命令行使用 start_flow.py，普通采集命令拒绝实机追寻目标。实机切换、跑图、消费尚未验证。
+
+- 每条可执行路线须配置 `pursuit.checks[路线名]`。region 是该区域的可辨地标，pickup 是本段新增拾取后的明确计数或反馈，finish 是独立完成提示。三者分别标定。出发前后两项必须未出现，结束时两项必须同时稳定出现。仅有距离、落地或步骤结束都不计完成。尚不能处理拾取与结算分屏的场景。
+- 菇菇聚落还要在 checks 中填“黏黏爪拖拽”对应的已解锁画面标记。节点状态必须能在准备阶段核对。没有节点画面时不会自动解锁。
+- 同能力多套服装可把 icons 和 equipped 各自的值写成标记名数组，任一模板命中即可。每页多个槽位命中仍会停止。轮盘有加载动画时应标定 loaded。翻页后至少稳定 130 毫秒，无 loaded 标记时至少 240 毫秒。等待上限为 3 秒。
+- 中途需换装时，在 pursuit.switch_at 中按能力名指定换装地标。在步骤数组中插入 `{"action":"equip","ability":"变小","before":["洞口"],"after":["已装备变小"]}`。实际变身另用 ability，可加入 `"form":["正常","变小中"]`，两标记还须分别出现在 before 和 after。解除时反过来填写。按键只从 bindings 中读取。
+- `pursuit.graphs[路线名]` 使用有向边，参照生成的 valley/profile.json。nodes 记录 xyz、floor 和独立画面标记 marker。坐标使用同一单位，示例数值只表示合成场景。edges 含 from、to、kind、steps 和可选正代价 cost。支持 walk、jump、glide、drop、stairs、lift、zipline。平移不能跨层，跳跃爬升受 max_jump 限制。每条边的首步必须验证起点，末步必须验证落点。
+- 图路线按代价选择可达路径。每段开始前重新匹配唯一地标，重复启动要经过卡片和区域复核，从已识别节点续跑。移动、跳跃、等待超时后释放按键，暂时避开该边，最多两次重新定位。没有替代路线或无法确定楼层时停止。未实现从单目画面反推任意场景高度。固定 steps 路线不自动续跑。
+
+### 日常配置升级
+
+普通任务按耗时升序、同耗时积分降序排入组合。可用整数 stock_units 限制材料库存可兑换份数，截图配置可用同名的标记到份数映射。不填时规划仍按体力估计。旧的日常实机配置需在 recipes 内加 `"blocked":["refill","stock/low"]`，分别标定补充体力和材料不足。兑换前必须标定 stock/ready 证明材料足够。触发拦截、余额未变、费用或数量不符均停止，不重发消费确认。桌面心愿页只规划。
+
+### 资料范围
+
+资料来自彤梨咚咚的 [17 区攻略](https://www.bilibili.com/video/BV1mBDYBAELq/)、[12 月 7 日攻略](https://www.bilibili.com/video/BV1YRkDzdEbM/) 的公开预览及字幕，套装能力与获取途径参考 [BWIKI 图鉴](https://wiki.biligame.com/wxnn/套装图鉴)。小红书公开搜索没有返回可核验笔记。routes/pursuit.json 保存三个地区的分区关系、技能、节点和 69 条带来源的提示。conditional 表示可选或失误补救，不作为固定换装顺序。更新时间码后运行 `python tools/sync_pursuit.py` 同步离线手册。攻略时间仅用于定位视频，不作为操作延时或坐标。

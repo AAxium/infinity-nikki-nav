@@ -58,7 +58,7 @@ def run_session(goal, mode, trace, stop, messages):
         messages.put(None)
 
 
-def prepare_outfit(profile, stop, messages):
+def prepare_outfit(profile, stop, messages, execute_route=False):
     try:
         from core.input_ctrl import GameWindowLocator, Win32BitBltCapture
         from core.safety import SafetyGuard
@@ -74,7 +74,10 @@ def prepare_outfit(profile, stop, messages):
         with SafetyGuard() as guard, Win32BitBltCapture(GameWindowLocator(), require_foreground=True) as capture:
             if stop.wait(5) or guard.is_stopped:
                 raise RuntimeError('已停止')
-            card, abilities = pursue(config, markers, Live(capture, guard, stop), messages.put, prepare_only=True)
+            card, abilities = pursue(config, markers, Live(capture, guard, stop), messages.put, prepare_only=not execute_route, require_run=execute_route)
+            if execute_route:
+                messages.put(f'{card} · 已验证拾取与完成画面')
+                return
             result = '已装备' + abilities[0] if abilities else '暂无已确认的套装需求，未切换'
             if len(abilities) > 1:
                 result += '，后续需手动切换' + ' → '.join(abilities[1:])
@@ -136,6 +139,19 @@ def main():
     def launch():
         if panel.running or (not panel.settings and panel.mode.get() != 2):
             return
+        if not panel.settings:
+            try:
+                targets = parse_goal_spec(panel.goal.get())
+            except ValueError as exc:
+                status.set(str(exc))
+                return
+            if 'starlight_pursuit' in targets:
+                if len(targets) != 1:
+                    status.set('星光追寻请单独运行，不能与普通采集合并')
+                    return
+                panel.choose(1)
+                status.set('请选“执行标定路线”，按追寻卡和拾取结果完成单条路线。')
+                return
         mode = DEMO if panel.settings else MODES[2]
         goal = 'starlight_pursuit=2' if panel.settings else panel.goal.get()
         stop.clear()
@@ -144,16 +160,16 @@ def main():
         Thread(target=run_session, args=(goal, mode, panel.trace.get(), stop, messages)).start()
         poll()
 
-    def prepare():
+    def prepare(execute_route=False):
         if panel.running:
             return
-        profile = filedialog.askopenfilename(title='选择追寻标定文件，将在 5 秒后操作游戏轮盘', filetypes=[('JSON', '*.json')])
+        profile = filedialog.askopenfilename(title='选择标定文件，5 秒后执行游戏路线' if execute_route else '选择追寻标定文件，5 秒后预选套装', filetypes=[('JSON', '*.json')])
         if not profile:
             return
         stop.clear()
         panel.set_running(True)
         status.set('请在 5 秒内切回游戏并显示追寻卡。F12 或 End 急停。')
-        Thread(target=prepare_outfit, args=(profile, stop, messages)).start()
+        Thread(target=prepare_outfit, args=(profile, stop, messages, execute_route)).start()
         poll()
 
     def close():
@@ -170,6 +186,7 @@ def main():
     for key, button in panel.routes.items():
         button.configure(command=lambda route=key: webbrowser.open(f'{guide_file.as_uri()}#{route}'))
     panel.prepare.configure(command=prepare)
+    panel.pursue.configure(command=lambda: prepare(True))
     panel.cancel.configure(command=stop.set)
     panel.start.configure(command=launch)
     root.protocol('WM_DELETE_WINDOW', close)

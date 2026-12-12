@@ -338,10 +338,12 @@ class AssistModeAndHeartbeatTest(unittest.TestCase):
             self.assertIn('左前方', hb)
             self.assertIn('0/2', hb)
 
-            # 玩家手动操控角色走进 n1 近距确认圈 (129.0, 100.0) -> 自动触碰销点并切换到 n2 (130, 60)
+            # 玩家走近时先观察光球，随后吸收，不能仅凭距离销点。
             cur['x'], cur['y'], cur['hdg'] = 129.0, 100.0, 0.0
-            for i in range(6):
-                snap = engine.step(blank, is_foreground=True, dt_sec=0.1, now_ts=2.0 + 0.1 * i)
+            orb = blank.copy()
+            orb[288:312, 468:492] = (220, 240, 255)
+            for i in range(7):
+                snap = engine.step(orb if i < 3 else blank, is_foreground=True, dt_sec=0.1, now_ts=2.0 + 0.1 * i)
             self.assertEqual(snap.collections_succeeded, 1)
             self.assertEqual(rm.get_node('stoneville:starlight_pursuit:n1').status, ResourceStatus.COLLECTED_COOLDOWN)
             self.assertEqual(snap.active_target_id, 'stoneville:starlight_pursuit:n2')

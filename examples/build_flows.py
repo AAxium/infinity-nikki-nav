@@ -1,4 +1,4 @@
-"""生成三段可供回放的合成界面序列。不会截屏或向游戏输入。"""
+"""生成四段可供回放的合成界面序列。不会截屏或向游戏输入。"""
 
 import argparse
 import json
@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 
-def make(root, daily=False, *, pursuit=False):
+def make(root, daily=False, *, pursuit=False, valley=False):
     root.mkdir(parents=True, exist_ok=False)
     frames = root / 'frames'
     frames.mkdir()
@@ -28,15 +28,106 @@ def make(root, daily=False, *, pursuit=False):
         sequence.extend([before, after])
         return {'action': action, 'before': before, 'after': after, **kw}
 
-    if pursuit:
+    if valley:
         for i, name in enumerate(
-            ('Card', 'Page1', 'Page2', 'Page3', 'Page4', 'Claw', 'Slot2', 'Equipped', 'Start', 'Finish')
+            (
+                'Valley',
+                'Page1',
+                'Page2',
+                'Page3',
+                'Page4',
+                'Flower',
+                'Ready',
+                'Region',
+                'Start',
+                'Wind',
+                'Land',
+                'Pickup',
+                'Complete',
+            )
+        ):
+            panel(name, name, i)
+        config['bindings'] = {'飞花滑翔': {'glide': 'SPACE'}}
+        config['pursuit'] = {
+            'cards': {'Valley': '落石谷'},
+            'pages': ['Page1', 'Page2', 'Page3', 'Page4'],
+            'slots': ['Flower'],
+            'icons': {'飞花滑翔': 'Flower'},
+            'equipped': {'飞花滑翔': 'Ready'},
+            'open': {'key': 'TAB'},
+            'next': {'key': 'E'},
+            'checks': {'落石谷': {'region': 'Region', 'pickup': 'Pickup', 'finish': 'Complete'}},
+            'graphs': {
+                '落石谷': {
+                    'goal': 'island',
+                    'max_jump': 2,
+                    'nodes': {
+                        'ridge': {'marker': 'Start', 'xyz': [0, 0, 4], 'floor': 1},
+                        'ring': {'marker': 'Wind', 'xyz': [1, 0, 5], 'floor': 1},
+                        'island': {'marker': 'Land', 'xyz': [6, 0, 0], 'floor': 0},
+                    },
+                    'edges': [
+                        {
+                            'from': 'ridge',
+                            'to': 'ring',
+                            'kind': 'jump',
+                            'steps': [
+                                {'action': 'jump', 'direction': 'W', 'before': ['Start'], 'after': ['Wind']}
+                            ],
+                        },
+                        {
+                            'from': 'ring',
+                            'to': 'island',
+                            'kind': 'glide',
+                            'steps': [
+                                {
+                                    'action': 'glide',
+                                    'ability': '飞花滑翔',
+                                    'direction': 'W',
+                                    'before': ['Wind'],
+                                    'after': ['Land'],
+                                }
+                            ],
+                        },
+                    ],
+                }
+            },
+        }
+        sequence.extend(
+            [['Valley']] * 2
+            + [['Page3', 'Flower']] * 4
+            + [['Ready'], ['Region']]
+            + [['Start']] * 2
+            + [['Wind']] * 3
+            + [['Land']] * 2
+            + [['Pickup', 'Complete']]
+        )
+    elif pursuit:
+        for i, name in enumerate(
+            (
+                'Card',
+                'Page1',
+                'Page2',
+                'Page3',
+                'Page4',
+                'Claw',
+                'Slot2',
+                'Equipped',
+                'Start',
+                'Finish',
+                'Loaded',
+                'Region',
+                'Pickup',
+                'Complete',
+            )
         ):
             panel(name, name, i)
         config['pursuit'] = {
             'cards': {'Card': '蜗牛农场'},
             'pages': ['Page1', 'Page2', 'Page3', 'Page4'],
             'slots': ['Claw', 'Slot2'],
+            'loaded': 'Loaded',
+            'checks': {'蜗牛农场': {'region': 'Region', 'pickup': 'Pickup', 'finish': 'Complete'}},
             'icons': {'黏黏爪': 'Claw'},
             'equipped': {'黏黏爪': 'Equipped'},
             'open': {'key': 'TAB'},
@@ -50,13 +141,23 @@ def make(root, daily=False, *, pursuit=False):
             [
                 ['Card'],
                 ['Card'],
-                ['Page2'],
-                ['Page3'],
-                ['Page4'],
-                ['Page1', 'Claw'],
+                ['Loaded', 'Page2'],
+                ['Loaded', 'Page2'],
+                ['Loaded', 'Page2'],
+                ['Loaded', 'Page3'],
+                ['Loaded', 'Page3'],
+                ['Loaded', 'Page3'],
+                ['Loaded', 'Page4'],
+                ['Loaded', 'Page4'],
+                ['Loaded', 'Page4'],
+                ['Loaded', 'Page1', 'Claw'],
+                ['Loaded', 'Page1', 'Claw'],
+                ['Loaded', 'Page1', 'Claw'],
                 ['Equipped'],
+                ['Region'],
                 ['Start'],
                 ['Finish'],
+                ['Pickup', 'Complete'],
             ]
         )
     elif not daily:
@@ -103,10 +204,13 @@ def make(root, daily=False, *, pursuit=False):
         # 部分标记取自第二张参考画面。
         cv2.imencode('.png', board)[1].tofile(str(root / 'reference.png'))
         board[:] = (58, 28, 46)
-        for i, key in enumerate(['swept', 'camera', 'photo', 'exchanged', 'full_reward']):
-            panel(key, key, 8 + i)
+        for i, key in enumerate(
+            ['swept', 'camera', 'photo', 'exchanged', 'full_reward', 'stock/ready', 'refill', 'stock/low']
+        ):
+            panel(key, key, 8 + i if i < 5 else i - 5)
             markers[key][0] = 'result.png'
         config['recipes'] = {
+            'blocked': ['refill', 'stock/low'],
             'sweep/完成一次幻境挑战': [
                 step(
                     'click',
@@ -119,7 +223,7 @@ def make(root, daily=False, *, pursuit=False):
             'bubbles/闪亮泡泡': [
                 step(
                     'click',
-                    ['confirm', 'item/闪亮泡泡', 'count/4', 'cost/40', 'balance/47'],
+                    ['confirm', 'stock/ready', 'item/闪亮泡泡', 'count/4', 'cost/40', 'balance/47'],
                     ['exchanged', 'balance/7', 'full_reward'],
                     target='confirm',
                 )
@@ -152,3 +256,4 @@ if __name__ == '__main__':
     make(args.directory / 'route')
     make(args.directory / 'daily', daily=True)
     make(args.directory / 'pursuit', pursuit=True)
+    make(args.directory / 'valley', valley=True)
