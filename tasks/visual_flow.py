@@ -42,8 +42,14 @@ class Markers:
                 raise ValueError(f'标记缺少纹理：{name}')
             self.regions[name] = (region, patch, (x + w // 2, y + h // 2))
 
-    def matches(self, frame, name):
+    def matches(self, frame, name, *, center=None):
         region, patch, _ = self.regions[name]
+        if center is not None:
+            h, w = patch.shape[:2]
+            x, y = center[0] - w // 2, center[1] - h // 2
+            if x < 0 or y < 0 or x + w > 960 or y + h > 540:
+                raise ValueError('图标超出槽位画面')
+            region = np.s_[y:y+h, x:x+w]
         actual = frame[region]
         # 相关度排除轮廓变化，绝对差排除同形异色的禁用按钮。
         diff = cv2.absdiff(actual, patch)

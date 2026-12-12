@@ -1,4 +1,4 @@
-"""生成两段可供回放的合成界面序列。不会截屏或向游戏输入。"""
+"""生成三段可供回放的合成界面序列。不会截屏或向游戏输入。"""
 
 import argparse
 import json
@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 
-def make(root, daily=False):
+def make(root, daily=False, *, pursuit=False):
     root.mkdir(parents=True, exist_ok=False)
     frames = root / 'frames'
     frames.mkdir()
@@ -28,7 +28,38 @@ def make(root, daily=False):
         sequence.extend([before, after])
         return {'action': action, 'before': before, 'after': after, **kw}
 
-    if not daily:
+    if pursuit:
+        for i, name in enumerate(
+            ('Card', 'Page1', 'Page2', 'Page3', 'Page4', 'Claw', 'Slot2', 'Equipped', 'Start', 'Finish')
+        ):
+            panel(name, name, i)
+        config['pursuit'] = {
+            'cards': {'Card': '蜗牛农场'},
+            'pages': ['Page1', 'Page2', 'Page3', 'Page4'],
+            'slots': ['Claw', 'Slot2'],
+            'icons': {'黏黏爪': 'Claw'},
+            'equipped': {'黏黏爪': 'Equipped'},
+            'open': {'key': 'TAB'},
+            'hold': True,
+            'next': {'key': 'E'},
+            'steps': {
+                '蜗牛农场': [{'action': 'move', 'direction': 'W', 'before': ['Start'], 'after': ['Finish']}]
+            },
+        }
+        sequence.extend(
+            [
+                ['Card'],
+                ['Card'],
+                ['Page2'],
+                ['Page3'],
+                ['Page4'],
+                ['Page1', 'Claw'],
+                ['Equipped'],
+                ['Start'],
+                ['Finish'],
+            ]
+        )
+    elif not daily:
         labels = ['Start', 'Ledge', 'Airborne', 'Gliding', 'Landed', 'Small']
         for slot, name in enumerate(labels):
             panel(name, name, slot)
@@ -120,3 +151,4 @@ if __name__ == '__main__':
     args = parser.parse_args()
     make(args.directory / 'route')
     make(args.directory / 'daily', daily=True)
+    make(args.directory / 'pursuit', pursuit=True)

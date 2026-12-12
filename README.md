@@ -18,15 +18,18 @@ py -3.12 -m venv .venv
 
 ## 画面驱动的追寻和心愿流程（实验）
 
-[标定、回放与执行指南](docs/visual_flow.md)提供两段合成样例。可按标记验证移动、起跳、漂浮、落地和能力切换，也可识别已标定的六项心愿，按最优方案核对扫荡与泡泡兑换。尚无真实游戏的整条路线和消费确认模板，实机操作需要本地标定。
+[标定、回放与执行指南](docs/visual_flow.md)提供三段合成样例。可按标记验证移动、起跳、漂浮、落地和能力切换，也可识别已标定的六项心愿，按最优方案核对扫荡与泡泡兑换。尚无真实游戏的整条路线和消费确认模板，实机操作需要本地标定。
 
 ```powershell
 python examples/build_flows.py cache/demo
+python start_flow.py cache/demo/pursuit/profile.json --replay cache/demo/pursuit/frames
 python start_flow.py cache/demo/route/profile.json --replay cache/demo/route/frames
 python start_flow.py cache/demo/daily/profile.json --replay cache/demo/daily/frames
 ```
 
 ## 星光的追寻 · 跟跑手册
+
+按 F2，点“识别路线并预选套装”可使用[本地轮盘标定](docs/visual_flow.md)识别当前追寻卡、查找四个轮盘、装备并验证首项能力。尚未附带真实客户端模板。
 
 在桌面选择“星光追寻”，点击路线名称或“打开跟跑手册”，或直接打开 [独立 HTML 手册](routes/starlight_pursuit.html)。可按地名、能力或套装名查找 17 个分区、点击时间码跳转和手动勾选。选择地区后可查看换装、节点和地形提示，详见[能力套装核对表](docs/starlight_abilities.md)。浏览器允许本地存储时记录保存在当前浏览器内。
 

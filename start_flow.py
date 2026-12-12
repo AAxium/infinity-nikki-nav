@@ -19,6 +19,7 @@ from core.input_ctrl import (
 )
 from core.safety import SafetyGuard
 from tasks.daily_plan import describe_plan, plan_daily
+from tasks.pursuit import pursue
 from tasks.visual_flow import (
     DIRECTIONS,
     compile_steps,
@@ -59,7 +60,8 @@ class Replay:
 class Live:
     now = staticmethod(time.monotonic)
 
-    def __init__(self, capture, guard):
+    def __init__(self, capture, guard, stop=None):
+        self.stop = stop
         self.capture = capture
         self.guard = guard
         self.executor = SafeInputExecutor(
@@ -69,6 +71,8 @@ class Live:
         self.last_frame = 0
 
     def check(self):
+        if self.stop is not None and self.stop.is_set():
+            self.guard.trigger_estop('USER_STOP')
         current = self.capture.locator.locate()
         same = (current.hwnd, current.pid, current.client_rect) == (
             self.window.hwnd,
@@ -93,7 +97,9 @@ class Live:
         if self.now() - self.last_frame > 0.2:
             raise RuntimeError('画面已过期')
         action = step['action']
-        if action == 'click':
+        if action == 'hold':
+            self.executor.keyboard.key_down(step['key'])
+        elif action == 'click':
             mouse = self.executor.mouse
             x, y = mouse.norm_to_screen(*step['point'], self.window.client_rect)
             mouse.move_absolute_screen(x, y)
@@ -124,8 +130,11 @@ class Live:
 
 
 def run(config, markers, device, log=print):
-    if ('daily' in config) == ('route' in config):
+    if sum(k in config for k in ('daily', 'route', 'pursuit')) != 1:
         raise ValueError('请只指定日常或路线一种流程')
+    if 'pursuit' in config:
+        pursue(config, markers, device, log)
+        return
     if 'daily' in config:
         data = read_daily(config['daily'], markers, device.frame())
         device.pause()

@@ -373,7 +373,8 @@ class Navigation(OceanPage):
         self.settings = False
         self.options = ttk.Button(self, text='设置', command=self.toggle_settings, cursor='hand2')
         self.plan = ttk.Button(self, text='进入心愿规划', style='Action.TButton', command=lambda: self.switch(1), cursor='hand2')
-        self.guide = ttk.Button(self, text='打开跟跑手册', style='Action.TButton', cursor='hand2')
+        self.guide = ttk.Button(self, text='跟跑手册', style='TButton', cursor='hand2')
+        self.prepare = ttk.Button(self, text='识别路线并预选套装', style='Action.TButton', cursor='hand2')
         self.routes = {key: ttk.Button(self, text=name, style='Guide.TButton', cursor='hand2')
                        for key, name, _ in self.paths}
         self.bind('<Up>', lambda _: self.choose((self.mode.get() - 1) % len(self.modes)))
@@ -382,7 +383,7 @@ class Navigation(OceanPage):
     def set_running(self, running):
         self.running = running
         state = 'disabled' if running else 'normal'
-        for widget in (self.goal, self.trace_box, self.start, self.options, self.guide, self.plan, *self.routes.values()):
+        for widget in (self.goal, self.trace_box, self.start, self.options, self.guide, self.prepare, self.plan, *self.routes.values()):
             widget.configure(state=state)
         self.tabs.tab(1, state=state)
         self.cancel.configure(state='normal' if running else 'disabled')
@@ -627,7 +628,12 @@ class Navigation(OceanPage):
             self.text(x + 443, cy, detail, 15, MUTED, False, anchor='e')
             if i < 2:
                 self.line('#f6e2eb', x + 56, cy + 36, x + 445, cy + 36)
-        button = self.plan if daily else self.guide
+        if not daily:
+            self.place_control(self.prepare, x, y + 522, 302, 60)
+            self.place_control(self.cancel if self.running else self.guide, x + 313, y + 522, 137, 60)
+            self.text(x, y + 624, '选择标定文件后切回游戏  ·  F12 / End 急停', 14, MUTED, False)
+            return
+        button = self.plan
         self.poly(BERRY, x + 10, y + 522, x + 451, y + 522, x + 436, y + 582, x - 5, y + 582)
         self.place_control(button, x + 12, y + 522, 420, 60)
-        self.text(x, y + 624, '仅计算方案，不操作游戏。' if daily else '手动跟跑   /   17 个分区 · 能力套装提示', 14, MUTED, False)
+        self.text(x, y + 624, '仅计算方案，不操作游戏。', 14, MUTED, False)

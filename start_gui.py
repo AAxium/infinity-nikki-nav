@@ -58,10 +58,37 @@ def run_session(goal, mode, trace, stop, messages):
         messages.put(None)
 
 
+def prepare_outfit(profile, stop, messages):
+    try:
+        from core.input_ctrl import GameWindowLocator, Win32BitBltCapture
+        from core.safety import SafetyGuard
+        from start_flow import Live
+        from tasks.pursuit import pursue
+        from tasks.visual_flow import load_profile
+
+        config, markers = load_profile(profile)
+        if config.get('simulation') or 'pursuit' not in config or 'daily' in config or 'route' in config:
+            raise ValueError('请使用实机追寻标定文件')
+        if sys.platform != 'win32':
+            raise RuntimeError('实机模式需要 Windows')
+        with SafetyGuard() as guard, Win32BitBltCapture(GameWindowLocator(), require_foreground=True) as capture:
+            if stop.wait(5) or guard.is_stopped:
+                raise RuntimeError('已停止')
+            card, abilities = pursue(config, markers, Live(capture, guard, stop), messages.put, prepare_only=True)
+            result = '已装备' + abilities[0] if abilities else '暂无已确认的套装需求，未切换'
+            if len(abilities) > 1:
+                result += '，后续需手动切换' + ' → '.join(abilities[1:])
+            messages.put(f'{card} · {result}')
+    except Exception as exc:  # noqa: BLE001
+        messages.put(f'预选停止  {exc}')
+    finally:
+        messages.put(None)
+
+
 def main():
     import tkinter as tk
     import webbrowser
-    from tkinter import ttk
+    from tkinter import filedialog, ttk
 
     from console.daily import DailyPanel
 
@@ -117,6 +144,18 @@ def main():
         Thread(target=run_session, args=(goal, mode, panel.trace.get(), stop, messages)).start()
         poll()
 
+    def prepare():
+        if panel.running:
+            return
+        profile = filedialog.askopenfilename(title='选择追寻标定文件，将在 5 秒后操作游戏轮盘', filetypes=[('JSON', '*.json')])
+        if not profile:
+            return
+        stop.clear()
+        panel.set_running(True)
+        status.set('请在 5 秒内切回游戏并显示追寻卡。F12 或 End 急停。')
+        Thread(target=prepare_outfit, args=(profile, stop, messages)).start()
+        poll()
+
     def close():
         nonlocal closing
         if panel.running:
@@ -130,6 +169,7 @@ def main():
     panel.guide.configure(command=lambda: webbrowser.open(guide_file.as_uri()))
     for key, button in panel.routes.items():
         button.configure(command=lambda route=key: webbrowser.open(f'{guide_file.as_uri()}#{route}'))
+    panel.prepare.configure(command=prepare)
     panel.cancel.configure(command=stop.set)
     panel.start.configure(command=launch)
     root.protocol('WM_DELETE_WINDOW', close)

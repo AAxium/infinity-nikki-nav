@@ -1,6 +1,6 @@
 # 星光追寻和心愿的画面标定
 
-`start_flow.py` 使用前台画面中固定位置的图标、文字或地标作为操作条件。随包提供两段可重建的**合成回放**，未提供已校准的国服实机路线、能力键位或消费确认模板。已有手册的 17 区攻略仍供人工参考。
+`start_flow.py` 使用前台画面中固定位置的图标、文字或地标作为操作条件。随包提供三段可重建的**合成回放**，未提供已校准的国服实机路线、能力键位或消费确认模板。已有手册的 17 区攻略仍供人工参考。
 
 ## 先跑离线样例
 
@@ -8,6 +8,7 @@
 
 ```powershell
 python examples/build_flows.py cache/demo
+python start_flow.py cache/demo/pursuit/profile.json --replay cache/demo/pursuit/frames
 python start_flow.py cache/demo/route/profile.json --replay cache/demo/route/frames
 python start_flow.py cache/demo/daily/profile.json --replay cache/demo/daily/frames
 python start_flow.py cache/demo/daily/profile.json --scan cache/demo/daily/frames/000.png
@@ -30,6 +31,36 @@ python tools/mark_flow.py cache/wishes.json cache/wishes.png --wishes cache/toda
 - 标定工具支持拖框、退格撤销、回车保存、Esc 放弃。无需裁图。每个标记在 JSON 中记录为 `[参考图相对路径, x, y, 宽, 高]`。保留原图，框取至少 8×8 像素的独特区域，避开动态背景。重复运行可追加不同名称的标记。
 - `cache/today.json` 是先在桌面按同一张截图手填并另存的六项心愿。按提示依次框出当前积分、现有体力和六条完整心愿。截图须同时看清八个字段。不同心愿、数字和状态需要新的样本，使用不同截图文件名追加。仅能识别已标定组合，无法推断新文字、估时或跨页信息。
 - 实机截屏须用项目的前台采集接口。标定工具本身只加载本地文件。匹配在原位置检查颜色误差和图像相关度。未识别或出现冲突时停止，应检查模板、UI 缩放、进度与当前画面。
+
+## 星光追寻前预选能力套装
+
+任务主页按 F2，点“识别路线并预选套装”，选择本地实机 JSON 后在 5 秒内切回游戏。让当前追寻卡的路线名称清晰可见。桌面入口只负责预选，确认后由你开始追寻。F12、End 或“停止”可中断。此操作可能实际改变当前装备，不改写轮盘配置。
+
+根据[路线资料](starlight_abilities.md)整理的 17 条路线使用顺序见 `tasks/pursuit.py`。程序先匹配卡片，只预选第一项。菇菇聚落先选变大，蜗牛农场先选黏黏爪，花田民居先选飞花滑翔。其余能力留给途中切换。没有明确套装要求的路线保持原装备。路线名、轮盘页、图标和选中状态都需要你自己客户端的模板。程序不会识别没有标定过的文字。
+
+用上面的截图和拖框工具把标记写到同一 JSON 的 `markers`。另加以下顶层字段。这里的键位、槽位数量和标记名仅为格式示例，按实际游戏设置填写，不能直接当作实机配置。
+
+```json
+{
+  "pursuit": {
+    "cards": {"card_farm": "蜗牛农场", "card_valley": "落石谷"},
+    "pages": ["page1", "page2", "page3", "page4"],
+    "slots": ["north", "east", "south", "west"],
+    "icons": {"黏黏爪": "claw_icon", "飞花滑翔": "flower_icon"},
+    "equipped": {"黏黏爪": "claw_hud", "飞花滑翔": "flower_hud"},
+    "open": {"key": "TAB"},
+    "hold": true,
+    "next": {"target": "next_button"}
+  }
+}
+```
+
+- `cards` 框当前选中的卡片标题，避免框到整张列表。`pages` 分别框四页独有的选中标识。若有翻页动画，建议用 `loaded` 指向加载完才可见的稳定标记。
+- `slots` 列出每个槽位的中心标记。四个轮盘应共用相同布局。`icons` 框对应能力图标，中心对齐，裁掉高亮边框和背景。程序会将图标模板逐一移到每个槽位中心比对，重新排列套装后不用改槽位编号。只会选择当前页唯一匹配的图标。
+- `equipped` 框轮盘关闭后能确认当前套装的 HUD。已装备会跳过。未装备时从当前页起最多翻三次，要求每次进入不同页，选中后确认轮盘消失且 HUD 匹配。失败时停止，可能需要手动关轮盘和核对当前装备。
+- `open` 和 `next` 支持 `{"key":"E"}` 一类已支持按键，或 `{"target":"按钮标记"}` 点击。只有按住键显示轮盘时才设 `hold` 为 true。当前选择方式为点击图标后释放按键。翻页需要能循环访问四页。
+- 默认要求开轮盘前还能读到卡片。若需先退出卡片，在 `pursuit` 内加 `"ready":"hud"` 以及 `"enter":{"蜗牛农场":[{"action":"key","key":"ESC","before":["card_farm"],"after":["hud"]}]}`。逐路线标定，退出步骤只允许按键、点击和等待。
+- 要接着执行已标定路线，在 `pursuit.steps` 下按路线名配置步骤数组，用 `python start_flow.py 配置.json --live`。先核对路线与步骤，预选成功后才执行首步。只配置 `pursuit` 时不需要旧的顶层 `route`。旧版 `route` 和通用自动采集不会自动套用本流程。
 
 ## 配置短路线
 
