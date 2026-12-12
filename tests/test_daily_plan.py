@@ -138,7 +138,9 @@ class DesktopTest(unittest.TestCase):
         self.assertIsNone(nav.transition)
         self.assertFalse(nav.find_withtag('wipe'))
         self.assertTrue(daily.find_withtag('headline'))
-        self.assertFalse(any(daily.type(item) == 'image' for item in daily.find_all()))
+        images = [item for item in daily.find_all() if daily.type(item) == 'image']
+        self.assertEqual(len(images), 1)
+        self.assertEqual(images, list(daily.find_withtag('frost')))
         self.assertLessEqual(daily.form.winfo_x() + daily.form.winfo_width(), daily.winfo_width())
         self.assertGreater(daily.report.winfo_height(), 1)
         from examples.build_flows import make

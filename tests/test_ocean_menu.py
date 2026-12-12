@@ -26,6 +26,25 @@ class OceanMenuTest(unittest.TestCase):
         self.tabs.add(self.daily)
         self.root.update()
 
+    def test_glass_cache_and_motion(self):
+        nav = self.nav
+        image = nav.glass_image
+        nav.water.flow(0)
+        petals = nav.find_withtag('petal')
+        self.assertTrue(petals)
+        initial = [nav.coords(item) for item in petals]
+        nav.water.flow(1)
+        self.assertNotEqual(initial, [nav.coords(item) for item in petals])
+        nav.toggle()
+        self.assertIsNone(nav.water.job)
+        self.assertIs(nav.glass_image, image)
+        self.root.geometry('1160x720')
+        self.root.update()
+        self.assertIsNot(nav.glass_image, image)
+        self.assertEqual(len(nav.find_withtag('frost')), 1)
+        self.assertEqual(nav.glass_image.width(), nav.winfo_width())
+        self.assertEqual(nav.glass_image.height(), nav.winfo_height())
+
     def test_no_motion_and_focus_after_switch(self):
         nav, daily = self.nav, self.daily
         nav.goal.focus_force()

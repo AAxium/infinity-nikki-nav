@@ -126,6 +126,7 @@ class DailyPanel(OceanPage):
         )
         self.text(cx, cy + 52, f'目标   /   {TARGET}', 15, INK, tag='dial', anchor='center')
         self.score_changed(enter=True)
+        self.line(BERRY, 40, self.water.height - 44, 128, self.water.height - 44, width=36)
         self.text(36, self.water.height - 44, 'Ctrl + Tab   切页', 14, PAPER)
 
     def score_changed(self, *_, enter=False):

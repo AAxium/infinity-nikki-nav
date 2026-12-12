@@ -4,6 +4,8 @@ import math
 from random import Random
 from time import perf_counter
 
+from console.glass import paint_glass
+
 INK = '#3c213b'
 GOLD = '#f5cd8c'
 BERRY = '#c62b69'
@@ -14,14 +16,8 @@ MUTED = '#74546a'
 BLUSH = '#fff0f6'
 
 
-def blend(a, b, t):
-    return '#' + ''.join(
-        f'{round(int(a[i : i + 2], 16) * (1 - t) + int(b[i : i + 2], 16) * t):02x}' for i in (1, 3, 5)
-    )
-
-
 class Tide:
-    """海面只在布局变化时重绘。轻量动画只移动水珠和星点。"""
+    """海面只在布局变化时重绘。动画只更新花瓣、水波和气泡。"""
 
     def __init__(self, view, width, height, edge):
         self.view = view
@@ -38,116 +34,44 @@ class Tide:
         return self.edge + size * (0.115 - 0.106 * t - 0.425 * t * t + 0.036 * math.sin(7 * t))
 
     def paint(self, width):
-        v, h, edge = self.view, self.height, self.edge
-        # 倾斜光带形成水下的深浅渐变，窄窗口沿用相同的折射方向。
-        colors = ('#fff0f5', '#ffbdd1', '#ff90b8', '#fa6ea1', '#d14478')
-        depth = h + 0.39 * edge
-        for i in range(220):
-            y = -0.39 * edge + depth * i / 220
-            j = i // 55
-            color = blend(colors[j], colors[j + 1], (i % 55) / 55)
-            bottom = y + depth / 220 + 2
-            v.poly(color, 0, y, edge * 1.5, y + 0.39 * edge, edge * 1.5, bottom + 0.39 * edge, 0, bottom)
-        # 水面碎光和斜射光束。
+        v, h = self.view, self.height
+        paint_glass(v, width, h)
         rng = Random(15)
-        # 折射线由亮到暗收窄，避开左上角的标识。
-        for u, span, reach in (
-            (0.63, 0.08, 0.14),
-            (0.75, 0.16, 0.22),
-            (0.98, 0.025, 0.23),
-            (1.05, 0.12, 0.19),
-        ):
-            for i in range(18):
-                t = i / 18
-                x = (u - t * reach * 1.6) * edge
-                y = t * reach * h
-                c = blend('#fff2ed', '#ffafca', t)
-                v.poly(c, x, y, x + span * edge * (1 - t), y, (u - 1.6 * reach) * edge, reach * h)
-        for _ in range(77):
-            x = rng.uniform(-65, 1.25 * edge)
-            y = rng.uniform(-8, 33)
-            length = rng.uniform(9, 99)
-            v.poly(
-                rng.choice(('#ffdee5', '#fff9f3', '#ffc4da')),
-                x,
-                y,
-                x + length * 0.4,
-                y - 5,
-                x + length,
-                y - 8,
-                x + length * 0.52,
-                y - 2,
+        self.petals = []
+        for i in range(17):
+            item = v.poly(
+                ('#fff7ec', '#ffe1ec', '#ffccdd')[i % 3], 0, 0, 1, 0, 1, 1, smooth=True, tag='petal'
             )
-        # 近处暗涌和远处波纹。
-        v.poly(
-            '#ce3673', 0, h * 0.78, edge * 0.37, h * 0.88, edge * 0.91, h * 0.64, edge, h, 0, h, smooth=True
-        )
-        for c, dy in [('#e9498c', -15), ('#d7377c', -5), ('#b82768', 20)]:
-            v.poly(
-                c,
-                -100,
-                h + 120,
-                -100,
-                h * 0.82 + dy,
-                edge * 0.3,
-                h + dy,
-                edge * 0.91,
-                h * 0.67 + dy,
-                edge,
-                h + 120,
-                smooth=True,
+            self.petals.append(
+                (item, rng.random(), rng.uniform(0.06, 0.94), rng.uniform(5, 14), rng.uniform(12, 27))
             )
+        self.flow(0)
         for i in range(3):
-            v.line(
-                '#ff7eb4',
-                -5,
-                h - 122 + 13 * i,
-                edge * 0.29,
-                h + 10,
-                edge * 0.94,
-                h - 218 + 12 * i,
-                smooth=True,
-            )
-        # 海岸线由宽窄变化的五条弧线组成，曲率按页面宽度变化。
-        for color, offset, amplitude, phase in [
-            ('#fa72a2', -43, 31, 2.3),
-            ('#ffa6c3', -32, 18, 2),
-            ('#ffdae7', -19, 23, 3.8),
-            ('#fff0f5', -5, 15, 3),
-            (PAPER, 6, 12, 0),
-        ]:
             path = []
             for n in range(81):
                 t = n / 80
-                path.extend([self.shore(t) + offset + amplitude * math.sin(t * 8 + phase), h * t])
-            item = v.poly(color, *path, width + 180, h, width + 180, 0)
-            self.rollers.append((item, phase, 0))
-        for i in range(2):
-            path = []
-            for n in range(81):
-                t = n / 80
-                path.extend([self.shore(t) - 42 + i * 44 + 19 * math.sin(t * 9 + i), h * t])
-            item = v.line(('#ffffff', '#ffb7ce')[i], *path)
-            self.rollers.append((item, i, 0))
-        # 右下角浅水纹。
-        for index, color in enumerate(('#fff1f6', '#ffdfeb', '#ffc2d9')):
-            offset = 25 * index
-            v.poly(
-                color,
-                width - 620 + offset * 5,
-                h + 85,
-                width - 345 + offset * 3,
-                h - 57 + offset,
-                width - 50,
-                h - 13 + offset,
-                width + 42,
-                h - 173 + offset,
-                width + 98,
-                h + 97,
-                smooth=True,
-            )
+                path.extend([self.shore(t) - 64 + i * 15 + 18 * math.sin(t * 8 + i), h * t])
+            item = v.line(('#ffbdd4', '#fff9f6', '#fff1ea')[i], *path)
+            self.rollers.append((item, i * 1.7, 0))
         self.bubbles(rng)
         self.brand()
+
+    def flow(self, now):
+        v = self.view
+        for item, seed, lane, size, speed in self.petals:
+            t = (seed + now * speed / (self.height + 60)) % 1
+            phase = now * 0.8 + seed * 42
+            cy = t * (self.height + 60) - 30
+            cx = self.edge * lane + 40 * math.sin(phase * 0.65) - 90 * (t - 0.5)
+            angle = phase * 0.65 + math.sin(phase)
+            dx, dy = math.cos(angle) * size, math.sin(angle) * size
+            fold = 0.5 + 0.35 * math.cos(phase * 1.8)
+            coords = []
+            for u, z in [(-1, 0), (-0.1, -0.9), (1, -0.5), (0.68, 0), (1, 0.55), (-0.1, 0.75)]:
+                coords.extend(
+                    (round(v.s * (cx + dx * u - dy * z * fold)), round(v.s * (cy + dy * u + dx * z * fold)))
+                )
+            v.coords(item, *coords)
 
     def brand(self):
         v = self.view
@@ -253,8 +177,9 @@ class Tide:
         if not v.animated:
             return
         now = perf_counter()
+        self.flow(now)
         for i, (item, phase, old) in enumerate(self.rollers):
-            offset = round(v.s * 5 * math.sin(now * 1.14 + phase))
+            offset = round(v.s * 14 * math.sin(now * 1.14 + phase))
             if offset != old:
                 v.move(item, offset - old, 0)
                 self.rollers[i] = (item, phase, offset)

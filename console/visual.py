@@ -6,6 +6,7 @@ from math import pi, sin
 from time import perf_counter
 from tkinter import ttk
 
+from console.glass import FROST
 from console.tide import BERRY, BLUSH, INK, MUTED, PAPER, PETAL, ROSE, Tide
 
 FONT = 'Microsoft YaHei UI' if sys.platform == 'win32' else 'Noto Sans CJK SC'
@@ -22,8 +23,8 @@ def theme(root):
     style.theme_use('clam')
     style.layout('TNotebook.Tab', [])
     style.configure('TNotebook', borderwidth=0, tabmargins=0, background=PAPER)
-    style.configure('.', font=(FONT, -14), background=PAPER, foreground=INK)
-    style.configure('TLabel', background=PAPER)
+    style.configure('.', font=(FONT, -14), background=FROST, foreground=INK)
+    style.configure('TLabel', background=FROST)
     style.configure(
         'TButton',
         background=BLUSH,
@@ -42,7 +43,7 @@ def theme(root):
         name = style_name + '.TButton'
         style.configure(name, background=color, foreground=PAPER, font=(FONT, -size, 'bold'))
         style.map(name, background=[('disabled', OFF), ('pressed', INK), ('active', color)])
-    style.configure('Guide.TButton', foreground=DEEP, background=PAPER, padding=0)
+    style.configure('Guide.TButton', foreground=DEEP, background=FROST, padding=0)
     style.map(
         'Guide.TButton', foreground=[('disabled', MUTED), ('active', BERRY)], background=[('active', PAPER)]
     )
@@ -58,7 +59,7 @@ def theme(root):
             insertcolor=BERRY,
         )
         style.map(name, bordercolor=[('focus', PETAL)], fieldbackground=[('readonly', '#ffe4ef')])
-    style.configure('TCheckbutton', background=PAPER, font=(FONT, -14), indicatorcolor=BLUSH)
+    style.configure('TCheckbutton', background=FROST, font=(FONT, -14), indicatorcolor=BLUSH)
     style.map('TCheckbutton', indicatorcolor=[('selected', BERRY)], background=[('active', PAPER)])
     root.option_add('*Font', (FONT, -14))
     root.option_add('*TCombobox*Listbox.font', (FONT, -14))
@@ -76,7 +77,7 @@ class Readout(ttk.Frame):
             highlightthickness=0,
             bg=background,
             fg=color,
-            padx=0 if background == PAPER else 12,
+            padx=0 if background in (PAPER, FROST) else 12,
             pady=5,
             width=1,
             height=1,
@@ -301,8 +302,8 @@ class OceanPage(tk.Canvas):
         self.star(u + 91, 70, 6, ROSE, tag='ink')
         if not self.page:
             self.place_control(self.options, extra + 914, 31, 82, 40)
-        tx = w - 98
-        self.poly(PAPER, tx - 10, 29, w - 10, 29, w - 10, 76, tx - 10, 76, tag='toggle')
+        tx = extra + 1025
+        self.poly('', tx - 10, 29, tx + 88, 29, tx + 88, 76, tx - 10, 76, tag='toggle')
         for i, height in enumerate((4, 8, 12, 6, 3)):
             d = height if self.animated else 1
             self.line(
@@ -367,7 +368,7 @@ class Navigation(OceanPage):
         self.goal = ttk.Entry(self)
         self.goal.insert(0, 'stardust=2')
         self.trace_box = ttk.Checkbutton(self, variable=self.trace, text='  录制运动轨迹', cursor='hand2')
-        self.readout = Readout(self, self.status, MUTED, PAPER)
+        self.readout = Readout(self, self.status, MUTED, FROST)
         self.start = ttk.Button(self, text='开始', style='Action.TButton', cursor='hand2')
         self.cancel = ttk.Button(self, text='停止', state='disabled', style='Cancel.TButton', cursor='hand2')
         self.settings = False
@@ -565,6 +566,7 @@ class Navigation(OceanPage):
         self.water.compass(x + 285, y + 559)
         self.water.rotate(self.angles[self.mode.get()])
         self.menu(x, y)
+        self.line(BERRY, 33, self.water.height - 44, 246, self.water.height - 44, width=36)
         self.text(29, self.water.height - 44, '↑ ↓   切换任务', 14, PAPER)
         self.text(153, self.water.height - 44, 'Ctrl + Tab   切页', 14, PAPER)
         self.headline(x, y)
