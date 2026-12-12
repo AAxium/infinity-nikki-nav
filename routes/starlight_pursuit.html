@@ -20,16 +20,32 @@ button,input[type=search]{font:inherit;border:1px solid #cbc9e0;background:white
 button{cursor:pointer;font-size:14px}input[type=search]{width:100%}#list a{display:flex;gap:8px;padding:10px 0;border-bottom:1px solid #eee;text-decoration:none}
 #list small{margin-left:auto;color:#62637b;white-space:nowrap}#list span{min-width:34px;color:#796bb1}
 @media(max-width:500px){main{padding:12px 9px 34px}article,section{padding:14px}h2{font-size:18px}nav{gap:4px}nav a{font-size:14px;min-width:0;padding:8px 4px}.row{gap:4px}}
+select{width:100%;padding:8px 12px;color:#322775;border:1px solid #aaa8d0;border-radius:10px;background:#f6f5ff;font:inherit}
+#cues strong{display:block;padding:12px 0;color:#50409f}
+.cue{display:grid;grid-template-columns:50px 1fr;gap:5px;padding:8px 0;border-top:1px solid #eee}
+summary{cursor:pointer;color:#50409f;font-weight:600}details{margin:10px 0}#abilities small{color:#62637b}
 </style>
 <main>
 <header><small>无限暖暖　/　2026.12.07 周次</small><h1>星光的追寻</h1>
 <p>先对照游戏里的三张追寻卡。若区域不同，直接查下方分区合集。时间码可跳到 B 站对应分 P，建议提前几秒观察起跳位置。</p></header>
 <nav><a href="#village">蒂多尼村</a><a href="#crown">表达之冠</a><a href="#city">彩魇城</a><a href="#catalog">17 区索引</a></nav>
+<section id="abilities">
+<h2>出发前 · 能力套装</h2>
+<p>选择追寻卡上的地区，查看何时切换能力。时间码对应彤梨咚咚的教程，依据画面地标操作，不要按秒盲放。</p>
+<select id="area" aria-label="选择追寻区域"></select>
+<div id="cues" aria-live="polite"></div>
+<details><summary>查看 5 种基础套装和教学来源</summary>
+<p>按能力名称核对配置。下列套装在 <a href="https://wiki.biligame.com/wxnn/套装图鉴">BWIKI 套装图鉴</a> 中的获取途径均为“无限之心”。仍需检查解锁进度和能力节点。视频中的外观不代表必须获取某一件限定套装。</p>
+<div id="wardrobe"></div>
+<p>延伸阅读　<a href="https://www.bilibili.com/video/BV1bZSjBHE7b/">美鸭梨 · 变大和黏黏爪</a>　<a href="https://www.bilibili.com/video/BV1xWU9BjEaD/">黏黏爪教学</a>　<a href="https://www.bilibili.com/video/BV13giyYrEaD/">滑翔获取</a></p>
+</details>
+<small>仅列抽样字幕明确提及的动作。未标套装的路段仍可能需要其他能力。这里不会读取衣柜或自动换装。</small>
+</section>
 <div class="spread"><strong id="count" aria-live="polite"></strong><button id="reset">清空勾选</button></div>
-<progress id="progress" value="0" max="14"></progress>
+<progress id="progress" value="0" max="15"></progress>
 <div id="guide"></div>
-<section id="catalog"><h2>分区跟跑合集</h2><p>彤梨咚咚 · 按分 P 标题整理。时长指视频长度。输入区域或地名筛选。</p>
-<input id="search" type="search" aria-label="筛选分区" placeholder="试试 小石树田村、伊赞之土 或 西西亚">
+<section id="catalog"><h2>分区跟跑合集</h2><p>彤梨咚咚 · 按分 P 标题整理。时长指视频长度。输入地名、能力或套装名筛选。</p>
+<input id="search" type="search" aria-label="筛选分区" placeholder="试试 小石树田村、黏黏爪 或 迷你星芒">
 <div id="list"></div></section>
 <footer>来源为彤梨咚咚的 <a href="https://www.bilibili.com/video/BV1YRkDzdEbM/">12 月 7 日攻略</a> 和
 <a href="https://www.bilibili.com/video/BV1mBDYBAELq/">分区合集</a>。三条路线的提示基于公开视频预览帧与字幕，时间为近似定位。勾选只记录手动跟跑进度，不代表实际拾取数。未做实机坐标标定。<br>
@@ -38,7 +54,7 @@ button{cursor:pointer;font-size:14px}input[type=search]{width:100%}#list a{displ
 <script>
 const weekly=[
  ['village','蒂多尼村',119,'先推进主线解锁地图。留意弹床和屋顶之间的高度差。',[
- [25,'到弹床前收住冲刺，直接跳上弹床，避免被边缘挡住。'],
+ [25,'这里不用匿影，直接跳上弹床，避免被边缘挡住。'],
  [35,'落地向右看，沿噗灵串前进，下一处转角再向右。'],
  [70,'上屋顶后向右看，跳过缺口，随后左转贴石壁前进。'],
  [90,'沿石壁到拐角右转。检查金色圆环附近的结晶，先尝试直接触碰。']]],
@@ -47,6 +63,7 @@ const weekly=[
  [26,'保持屋顶高度向前收集，再上滑索，避免过早跳到地面。'],
  [52,'到碎石旁先检查右侧噗灵怪，完成后回到碎石位置，再前往锚点。'],
  [83,'沿噗灵到叶片，借弹力上屋顶，拿到结晶后向左看。'],
+ [108,'从屋顶跳下时开漂浮，落地后向左看。'],
  [129,'尽量落在下一片叶子中央，接近末段滑索时起跳，出现滑行提示后接索。']]],
  ['city','万相境 · 彩魇城',204,'多层路线，转弯和下落前先看清下层。也可用“彩靥城”检索。',[
  [21,'顺石壁走到尽头再向左转。'],
@@ -66,6 +83,48 @@ const catalog=[
 const get=id=>document.getElementById(id);
 const clock=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
 const link=(p,t=0)=>'https://www.bilibili.com/video/BV1YRkDzdEbM/?p='+p+'&t='+t;
+const outfits={
+ '漂浮':['轻盈泡泡','空中调整落点、减缓下落，检查高处结晶。'],
+ '飞花滑翔':['飞花的追忆','提前装备，按提示在风圈前展开。普通漂浮不能直接当作飞花。'],
+ '变小':['迷你星芒','应对狭小洞口，先核对入口方向。'],
+ '变大':['森野茸裔','够到高处结晶。特定蹦床需要主动解除变大。'],
+ '黏黏爪':['掠影飞梭','等待可锁定的瞄准点。需要拖拽时，还要核对无限之心节点。']
+};
+// 按分 P 编号记录人工复核的提示，时间只用于定位来源。16、17 使用周次视频。
+const cues={
+ 1:[[25,'地形','两个草堆内有结晶，靠近后检查草堆。']],
+ 2:[[42,'地形','台阶旁跳不上去时，把箱子向前推。']],
+ 3:[[31,'变大','可选，方便控制收集范围。'],[118,'漂浮','向前方小船调整落点。'],[144,'变小','切换后再进小洞，出来时原路返回。']],
+ 4:[[83,'载具','第三段慢骑，留意路线上的噗灵。']],
+ 5:[[15,'飞花滑翔','先装备好飞花，留意湖心岛附近的风圈。']],
+ 6:[[10,'飞花滑翔','出发前切好套装。'],[57,'飞花滑翔','先展开，再进入风圈。']],
+ 7:[[37,'飞花滑翔','进风圈前开启，注意小船上的结晶。'],[118,'漂浮','后段改用漂浮调整落点。']],
+ 8:[[10,'飞花滑翔','建议提前装备。'],[26,'风场','这里先借风场升空，不用开飞花。'],[93,'飞花滑翔','后段建议展开，看准落点。']],
+ 9:[[159,'飞花滑翔','靠近大喷泉风圈前展开。']],
+ 10:[[5,'变大','先准备变大能力。'],[52,'漂浮','飞过目标时可回调位置。'],[73,'黏黏爪','检查无限之心的拖拽节点。教程在 1:18 指出是第二个节点。']],
+ 11:[[5,'黏黏爪','出发前切换，找叶片上方的黄色三角。'],[15,'黏黏爪','瞄准点出现后再放技能，空中再接下一点。没出现就先靠近。'],[103,'漂浮','在空中三个结晶处放慢下落，确认收齐。']],
+ 12:[[73,'变大','站上平台再变大，拿最高的结晶。'],[118,'变大','在蹦床上保持变大，站稳后解除，借反弹升空。']],
+ 13:[[113,'云朵','走到云朵尽头再下落。'],[139,'跳跃','先跳柱子再上云朵，留意上下层。']],
+ 14:[[47,'蹦床','沿蹦床前进。'],[189,'视角','检查右侧石头旁的结晶。']],
+ 15:[[52,'地形','跳上黄线。'],[68,'地形','这里可以继续向前，无需附身球。']],
+ 16:[[25,'匿影可省','弹床会挡住直接匿影的路线，直接跳上弹床。']],
+ 17:[[10,'滑索','出现滑行提示后互动，这段不用能力套。'],[108,'漂浮','离开屋顶时用漂浮控制下落。'],[149,'滑索','跳到可互动距离，再点滑行。']]
+};
+function showCues(){
+ const p=Number(get('area').value);
+ const names=[...new Set(cues[p].map(([,skill])=>skill).filter(skill=>outfits[skill]))];
+ const intro=names.length?names.map(skill=>skill+' · '+outfits[skill][0]).join('　/　'):'这段示范以地形或场景互动为主';
+ get('cues').innerHTML='<strong>'+intro+'</strong>'+cues[p].map(([t,skill,tip])=>{
+  const url=p>=16?link(p-15,t):'https://www.bilibili.com/video/BV1mBDYBAELq/?p='+p+'&t='+t;
+  return `<div class="cue"><a target="_blank" rel="noopener noreferrer" href="${url}">${clock(t)}</a><div><b>${skill}</b>　${tip}</div></div>`;
+ }).join('');
+}
+get('wardrobe').innerHTML=Object.entries(outfits).map(([skill,[name,tip]])=>
+ `<p><a href="https://wiki.biligame.com/wxnn/套装${name}">${name}</a> · ${skill}　${tip}</p>`).join('');
+catalog.forEach(([name],i)=>get('area').add(new Option(name,i+1)));
+get('area').value='16';
+get('area').onchange=showCues;
+showCues();
 weekly.forEach(([id,name,duration,tip,steps],i)=>{
  const p=i+1;
  get('guide').insertAdjacentHTML('beforeend',`<article id="${id}"><div class="spread"><h2>0${p}　${name}</h2>
@@ -92,8 +151,9 @@ update();
 function filter(){
  const q=get('search').value.trim();
  get('list').innerHTML=catalog.map(([name,area,s,alias],i)=>
- (name+area+(alias||'')+(i<9?'心愿原野':'')).includes(q)?
- `<a target="_blank" rel="noopener noreferrer" href="https://www.bilibili.com/video/BV1mBDYBAELq/?p=${i+1}"><span>P${i+1}</span>${name}<small>${area} · ${clock(s)}</small></a>`:'').join('')||'没有匹配的分区，请换个地名。';
+ (name+area+(alias||'')+(i<9?'心愿原野':'')+
+  cues[i+1].map(([,skill])=>skill+(outfits[skill]?.[0]||'')).join(' ')).includes(q)?
+ `<a target="_blank" rel="noopener noreferrer" href="https://www.bilibili.com/video/BV1mBDYBAELq/?p=${i+1}"><span>P${i+1}</span>${name}<small>${area} · ${clock(s)}</small></a>`:'').join('')||'没有匹配的分区，请换个地名或能力名。';
 }
 get('search').oninput=filter;
 filter();
