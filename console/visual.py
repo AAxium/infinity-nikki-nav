@@ -2,7 +2,7 @@
 
 import sys
 import tkinter as tk
-from math import pi, sin
+from math import cos, pi, sin
 from time import perf_counter
 from tkinter import ttk
 
@@ -352,6 +352,7 @@ class Navigation(OceanPage):
         '将向游戏发送键鼠输入。请检查定位和目标，按 F12 或 End 急停。',
     )
     angles = (27, 84, 147)
+    regions = (('wishfield', '心愿原野'), ('itzaland', '伊赞之土'), ('sisia', '西西亚'))
     names = ('SIMULATION', 'ASSIST', 'AUTO COLLECT')
 
     def __init__(self, tabs, modes):
@@ -368,13 +369,17 @@ class Navigation(OceanPage):
         self.start = ttk.Button(self, text='开始', style='Action.TButton', cursor='hand2')
         self.cancel = ttk.Button(self, text='停止', state='disabled', style='Cancel.TButton', cursor='hand2')
         self.guide = ttk.Button(self, text='星光的追寻 · 跟跑手册', style='Guide.TButton', cursor='hand2')
+        self.anchors = {
+            key: ttk.Button(self, text=name, style='Guide.TButton', cursor='hand2')
+            for key, name in self.regions
+        }
         self.bind('<Up>', lambda _: self.choose((self.mode.get() - 1) % len(self.modes)))
         self.bind('<Down>', lambda _: self.choose((self.mode.get() + 1) % len(self.modes)))
 
     def set_running(self, running):
         self.running = running
         state = 'disabled' if running else 'normal'
-        for widget in (self.goal, self.trace_box, self.start, self.guide):
+        for widget in (self.goal, self.trace_box, self.start, self.guide, *self.anchors.values()):
             widget.configure(state=state)
         self.tabs.tab(1, state=state)
         self.cancel.configure(state='normal' if running else 'disabled')
@@ -553,7 +558,7 @@ class Navigation(OceanPage):
         self.headline(x, y)
         x += 636
         self.readout.box.configure(font=(FONT, -max(12, round(15 * self.s))))
-        self.place_control(self.readout, x, y + 227, 450, 72)
+        self.place_control(self.readout, x, y + 220, 450, 60)
         self.text(x, y + 333, '采集目标', 19)
         self.text(x + 450, y + 333, '多目标用英文逗号分隔', 13, MUTED, False, anchor='e')
         self.poly(BLUSH, x, y + 358, x + 450, y + 358, x + 450, y + 416, x, y + 416)
@@ -581,34 +586,66 @@ class Navigation(OceanPage):
         )
         self.hot('launch', self.start.invoke)
         self.place_control(self.cancel, x + 309, y + 511, 141, 60)
-        self.line('#f4dbe5', x, y + 611, x + 450, y + 611)
-        self.place_control(self.guide, x + 28, y + 624, 169, 38)
-        self.poly('', x - 4, y + 620, x + 220, y + 620, x + 220, y + 669, x - 4, y + 669, tag='manual')
-        self.hot('manual', self.guide.invoke)
+        self.place_control(self.guide, x, y + 280, 168, 32)
+        self.line(BERRY, x + 172, y + 302, x + 183, y + 291, x + 174, y + 291, width=1.5)
+        self.line(BERRY, x + 183, y + 291, x + 183, y + 300, width=1.5)
+        self.star_path(x, y)
+
+    def star_path(self, x, y):
+        # 星轨只负责分区跳转，和上方的运行模式相互独立。
         self.line(
-            BERRY,
-            x + 1,
-            y + 636,
-            x + 8,
-            y + 632,
-            x + 16,
-            y + 636,
-            x + 23,
-            y + 632,
-            x + 23,
-            y + 649,
-            x + 16,
-            y + 653,
-            x + 8,
-            y + 649,
-            x + 1,
-            y + 653,
-            x + 1,
-            y + 636,
-            width=1.5,
-            tag='manual',
+            '#ffd1e2',
+            x - 18,
+            y + 621,
+            x + 143,
+            y + 672,
+            x + 450,
+            y + 593,
+            smooth=True,
+            width=2,
         )
-        self.line(BERRY, x + 8, y + 632, x + 8, y + 649, tag='manual')
-        self.line(BERRY, x + 16, y + 636, x + 16, y + 653, tag='manual')
-        self.line(BERRY, x + 202, y + 648, x + 213, y + 637, x + 204, y + 637, width=1.5, tag='manual')
-        self.line(BERRY, x + 213, y + 637, x + 213, y + 646, width=1.5, tag='manual')
+        self.line('#ffe1ec', x - 10, y + 610, x + 162, y + 685, x + 454, y + 599, smooth=True)
+        for dx, dy in ((121, 642), (153, 646), (294, 631), (337, 613)):
+            self.star(x + dx, y + dy, 5, PETAL)
+        for i, (key, button) in enumerate(self.anchors.items()):
+            cx, cy = x + 55 + i * 170, y + (638, 642, 609)[i]
+            self.place_control(button, cx - 57, cy + 28, 114, 27)
+            self.poly(
+                '',
+                cx - 47,
+                cy - 32,
+                cx + 47,
+                cy - 32,
+                cx + 47,
+                cy + 25,
+                cx - 47,
+                cy + 25,
+                tag=key,
+            )
+            self.ring(cx, cy, 25, '#ffdae7', fill=PAPER, tag=key)
+            self.arc(cx, cy, 28, 110 - i * 65, 105, PETAL, 2, tag=key)
+            self.star(cx + 24, cy - 17, 7, '#e6a44b', tag=key)
+            dark, light = (
+                ('#d62774', '#ff98c4'),
+                ('#a341ab', '#ed9adb'),
+                ('#aa3157', '#ffb271'),
+            )[i]
+            points = []
+            for n in range(10):
+                a = n * pi / 5 - pi / 2 + (i - 1) * 0.24
+                r = 23 if n % 2 == 0 else 11
+                points.append((cx + cos(a) * r, cy + sin(a) * r))
+            for n, point in enumerate(points):
+                color = dark if n % 2 else light
+                self.poly(
+                    color if not self.running else OFF,
+                    cx,
+                    cy,
+                    *point,
+                    *points[(n + 1) % 10],
+                    tag=key,
+                )
+            self.star(cx, cy, 8, PAPER, tag=key)
+            self.ring(cx, cy, 30, BERRY, 2, tag=key + '-hover')
+            self.itemconfigure(key + '-hover', state='hidden')
+            self.hot(key, button.invoke)

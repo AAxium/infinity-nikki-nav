@@ -72,3 +72,18 @@ class OceanMenuTest(unittest.TestCase):
         self.assertIsNone(daily.water.job)
         self.assertIsNotNone(nav.water.job)
         self.assertEqual(nav.mode.get(), 2)
+
+    def test_region_buttons_follow_run_lock(self):
+        nav = self.nav
+        opened = []
+        self.assertEqual(list(nav.anchors), ['wishfield', 'itzaland', 'sisia'])
+        for key, button in nav.anchors.items():
+            button.configure(command=lambda region=key: opened.append(region))
+        nav.set_running(True)
+        for button in nav.anchors.values():
+            button.invoke()
+        self.assertEqual(opened, [])
+        nav.set_running(False)
+        for button in nav.anchors.values():
+            button.invoke()
+        self.assertEqual(opened, list(nav.anchors))

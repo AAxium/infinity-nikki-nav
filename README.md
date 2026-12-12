@@ -30,6 +30,8 @@ python start_flow.py cache/demo/daily/profile.json --replay cache/demo/daily/fra
 
 ## 星光的追寻 · 跟跑手册
 
+桌面底部三颗奇想星分别打开手册的心愿原野、伊赞之土和西西亚分区。星标用于筛选攻略，不表示奇想星坐标或收集进度。
+
 在桌面导航页点击“星光的追寻 · 跟跑手册”，或直接打开 [独立 HTML 手册](routes/starlight_pursuit.html)。可按地名、能力或套装名查找 17 个分区、点击时间码跳转和手动勾选。选择地区后可查看换装、节点和地形提示，详见[能力套装核对表](docs/starlight_abilities.md)。浏览器允许本地存储时记录保存在当前浏览器内。
 
 [彤梨咚咚 2026 年 12 月 7 日攻略](https://www.bilibili.com/video/BV1YRkDzdEbM/) 的三个分 P 依次是蒂多尼村、表达之冠和万相境彩魇城。先对照自己游戏里的追寻卡，其他周次可查 [分区合集](https://www.bilibili.com/video/BV1mBDYBAELq/)。提示来自抽样预览帧及字幕，时间为近似值。小红书搜索需要登录，暂未核实笔记。

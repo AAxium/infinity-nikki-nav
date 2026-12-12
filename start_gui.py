@@ -123,6 +123,8 @@ def main():
 
     guide_file = Path(__file__).resolve().parent / 'routes' / 'starlight_pursuit.html'
     panel.guide.configure(command=lambda: webbrowser.open(guide_file.as_uri()))
+    for key, button in panel.anchors.items():
+        button.configure(command=lambda region=key: webbrowser.open(f'{guide_file.as_uri()}#{region}'))
     panel.cancel.configure(command=stop.set)
     panel.start.configure(command=launch)
     root.protocol('WM_DELETE_WINDOW', close)
