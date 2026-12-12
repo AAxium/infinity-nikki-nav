@@ -2,7 +2,7 @@
 
 import sys
 import tkinter as tk
-from math import cos, pi, sin
+from math import pi, sin
 from time import perf_counter
 from tkinter import ttk
 
@@ -282,8 +282,8 @@ class OceanPage(tk.Canvas):
         self.content(extra, y)
 
     def header(self, w, extra):
-        x = extra + 705
-        for i, title in enumerate(('星海导航', '朝夕心愿')):
+        x = extra + 636
+        for i, title in enumerate(('任务主页', '心愿规划')):
             tag = f'tab{i}'
             tx = x + i * 135
             active = i == self.page
@@ -299,6 +299,8 @@ class OceanPage(tk.Canvas):
         u = x + 135 * self.page
         self.line(BERRY, u + 2, 74, u + 30, 69, u + 83, 71, width=3, tag='ink')
         self.star(u + 91, 70, 6, ROSE, tag='ink')
+        if not self.page:
+            self.place_control(self.options, extra + 914, 31, 82, 40)
         tx = w - 98
         self.poly(PAPER, tx - 10, 29, w - 10, 29, w - 10, 76, tx - 10, 76, tag='toggle')
         for i, height in enumerate((4, 8, 12, 6, 3)):
@@ -347,13 +349,13 @@ class OceanPage(tk.Canvas):
 
 class Navigation(OceanPage):
     hints = (
-        '使用两个模拟采集点，不连接游戏。可直接开始演练。',
-        '由你操控角色，导航只提示方向。请保持游戏窗口在前台。',
+        '填写今日心愿，计算达到满奖所需的时间和体力。',
+        '对照游戏内的追寻卡选择路线，打开对应的跟跑提示。',
         '将向游戏发送键鼠输入。请检查定位和目标，按 F12 或 End 急停。',
     )
     angles = (27, 84, 147)
-    regions = (('wishfield', '心愿原野'), ('itzaland', '伊赞之土'), ('sisia', '西西亚'))
-    names = ('SIMULATION', 'ASSIST', 'AUTO COLLECT')
+    names = ('DAILY WISHES', 'STARLIGHT PURSUIT', 'AUTO COLLECT')
+    paths = (('village', '蒂多尼村', '弹床与屋顶'), ('crown', '表达之冠', '滑索与漂浮'), ('city', '万相境彩魇城', '云朵与跳跃'))
 
     def __init__(self, tabs, modes):
         super().__init__(tabs, 0)
@@ -368,41 +370,45 @@ class Navigation(OceanPage):
         self.readout = Readout(self, self.status, MUTED, PAPER)
         self.start = ttk.Button(self, text='开始', style='Action.TButton', cursor='hand2')
         self.cancel = ttk.Button(self, text='停止', state='disabled', style='Cancel.TButton', cursor='hand2')
-        self.guide = ttk.Button(self, text='星光的追寻 · 跟跑手册', style='Guide.TButton', cursor='hand2')
-        self.anchors = {
-            key: ttk.Button(self, text=name, style='Guide.TButton', cursor='hand2')
-            for key, name in self.regions
-        }
+        self.settings = False
+        self.options = ttk.Button(self, text='设置', command=self.toggle_settings, cursor='hand2')
+        self.plan = ttk.Button(self, text='进入心愿规划', style='Action.TButton', command=lambda: self.switch(1), cursor='hand2')
+        self.guide = ttk.Button(self, text='打开跟跑手册', style='Action.TButton', cursor='hand2')
+        self.routes = {key: ttk.Button(self, text=name, style='Guide.TButton', cursor='hand2')
+                       for key, name, _ in self.paths}
         self.bind('<Up>', lambda _: self.choose((self.mode.get() - 1) % len(self.modes)))
         self.bind('<Down>', lambda _: self.choose((self.mode.get() + 1) % len(self.modes)))
 
     def set_running(self, running):
         self.running = running
         state = 'disabled' if running else 'normal'
-        for widget in (self.goal, self.trace_box, self.start, self.guide, *self.anchors.values()):
+        for widget in (self.goal, self.trace_box, self.start, self.options, self.guide, self.plan, *self.routes.values()):
             widget.configure(state=state)
         self.tabs.tab(1, state=state)
         self.cancel.configure(state='normal' if running else 'disabled')
         self.schedule()
 
+    def toggle_settings(self):
+        if self.running:
+            return
+        self.settings = not self.settings
+        self.options.configure(text='返回' if self.settings else '设置')
+        self.status.set('使用两个模拟采集点，不连接游戏。' if self.settings else self.hints[self.mode.get()])
+        self.focus_set()
+        self.draw()
+
     def choose(self, index):
-        if self.running or index == self.mode.get():
+        if self.running or (index == self.mode.get() and not self.settings):
             return
         previous = self.selection if self.motion else (self.mode.get(), self.angles[self.mode.get()])
+        self.settings = False
+        self.options.configure(text='设置')
         self.mode.set(index)
         self.status.set(self.hints[index])
         self.focus_set()
         if not hasattr(self, 'origin'):
             return
-        if self.transition:
-            self.draw()
-        else:
-            self.cancel_timer('motion')
-            self.delete('menu')
-            self.delete('headline')
-            self.menu(*self.origin)
-            self.headline(*self.origin)
-            self.water.rotate(self.angles[index])
+        self.draw()
         if self.animated:
             self.slide(previous, index)
 
@@ -483,8 +489,10 @@ class Navigation(OceanPage):
         self.star(u - 39, v + 49, 9, ROSE, tag=tag)
         self.star(u + 266, v - 95, 11, ROSE, tag=tag)
         self.star(u + 286, v - 109, 5, BERRY, tag=tag)
+        if self.settings:
+            self.delete('selection')
         for i, title in enumerate(self.modes):
-            selected = i == active
+            selected = i == active and not self.settings
             tx = left - 44 * i
             ty = top + 115 * i
             tag = ('menu', f'row{i}', f'mode{i}')
@@ -526,16 +534,18 @@ class Navigation(OceanPage):
         self.text(
             x,
             y + 144,
-            f'0{active + 1}   /   {self.names[active]}',
+            'SETTINGS   /   OFFLINE' if self.settings else f'0{active + 1}   /   {self.names[active]}',
             15,
             BERRY,
             latin=True,
             italic=True,
             tag='headline',
         )
-        self.text(x, y + 194, self.modes[active], 40, INK, tag='headline')
+        self.text(x, y + 194, '离线模拟' if self.settings else self.modes[active], 40, INK, tag='headline')
         self.star(x + 181, y + 180, 11, ROSE, tag='headline')
         self.star(x + 196, y + 169, 5, PETAL, tag='headline')
+        if not self.settings and active != 2:
+            return
         self.ring(
             x + 370,
             y + 196,
@@ -553,22 +563,23 @@ class Navigation(OceanPage):
         self.water.compass(x + 285, y + 559)
         self.water.rotate(self.angles[self.mode.get()])
         self.menu(x, y)
-        self.text(29, self.water.height - 44, '↑ ↓   切换模式', 14, PAPER)
+        self.text(29, self.water.height - 44, '↑ ↓   切换任务', 14, PAPER)
         self.text(153, self.water.height - 44, 'Ctrl + Tab   切页', 14, PAPER)
         self.headline(x, y)
         x += 636
         self.readout.box.configure(font=(FONT, -max(12, round(15 * self.s))))
         self.place_control(self.readout, x, y + 220, 450, 60)
-        self.text(x, y + 333, '采集目标', 19)
-        self.text(x + 450, y + 333, '多目标用英文逗号分隔', 13, MUTED, False, anchor='e')
-        self.poly(BLUSH, x, y + 358, x + 450, y + 358, x + 450, y + 416, x, y + 416)
-        self.line('#ff95bf', x, y + 416, x + 450, y + 416, width=2)
-        self.ring(x + 27, y + 388, 9, BERRY, 2)
-        self.star(x + 27, y + 388, 6, BERRY)
-        self.goal.configure(font=(LATIN, -round(18 * self.s), 'bold'))
-        self.place_control(self.goal, x + 44, y + 362, 398, 50)
+        if not self.settings and self.mode.get() != 2:
+            self.task_details(x, y)
+            return
+        self.start.configure(text='开始模拟' if self.settings else '开始采集')
+        if self.settings:
+            self.text(x, y + 333, '模拟目标', 19)
+            self.text(x, y + 389, '星光追寻   ×   2', 21, BERRY)
+        else:
+            self.collection_fields(x, y)
         self.place_control(self.trace_box, x, y + 433, 190, 36)
-        self.text(x + 450, y + 451, 'F12  /  End    实机急停', 14, MUTED, anchor='e')
+        self.text(x + 450, y + 451, '仅使用示例数据' if self.settings else 'F12  /  End    实机急停', 14, MUTED, anchor='e')
         # 倾斜的两翼和原生按钮采用同色，保留键盘聚焦和禁用语义。
         fill = OFF if self.running else START
         self.poly(fill, x + 10, y + 511, x + 285, y + 511, x + 270, y + 571, x - 5, y + 571, tag='launch')
@@ -586,66 +597,37 @@ class Navigation(OceanPage):
         )
         self.hot('launch', self.start.invoke)
         self.place_control(self.cancel, x + 309, y + 511, 141, 60)
-        self.place_control(self.guide, x, y + 280, 168, 32)
-        self.line(BERRY, x + 172, y + 302, x + 183, y + 291, x + 174, y + 291, width=1.5)
-        self.line(BERRY, x + 183, y + 291, x + 183, y + 300, width=1.5)
-        self.star_path(x, y)
 
-    def star_path(self, x, y):
-        # 星轨只负责分区跳转，和上方的运行模式相互独立。
-        self.line(
-            '#ffd1e2',
-            x - 18,
-            y + 621,
-            x + 143,
-            y + 672,
-            x + 450,
-            y + 593,
-            smooth=True,
-            width=2,
-        )
-        self.line('#ffe1ec', x - 10, y + 610, x + 162, y + 685, x + 454, y + 599, smooth=True)
-        for dx, dy in ((121, 642), (153, 646), (294, 631), (337, 613)):
-            self.star(x + dx, y + dy, 5, PETAL)
-        for i, (key, button) in enumerate(self.anchors.items()):
-            cx, cy = x + 55 + i * 170, y + (638, 642, 609)[i]
-            self.place_control(button, cx - 57, cy + 28, 114, 27)
-            self.poly(
-                '',
-                cx - 47,
-                cy - 32,
-                cx + 47,
-                cy - 32,
-                cx + 47,
-                cy + 25,
-                cx - 47,
-                cy + 25,
-                tag=key,
-            )
-            self.ring(cx, cy, 25, '#ffdae7', fill=PAPER, tag=key)
-            self.arc(cx, cy, 28, 110 - i * 65, 105, PETAL, 2, tag=key)
-            self.star(cx + 24, cy - 17, 7, '#e6a44b', tag=key)
-            dark, light = (
-                ('#d62774', '#ff98c4'),
-                ('#a341ab', '#ed9adb'),
-                ('#aa3157', '#ffb271'),
-            )[i]
-            points = []
-            for n in range(10):
-                a = n * pi / 5 - pi / 2 + (i - 1) * 0.24
-                r = 23 if n % 2 == 0 else 11
-                points.append((cx + cos(a) * r, cy + sin(a) * r))
-            for n, point in enumerate(points):
-                color = dark if n % 2 else light
-                self.poly(
-                    color if not self.running else OFF,
-                    cx,
-                    cy,
-                    *point,
-                    *points[(n + 1) % 10],
-                    tag=key,
-                )
-            self.star(cx, cy, 8, PAPER, tag=key)
-            self.ring(cx, cy, 30, BERRY, 2, tag=key + '-hover')
-            self.itemconfigure(key + '-hover', state='hidden')
-            self.hot(key, button.invoke)
+    def collection_fields(self, x, y):
+        self.text(x, y + 333, '采集目标', 19)
+        self.text(x + 450, y + 333, '多目标用英文逗号分隔', 13, MUTED, False, anchor='e')
+        self.poly(BLUSH, x, y + 358, x + 450, y + 358, x + 450, y + 416, x, y + 416)
+        self.line('#ff95bf', x, y + 416, x + 450, y + 416, width=2)
+        self.ring(x + 27, y + 388, 9, BERRY, 2)
+        self.star(x + 27, y + 388, 6, BERRY)
+        self.goal.configure(font=(LATIN, -round(18 * self.s), 'bold'))
+        self.place_control(self.goal, x + 44, y + 362, 398, 50)
+
+    def task_details(self, x, y):
+        daily = self.mode.get() == 0
+        rows = (
+            ('', '今日心愿', '手动填写或读取截图'),
+            ('', '满奖方案', '按耗时规划至 500 分'),
+            ('', '体力分配', '预留扫荡与泡泡兑换'),
+        ) if daily else self.paths
+        self.line('#ffd0df', x + 19, y + 316, x + 19, y + 460, width=2)
+        for i, (key, name, detail) in enumerate(rows):
+            cy = y + 316 + 72 * i
+            self.ring(x + 19, cy, 18, BLUSH, fill=BLUSH)
+            self.text(x + 19, cy, f'0{i+1}', 14, BERRY, latin=True, italic=True, anchor='center')
+            if daily:
+                self.text(x + 57, cy, name, 18)
+            else:
+                self.place_control(self.routes[key], x + 45, cy - 21, 124, 42)
+            self.text(x + 443, cy, detail, 15, MUTED, False, anchor='e')
+            if i < 2:
+                self.line('#f6e2eb', x + 56, cy + 36, x + 445, cy + 36)
+        button = self.plan if daily else self.guide
+        self.poly(BERRY, x + 10, y + 522, x + 451, y + 522, x + 436, y + 582, x - 5, y + 582)
+        self.place_control(button, x + 12, y + 522, 420, 60)
+        self.text(x, y + 624, '仅计算方案，不操作游戏。' if daily else '手动跟跑   /   17 个分区 · 能力套装提示', 14, MUTED, False)

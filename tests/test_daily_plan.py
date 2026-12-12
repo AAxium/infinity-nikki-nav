@@ -171,7 +171,9 @@ class DesktopTest(unittest.TestCase):
         tabs.select(0)
         nav = tabs.nametowidget(tabs.select())
         with patch('start_gui.Thread') as worker:
-            button(nav, '开始').invoke()
+            nav.toggle_settings()
+            root.update()
+            button(nav, '开始模拟').invoke()
             self.assertEqual(tabs.tab(1, 'state'), 'disabled')
             root.update()
             click('mode2')

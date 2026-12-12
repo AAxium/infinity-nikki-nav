@@ -73,17 +73,23 @@ class OceanMenuTest(unittest.TestCase):
         self.assertIsNotNone(nav.water.job)
         self.assertEqual(nav.mode.get(), 2)
 
-    def test_region_buttons_follow_run_lock(self):
+    def test_settings_and_tasks(self):
         nav = self.nav
-        opened = []
-        self.assertEqual(list(nav.anchors), ['wishfield', 'itzaland', 'sisia'])
-        for key, button in nav.anchors.items():
-            button.configure(command=lambda region=key: opened.append(region))
+        self.assertEqual(nav.modes, ('朝夕心愿', '星光追寻', '自动采集'))
+        self.assertTrue(nav.plan.winfo_ismapped())
+        nav.choose(1)
+        self.root.update()
+        self.assertTrue(nav.guide.winfo_ismapped())
+        self.assertFalse(nav.start.winfo_ismapped())
+        nav.toggle_settings()
+        self.root.update()
+        self.assertEqual(nav.start.cget('text'), '开始模拟')
+        self.assertFalse(nav.goal.winfo_ismapped())
         nav.set_running(True)
-        for button in nav.anchors.values():
-            button.invoke()
-        self.assertEqual(opened, [])
+        nav.choose(2)
+        nav.toggle_settings()
+        self.assertTrue(nav.settings)
         nav.set_running(False)
-        for button in nav.anchors.values():
-            button.invoke()
-        self.assertEqual(opened, list(nav.anchors))
+        nav.choose(2)
+        self.assertFalse(nav.settings)
+        self.assertEqual(nav.start.cget('text'), '开始采集')

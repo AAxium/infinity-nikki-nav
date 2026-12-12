@@ -141,11 +141,6 @@ footer{line-height:1.9}
   @keyframes float{to{transform:translate(-20px,12px)}}
   @keyframes pop{40%{transform:scale(1.28)}}
 }
-#regions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
-#regions a{padding:8px 13px;border-radius:22px;text-decoration:none;background:var(--blush);font-size:14px;font-weight:700}
-#regions a:hover{box-shadow:inset 0 0 0 2px var(--petal)}
-#regions a[aria-current]{background:var(--berry);color:white}
-#regions a:not(:first-child)::before{content:'★';margin-right:6px}
 </style>
 <header>
 <svg class="sky" aria-hidden="true" viewBox="0 0 1280 280" preserveAspectRatio="none">
@@ -234,11 +229,7 @@ footer{line-height:1.9}
 <section id="catalog">
 <div class="kicker" aria-hidden="true">ALL ROUTES</div>
 <h2>分区跟跑合集</h2><p>彤梨咚咚 · 按分 P 标题整理。时长指视频长度。输入地名、能力或套装名筛选。</p>
-<div id="regions" role="group" aria-label="奇想星分区">
-<a href="#catalog">全部</a><a id="wishfield" href="#wishfield">心愿原野</a>
-<a id="itzaland" href="#itzaland">伊赞之土</a><a id="sisia" href="#sisia">西西亚</a>
-</div>
-<input id="search"  type="search" aria-label="筛选分区" placeholder="试试 小石树田村、黏黏爪 或 迷你星芒">
+<input id="search" type="search" aria-label="筛选分区" placeholder="试试 小石树田村、黏黏爪 或 迷你星芒">
 <div id="list"></div></section>
 <footer>来源为彤梨咚咚的 <a href="https://www.bilibili.com/video/BV1YRkDzdEbM/">12 月 7 日攻略</a> 和
 <a href="https://www.bilibili.com/video/BV1mBDYBAELq/">分区合集</a>。三条路线的提示基于公开视频预览帧与字幕，时间为近似定位。勾选只记录手动跟跑进度，不代表实际拾取数。未做实机坐标标定。<br>
@@ -341,19 +332,14 @@ function update(){
 boxes.forEach(box=>box.onchange=update);
 get('reset').onclick=()=>{if(boxes.some(b=>b.checked)&&confirm('清空本周手动勾选记录？')){boxes.forEach(b=>b.checked=false);update()}};
 update();
-const regions=[...document.querySelectorAll('#regions a')];
 function filter(){
- const region=regions.find(a=>a.hash===location.hash)||regions[0];
- regions.forEach(a=>a===region?a.setAttribute('aria-current','location'):a.removeAttribute('aria-current'));
- const group=regions.indexOf(region);
  const q=get('search').value.trim();
  get('list').innerHTML=catalog.map(([name,area,s,alias],i)=>
- (!group||group===(i<9?1:i<14?2:3)) && (name+area+(alias||'')+(i<9?'心愿原野':'')+
+ (name+area+(alias||'')+(i<9?'心愿原野':'')+
   cues[i+1].map(([,skill])=>skill+(outfits[skill]?.[0]||'')).join(' ')).includes(q)?
  `<a target="_blank" rel="noopener noreferrer" href="https://www.bilibili.com/video/BV1mBDYBAELq/?p=${i+1}"><span>P${i+1}</span>${name}<small>${area} · ${clock(s)}</small></a>`:'').join('')||'没有匹配的分区，请换个地名或能力名。';
 }
 get('search').oninput=filter;
-window.addEventListener('hashchange',filter);
 filter();
 document.querySelectorAll('a[href^="https:"]').forEach(a=>{a.target='_blank';a.rel='noopener noreferrer'});
 // 用当前阅读位置移动选中标记。手动切换能力区域时不改变跟跑位置。
@@ -364,7 +350,7 @@ let activeTab;
 
 function syncTab(){
  const top=nav.offsetHeight+60;
- const current=window.scrollY+innerHeight>=document.documentElement.scrollHeight-1?sections.length-1:Math.max(0,sections.filter(el=>el.getBoundingClientRect().top<top).length-1);
+ const current=Math.max(0,sections.filter(el=>el.getBoundingClientRect().top<top).length-1);
  if(current===activeTab)return;
  activeTab=current;
  tabs.forEach((tab,i)=>{
@@ -378,6 +364,15 @@ for(const [i,tab] of tabs.entries()){
   showCues();
  });
 }
+function followFragment(){
+ const i=weekly.findIndex(([id])=>'#'+id===location.hash);
+ if(i<0)return;
+ get('area').value=String([16,17,13][i]);
+ showCues();
+ get(weekly[i][0]).scrollIntoView();
+}
+window.addEventListener('hashchange',followFragment);
+followFragment();
 window.addEventListener('scroll',syncTab,{passive:true});
 window.addEventListener('resize',syncTab);
 syncTab();

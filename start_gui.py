@@ -9,20 +9,21 @@ from core.app import AppRuntimeConfig, AutonomousCollectorApp
 from core.task import TaskState
 from start_nav import format_heartbeat_line, parse_goal_spec
 
-MODES = ('离线演练', '只读领航', '自动采集')
+MODES = ('朝夕心愿', '星光追寻', '自动采集')
+DEMO = '离线模拟'
 
 
 def run_session(goal, mode, trace, stop, messages):
     """运行一次任务。关闭窗口和点击停止都走引擎的受控停止流程。"""
     try:
-        if mode not in MODES:
+        if mode not in (DEMO, MODES[2]):
             raise ValueError('请选择运行模式')
         targets = parse_goal_spec(goal)
-        dry = mode == MODES[0]
+        dry = mode == DEMO
         if not dry and sys.platform != 'win32':
             raise RuntimeError('实机模式需要 Windows')
         config = AppRuntimeConfig(
-            dry_run=dry, assist_mode=mode == MODES[1],
+            dry_run=dry,
             db_path=Path(':memory:') if dry else Path('data/nav.db'),
             learned_world_json=Path('examples/offline_world.json') if dry else Path('data/learned_world.json'),
             auto_select_region=True, preferred_materials=tuple(targets),
@@ -80,9 +81,9 @@ def main():
     status = panel.status
 
     def select_mode(event):
-        if tabs.index('current') == 0:
-            panel.choose(int(event.keysym[-1])-1)
-            return 'break'
+        panel.switch(0)
+        panel.choose(int(event.keysym[-1])-1)
+        return 'break'
 
     for key in ('F1', 'F2', 'F3'):
         root.bind('<' + key + '>', select_mode)
@@ -106,10 +107,14 @@ def main():
             root.after(100, poll)
 
     def launch():
+        if panel.running or (not panel.settings and panel.mode.get() != 2):
+            return
+        mode = DEMO if panel.settings else MODES[2]
+        goal = 'starlight_pursuit=2' if panel.settings else panel.goal.get()
         stop.clear()
         panel.set_running(True)
         status.set('正在加载地图和采集点…')
-        Thread(target=run_session, args=(panel.goal.get(), MODES[panel.mode.get()], panel.trace.get(), stop, messages)).start()
+        Thread(target=run_session, args=(goal, mode, panel.trace.get(), stop, messages)).start()
         poll()
 
     def close():
@@ -123,8 +128,8 @@ def main():
 
     guide_file = Path(__file__).resolve().parent / 'routes' / 'starlight_pursuit.html'
     panel.guide.configure(command=lambda: webbrowser.open(guide_file.as_uri()))
-    for key, button in panel.anchors.items():
-        button.configure(command=lambda region=key: webbrowser.open(f'{guide_file.as_uri()}#{region}'))
+    for key, button in panel.routes.items():
+        button.configure(command=lambda route=key: webbrowser.open(f'{guide_file.as_uri()}#{route}'))
     panel.cancel.configure(command=stop.set)
     panel.start.configure(command=launch)
     root.protocol('WM_DELETE_WINDOW', close)

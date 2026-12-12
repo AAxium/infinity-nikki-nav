@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock
 
 from core.input_ctrl import CaptureError
-from start_gui import run_session, MODES
+from start_gui import run_session, DEMO
 from tools.analyze_live_trace import analyze_trace_records
 from tools.capture_dataset import grab_once
 
@@ -27,7 +27,7 @@ class StandaloneTest(unittest.TestCase):
             if stopped:
                 stop.set()
             messages = SimpleQueue()
-            run_session('starlight_pursuit=2', MODES[0], False, stop, messages)
+            run_session('starlight_pursuit=2', DEMO, False, stop, messages)
             results = list(iter(messages.get_nowait, None))
             self.assertIn(expected, results[-1])
 
