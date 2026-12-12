@@ -14,6 +14,14 @@ py -3.12 -m venv .venv
 
 桌面默认选择**离线演练**。点击“开始”可用两个模拟点完成一次采集，结果仅保存在内存中。实机模式读取自己的数据库，默认不会加载演练样例。原来的 `start_console.py`、`start_console_app.py` 和 `start_desktop.py` 也会打开此窗口。
 
+## 星光的追寻 · 跟跑手册
+
+在桌面导航页点击“星光的追寻 · 跟跑手册”，或直接打开 [独立 HTML 手册](routes/starlight_pursuit.html)。可按地名查找 17 个分区、点击时间码跳转和手动勾选。浏览器允许本地存储时记录保存在当前浏览器内。
+
+[彤梨咚咚 2026 年 12 月 7 日攻略](https://www.bilibili.com/video/BV1YRkDzdEbM/) 的三个分 P 依次是蒂多尼村、表达之冠和万相境彩魇城。先对照自己游戏里的追寻卡，其他周次可查 [分区合集](https://www.bilibili.com/video/BV1mBDYBAELq/)。提示来自抽样预览帧及字幕，时间为近似值。小红书搜索需要登录，暂未核实笔记。
+
+这三条是手动跟跑提示，未写入自动导航库。当前仓库的 `maps/wishfield` 与 `maps/star_sea` 为相同星海底图，不能用来标定以上三个区域。自动学习需要与实际区域匹配的独立底图和本地连续录像，少量预览帧无法还原可靠的游戏坐标。
+
 ## 朝夕心愿规划
 
 打开桌面“朝夕心愿”页签，点击“载入示例”和“计算满奖方案”即可试用。实际使用时填写当天六项心愿、当前积分和现有体力，或导入已保存的 JSON。此页只计算建议，不读取游戏画面、不执行扫荡、不兑换或领奖。
@@ -48,10 +56,10 @@ python -m unittest discover -s tests
 
 ### 从录像建立自己的点位库
 
-把跑图录像放入 `videos/`，用与录像匹配的地图区域学习。以下示例使用 `wishfield`。学习会写入 `data/nav.db` 和 `data/learned_world.json`，不会连接游戏或发送输入。
+把跑图录像放入 `videos/`，用与录像匹配的地图区域学习。示例中的 `your_region` 要替换为已有匹配底图的区域目录名。未指定 `--map-dir` 时，程序检查 `maps/<区域名>/_manifest.json` 和 `_map-frame.png`，缺图会停止。学习会写入 `data/nav.db` 和 `data/learned_world.json`，不会连接游戏或发送输入。
 
 ```bash
-python start_nav.py --learn-only --video-dir videos --region wishfield --materials starlight_pursuit
+python start_nav.py --learn-only --video-dir videos --region your_region --materials starlight_pursuit
 ```
 
 首次实机使用前请检查学习报告是否有可用资源点。没有可达目标时任务会安全结束并报告 `NO_REACHABLE_TARGETS`。

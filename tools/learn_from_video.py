@@ -23,6 +23,7 @@ if str(REPO_ROOT) not in sys.path:
 from core.mapping import RegionRegistry, TerrainMap, TerrainType  # noqa: E402
 from core.resource import ResourceManager  # noqa: E402
 from core.storage import NavDatabase  # noqa: E402
+from core.mapping.region import resolve_region_dir
 from core.vision import (  # noqa: E402
     CollectibleDetector,
     LocatorConfig,
@@ -74,8 +75,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         '--map-dir',
         type=str,
-        default='maps/wishfield',
-        help='独立底图资产目录（含 _manifest.json / _map-frame.png）',
+        default=None,
+        help='独立底图资产目录，默认使用 --maps-root 下的区域同名目录（含 _manifest.json / _map-frame.png）',
     )
     parser.add_argument(
         '--profiles',
@@ -153,18 +154,16 @@ def run_learn_from_video_cli(argv: Optional[List[str]] = None) -> int:
         min_multiscale_tpl_px=14,
     )
 
-    def _load_single_region(rid: str, rdir: Path):
+    def _load_single_region(rid: str, override=None):
+        try:
+            rdir = resolve_region_dir(rid, Path(args.maps_root), override)
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
         mpath = rdir / '_manifest.json'
-        if not mpath.is_file():
-            raise FileNotFoundError(f'缺少底图清单文件: {mpath}')
         reg = RegionRegistry.from_legacy_manifest(mpath, region_id=rid)
-        mimg = None
-        if reg.base_map_path and Path(reg.base_map_path).is_file():
-            mimg = cv2.imdecode(np.fromfile(reg.base_map_path, dtype=np.uint8), cv2.IMREAD_COLOR)
-        if mimg is None and (rdir / '_map-frame.png').is_file():
-            mimg = cv2.imdecode(np.fromfile(str(rdir / '_map-frame.png'), dtype=np.uint8), cv2.IMREAD_COLOR)
+        mimg = cv2.imdecode(np.fromfile(reg.base_map_path, dtype=np.uint8), cv2.IMREAD_COLOR)
         if mimg is None:
-            mimg = np.zeros((256, 256, 3), dtype=np.uint8)
+            parser.error(f'无法加载区域 {rid} 的底图')
         tmap = TerrainMap.create_passable_default(
             reg, cell_size_world=float(args.cell_size), default_terrain=TerrainType.FLAT_GRASS
         )
@@ -182,21 +181,20 @@ def run_learn_from_video_cli(argv: Optional[List[str]] = None) -> int:
     region_pipelines = {}
     region_terrains = {}
     if args.regions:
-        maps_root = Path(args.maps_root)
+        if args.map_dir:
+            parser.error('--regions 请配合 --maps-root 使用，不能指定单张 --map-dir')
         for rid in (r.strip() for r in args.regions.split(',') if r.strip()):
-            rdir = maps_root / rid
-            if (rdir / '_manifest.json').is_file():
-                tmap, vp = _load_single_region(rid, rdir)
-                region_terrains[rid] = tmap
-                region_pipelines[rid] = vp
+            tmap, vp = _load_single_region(rid)
+            region_terrains[rid] = tmap
+            region_pipelines[rid] = vp
         if not region_pipelines:
-            raise FileNotFoundError(f'在 {maps_root} 下未找到任何有效区域底图: {args.regions}')
+            parser.error('--regions 不能为空')
         primary_rid = next(iter(region_pipelines.keys()))
         terrain = region_terrains[primary_rid]
         vision = region_pipelines[primary_rid]
     else:
         primary_rid = args.region
-        terrain, vision = _load_single_region(primary_rid, Path(args.map_dir))
+        terrain, vision = _load_single_region(primary_rid, Path(args.map_dir) if args.map_dir else None)
         region_terrains[primary_rid] = terrain
         region_pipelines[primary_rid] = vision
 

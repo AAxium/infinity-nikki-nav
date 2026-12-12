@@ -292,3 +292,21 @@ class RegionRegistry:
                 'origin_px': [float(origin_px[0]), float(origin_px[1])],
             },
         )
+
+
+def resolve_region_dir(region_id: str, maps_root: Path, map_dir: Optional[Path] = None) -> Path:
+    """按指定区域选择底图，禁止缺图时把默认地图当成新区写入数据库。"""
+    directory = map_dir if map_dir is not None else maps_root / region_id
+    manifest = directory / '_manifest.json'
+    image = directory / '_map-frame.png'
+    if not manifest.is_file() or not image.is_file():
+        raise ValueError(f'区域 {region_id} 缺少底图，请检查 {directory} 下的 _manifest.json 和 _map-frame.png')
+    metadata = json.loads(manifest.read_text(encoding='utf-8'))
+    if not isinstance(metadata, dict):
+        raise ValueError(f'无效的区域清单 {manifest}')
+    declared = metadata.get('region_id')
+    if declared and declared != region_id:
+        raise ValueError(f'底图标注的区域 {declared} 与指定区域 {region_id} 不一致')
+    if not image.stat().st_size or cv2.imdecode(np.fromfile(image, dtype=np.uint8), cv2.IMREAD_COLOR) is None:
+        raise ValueError(f'底图无法解码 {image}')
+    return directory

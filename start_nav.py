@@ -26,6 +26,7 @@ if str(REPO_ROOT) not in sys.path:
 from core.app import AppRuntimeConfig, AutonomousCollectorApp, snapshot_to_dict  # noqa: E402
 from core.input_ctrl import SUPPORTED_INPUT_BACKENDS  # noqa: E402
 from core.task import TaskState, TaskTelemetrySnapshot  # noqa: E402
+from core.mapping.region import resolve_region_dir
 from core.vision import (  # noqa: E402
     OpenWorldVideoLearner,
     VideoLearningConfig,
@@ -95,8 +96,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         '--map-dir',
         type=str,
-        default='maps/wishfield',
-        help='独立底图资产目录（含 _manifest.json / _map-frame.png / _stations.json）',
+        default=None,
+        help='独立底图资产目录，默认使用 --maps-root 下的区域同名目录（含 _manifest.json / _map-frame.png / _stations.json）',
     )
     parser.add_argument(
         '--profiles',
@@ -242,9 +243,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             preferred_mats = ()
 
     explicit_region = str(args.region or '').strip()
+    try:
+        map_dir = resolve_region_dir(explicit_region or 'wishfield', Path(args.maps_root or 'maps'),
+                                     Path(args.map_dir) if args.map_dir else None)
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
     cfg = AppRuntimeConfig(
         db_path=db_path,
-        map_dir=Path(args.map_dir),
+        map_dir=map_dir,
         maps_root=Path(args.maps_root) if args.maps_root else None,
         profiles_path=Path(args.profiles) if args.profiles else None,
         learned_world_json=learned_json,

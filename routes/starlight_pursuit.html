@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>星光的追寻 · 分区跟跑手册</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5fc;color:#23264a;font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:850px;margin:auto;padding:24px 14px 56px}header{padding:24px;background:linear-gradient(115deg,#252653,#514494);color:white;border-radius:22px}
+h1,h2,p{margin:0}h1{font-size:30px;letter-spacing:2px}h2{font-size:21px}header p{color:#edebff;margin-top:8px}
+small{font-size:14px}nav,.spread{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+nav{margin:18px 0}nav a{background:white;border:1px solid #dedff1;border-radius:40px;flex:1;text-align:center;padding:8px;min-width:100px}
+a{color:#50409f;text-underline-offset:4px}nav a{text-decoration:none}nav a:hover,a:hover{color:#8f3473}
+article,section{background:white;border:1px solid #dedff1;border-radius:18px;padding:18px;margin:14px 0;scroll-margin-top:12px}
+article p,section p,footer{font-size:14px;color:#565a76;margin:6px 0 12px}
+.row{display:grid;grid-template-columns:24px 56px 1fr;gap:8px;padding:11px 0;border-top:1px solid #eeebf7;align-items:start}
+label{cursor:pointer}input[type=checkbox]{margin:5px 2px;width:18px;height:18px;accent-color:#5846ac}
+input:checked~label{color:#797b91;text-decoration:line-through}
+time{font-variant-numeric:tabular-nums}progress{width:100%;accent-color:#6951c9;height:12px}
+button,input[type=search]{font:inherit;border:1px solid #cbc9e0;background:white;border-radius:10px;padding:6px 12px;color:inherit}
+button{cursor:pointer;font-size:14px}input[type=search]{width:100%}#list a{display:flex;gap:8px;padding:10px 0;border-bottom:1px solid #eee;text-decoration:none}
+#list small{margin-left:auto;color:#62637b;white-space:nowrap}#list span{min-width:34px;color:#796bb1}
+@media(max-width:500px){main{padding:12px 9px 34px}article,section{padding:14px}h2{font-size:18px}nav{gap:4px}nav a{font-size:14px;min-width:0;padding:8px 4px}.row{gap:4px}}
+</style>
+<main>
+<header><small>无限暖暖　/　2026.12.07 周次</small><h1>星光的追寻</h1>
+<p>先对照游戏里的三张追寻卡。若区域不同，直接查下方分区合集。时间码可跳到 B 站对应分 P，建议提前几秒观察起跳位置。</p></header>
+<nav><a href="#village">蒂多尼村</a><a href="#crown">表达之冠</a><a href="#city">彩魇城</a><a href="#catalog">17 区索引</a></nav>
+<div class="spread"><strong id="count" aria-live="polite"></strong><button id="reset">清空勾选</button></div>
+<progress id="progress" value="0" max="14"></progress>
+<div id="guide"></div>
+<section id="catalog"><h2>分区跟跑合集</h2><p>彤梨咚咚 · 按分 P 标题整理。时长指视频长度。输入区域或地名筛选。</p>
+<input id="search" type="search" aria-label="筛选分区" placeholder="试试 小石树田村、伊赞之土 或 西西亚">
+<div id="list"></div></section>
+<footer>来源为彤梨咚咚的 <a href="https://www.bilibili.com/video/BV1YRkDzdEbM/">12 月 7 日攻略</a> 和
+<a href="https://www.bilibili.com/video/BV1mBDYBAELq/">分区合集</a>。三条路线的提示基于公开视频预览帧与字幕，时间为近似定位。勾选只记录手动跟跑进度，不代表实际拾取数。未做实机坐标标定。<br>
+<a href="https://www.xiaohongshu.com/search_result/?keyword=无限暖暖%20星光的追寻%20路线">小红书同题搜索</a> 需登录，未将未核实的笔记作为路线依据。</footer>
+</main>
+<script>
+const weekly=[
+ ['village','蒂多尼村',119,'先推进主线解锁地图。留意弹床和屋顶之间的高度差。',[
+ [25,'到弹床前收住冲刺，直接跳上弹床，避免被边缘挡住。'],
+ [35,'落地向右看，沿噗灵串前进，下一处转角再向右。'],
+ [70,'上屋顶后向右看，跳过缺口，随后左转贴石壁前进。'],
+ [90,'沿石壁到拐角右转。检查金色圆环附近的结晶，先尝试直接触碰。']]],
+ ['crown','表达之冠',179,'需解锁地图。分清滑索互动和普通跳跃，留意屋顶与地面两层。',[
+ [10,'在屋顶拾取结晶后点滑行，左转视角接下一段滑索。'],
+ [26,'保持屋顶高度向前收集，再上滑索，避免过早跳到地面。'],
+ [52,'到碎石旁先检查右侧噗灵怪，完成后回到碎石位置，再前往锚点。'],
+ [83,'沿噗灵到叶片，借弹力上屋顶，拿到结晶后向左看。'],
+ [129,'尽量落在下一片叶子中央，接近末段滑索时起跳，出现滑行提示后接索。']]],
+ ['city','万相境 · 彩魇城',204,'多层路线，转弯和下落前先看清下层。也可用“彩靥城”检索。',[
+ [21,'顺石壁走到尽头再向左转。'],
+ [52,'第二段沿噗灵向左下方走，到下一处转折继续向左。'],
+ [113,'第一处云朵要走到尽头再往下跳，核对落点后开始第三段。'],
+ [139,'跳上柱子，再转移到云朵，沿云面找下一段。'],
+ [169,'走到第二片云的末端再下落，接近终点时向下看，检查低处遗漏。']]]
+];
+const catalog=[
+ ['纪念山地','心愿原野',153],['栖愿遗迹','花愿镇',168],['心愿洞窟','祈愿森林',259],
+ ['花树高地','微风绿野',137],['花田民居','小石树田村',111],['落石谷','小石树田村',123],
+ ['星空钓场','石树田无人区',137,'星光钓场'],['花焰群岛遗迹区','花焰群岛',159],['布灵村','无忧岛',178],
+ ['菇菇聚落','伊赞之土',167],['蜗牛农场','伊赞之土',143],['迷雾森林','伊赞之土',161],
+ ['万相境彩魇城','伊赞之土',204,'彩靥城'],['埋骨地','伊赞之土',219],
+ ['乐佳朵街区','西西亚城',85],['蒂多尼村','西西亚城',119],['表达之冠','西西亚 · 茜尔梅斯',177]
+];
+const get=id=>document.getElementById(id);
+const clock=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+const link=(p,t=0)=>'https://www.bilibili.com/video/BV1YRkDzdEbM/?p='+p+'&t='+t;
+weekly.forEach(([id,name,duration,tip,steps],i)=>{
+ const p=i+1;
+ get('guide').insertAdjacentHTML('beforeend',`<article id="${id}"><div class="spread"><h2>0${p}　${name}</h2>
+ <a href="${link(p)}">跟跑视频 · ${clock(duration)}</a></div><p>${tip}</p>`+
+ steps.map(([t,hint])=>`<div class="row"><input type="checkbox" id="${id}-${t}"><a href="${link(p,t)}"><time>${clock(t)}</time></a><label for="${id}-${t}">${hint}</label></div>`).join('')+'</article>');
+});
+const boxes=[...document.querySelectorAll('input[type=checkbox]')];
+const key='nikki-pursuit-BV1YRkDzdEbM';
+let persistent=true;
+try{
+ const saved=JSON.parse(localStorage.getItem(key)||'[]');
+ boxes.forEach(box=>box.checked=saved.includes(box.id));
+}catch{persistent=false}
+function update(){
+ const done=boxes.filter(box=>box.checked).map(box=>box.id);
+ get('progress').max=boxes.length;
+ get('progress').value=done.length;
+ try{localStorage.setItem(key,JSON.stringify(done))}catch{persistent=false}
+ get('count').textContent='跟跑提示　'+done.length+' / '+boxes.length+(persistent?'':'　仅本次有效');
+}
+boxes.forEach(box=>box.onchange=update);
+get('reset').onclick=()=>{if(boxes.some(b=>b.checked)&&confirm('清空本周手动勾选记录？')){boxes.forEach(b=>b.checked=false);update()}};
+update();
+function filter(){
+ const q=get('search').value.trim();
+ get('list').innerHTML=catalog.map(([name,area,s,alias],i)=>
+ (name+area+(alias||'')+(i<9?'心愿原野':'')).includes(q)?
+ `<a target="_blank" rel="noopener noreferrer" href="https://www.bilibili.com/video/BV1mBDYBAELq/?p=${i+1}"><span>P${i+1}</span>${name}<small>${area} · ${clock(s)}</small></a>`:'').join('')||'没有匹配的分区，请换个地名。';
+}
+get('search').oninput=filter;
+filter();
+document.querySelectorAll('a[href^="https:"]').forEach(a=>{a.target='_blank';a.rel='noopener noreferrer'});
+</script>
+</html>

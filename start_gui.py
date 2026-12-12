@@ -58,6 +58,7 @@ def run_session(goal, mode, trace, stop, messages):
 
 
 def main():
+    import webbrowser
     import tkinter as tk
     from tkinter import ttk
     from console.daily import DailyPanel
@@ -99,6 +100,7 @@ def main():
                     else:
                         start.configure(state='normal')
                         tabs.tab(1, state='normal')
+                        guide.configure(state='normal')
                         cancel.configure(state='disabled')
                     return
                 status.set(message)
@@ -109,6 +111,7 @@ def main():
         stop.clear()
         start.configure(state='disabled')
         tabs.tab(1, state='disabled')
+        guide.configure(state='disabled')
         cancel.configure(state='normal')
         status.set('正在加载地图和采集点…')
         Thread(target=run_session, args=(goal.get(), mode.get(), trace.get(), stop, messages)).start()
@@ -123,6 +126,10 @@ def main():
         else:
             root.destroy()
 
+    guide_file = Path(__file__).resolve().parent / 'routes' / 'starlight_pursuit.html'
+    guide = ttk.Button(buttons, text='星光的追寻 · 跟跑手册',
+                       command=lambda: webbrowser.open(guide_file.as_uri()))
+    guide.pack(side='left')
     cancel = ttk.Button(buttons, text='停止', command=stop.set, state='disabled')
     cancel.pack(side='left', padx=8)
     start = ttk.Button(buttons, text='开始', command=launch)
