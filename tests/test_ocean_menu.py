@@ -45,6 +45,54 @@ class OceanMenuTest(unittest.TestCase):
         self.assertEqual(nav.glass_image.width(), nav.winfo_width())
         self.assertEqual(nav.glass_image.height(), nav.winfo_height())
 
+    def test_task_art_layers_and_cache(self):
+        nav = self.nav
+        nav.toggle()
+        controls = nav.find_withtag(f'control-{id(nav.readout)}')
+        self.assertEqual(len(controls), 1)
+        portraits = []
+        profile = nav.itemcget('profile', 'image')
+        for i in (0, 1, 2, 0):
+            nav.choose(i)
+            self.root.update()
+            items = nav.find_all()
+            tags = ('frost', 'profile', 'offset-ink', 'portrait', 'selection', 'mode0')
+            order = [items.index(nav.find_withtag(tag)[0]) for tag in tags]
+            self.assertEqual(order, sorted(order))
+            self.assertEqual(nav.find_withtag(f'control-{id(nav.readout)}'), controls)
+            self.assertEqual(len(nav.find_withtag('portrait')), 1)
+            self.assertEqual(nav.itemcget('profile', 'image'), profile)
+            portraits.append(nav.itemcget('portrait', 'image'))
+            self.assertLess(nav.bbox('portrait')[2], nav.readout.winfo_x())
+            self.assertFalse(nav.find_withtag('flare'))
+        self.assertEqual(len(set(portraits)), 3)
+        self.assertEqual(portraits[0], portraits[-1])
+        self.root.geometry('1160x720')
+        self.root.update()
+        self.assertNotEqual(nav.itemcget('portrait', 'image'), portraits[0])
+
+    def test_parallax_and_interrupted_sweep(self):
+        nav = self.nav
+        nav.draw()
+        start = nav.coords('portrait')
+        profile = nav.coords('profile')
+        menu = nav.bbox('mode1')
+        nav.event_generate('<Motion>', x=30, y=80)
+        self.assertLess(nav.coords('portrait')[0], start[0])
+        self.assertGreater(nav.coords('profile')[0], profile[0])
+        self.assertEqual(nav.bbox('mode1'), menu)
+        nav.event_generate('<Leave>')
+        self.assertEqual(nav.coords('portrait'), start)
+        nav.choose(2)
+        nav.choose(1)
+        self.assertEqual(len(nav.find_withtag('flare')), 3)
+        nav.toggle()
+        self.assertFalse(nav.find_withtag('flare'))
+        self.assertIsNone(nav.motion)
+        stopped = nav.coords('portrait')
+        nav.event_generate('<Motion>', x=30, y=80)
+        self.assertEqual(nav.coords('portrait'), stopped)
+
     def test_no_motion_and_focus_after_switch(self):
         nav, daily = self.nav, self.daily
         nav.goal.focus_force()

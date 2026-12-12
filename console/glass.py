@@ -84,6 +84,20 @@ def backdrop(width, height, scale, daily):
             outline=(255, 255, 255, 147),
             width=1,
         )
+    if not daily:
+        # 漫画网点与斜向留白贯穿玻璃底图，避免人物后方的水面过亮。
+        pen.polygon([(0, 0), (left + 80, 0), (left - 20, h), (0, h)], fill=(255, 51, 127, 114))
+        for i in range(0, left, 10):
+            for j in range(0, h, 10):
+                r = min(3, (260 - i + 80 * sin(j / 61)) / 76)
+                if r > 0.45:
+                    cx = i + (j // 10 % 2) * 5
+                    pen.ellipse((cx - r, j - r, cx + r, j + r), fill=(255, 252, 239, 145))
+        for start, end, thickness in [(85, -135, 20), (437, 58, 9), (508, 113, 52), (563, 287, 14)]:
+            pen.polygon(
+                [(0, start), (left, end), (left, end + thickness), (0, start + thickness * 1.5)],
+                fill=(255, 247, 237, 208),
+            )
     mask = Image.new('L', size)
     ImageDraw.Draw(mask).rounded_rectangle(box, radius=36, fill=255)
     shadow = mask.filter(ImageFilter.GaussianBlur(16))

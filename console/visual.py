@@ -7,6 +7,7 @@ from time import perf_counter
 from tkinter import ttk
 
 from console.glass import FROST
+from console.portrait import Portrait
 from console.tide import BERRY, BLUSH, INK, MUTED, PAPER, PETAL, ROSE, Tide
 
 FONT = 'Microsoft YaHei UI' if sys.platform == 'win32' else 'Noto Sans CJK SC'
@@ -242,16 +243,18 @@ class OceanPage(tk.Canvas):
             tag=tag,
         )
 
-    def place_control(self, widget, x, y, w, h, tag=''):
-        self.create_window(
-            round(x * self.s),
-            round(y * self.s),
-            window=widget,
-            anchor='nw',
-            width=round(w * self.s),
-            height=round(h * self.s),
-            tags=tag,
-        )
+    def place_control(self, widget, x, y, w, h):
+        # 复用仍可见的原生控件。重建画布窗口会让按钮在切换时短暂变白。
+        tag = f'control-{id(widget)}'
+        pos = round(x * self.s), round(y * self.s)
+        size = {'width': round(w * self.s), 'height': round(h * self.s)}
+        if self.find_withtag(tag):
+            self.dtag(tag, 'previous-frame')
+            self.coords(tag, *pos)
+            self.itemconfigure(tag, **size)
+            self.tag_raise(tag)
+        else:
+            self.create_window(*pos, window=widget, anchor='nw', tags=tag, **size)
 
     def hot(self, tag, command):
         if tag in self.bound_tags:
@@ -271,9 +274,9 @@ class OceanPage(tk.Canvas):
         width, height = size or (self.winfo_width(), self.winfo_height())
         if min(width, height) < 20:
             return
-        self.delete('all')
-        self.configure(cursor='')
         self.s = min(width / 1160, height / 720)
+        self.addtag_all('previous-frame')
+        self.configure(cursor='')
         w, h = width / self.s, height / self.s
         extra = (w - 1160) * 0.5
         y = (h - 720) * 0.5
@@ -281,6 +284,7 @@ class OceanPage(tk.Canvas):
         self.water = Tide(self, w, h, edge)
         self.header(w, extra)
         self.content(extra, y)
+        self.delete('previous-frame')
 
     def header(self, w, extra):
         x = extra + 636
@@ -324,8 +328,16 @@ class OceanPage(tk.Canvas):
         if self.page:
             tracks.append(('dial', -80, 42, 0.015))
         else:
-            tracks.extend((f'row{i}', -128, 28, 0.048 * i) for i in range(3))
-            tracks.append(('selection', -170, 38, 0.04))
+            tracks.extend((f'row{i}', -95, 18, 0.045 * i) for i in range(3))
+            tracks.extend(
+                [
+                    ('selection', -170, 38, 0.04),
+                    ('portrait', -118, 46, 0.02),
+                    ('offset-ink', -185, 43, 0),
+                    ('profile', 94, -28, 0),
+                    ('gleam', -75, 30, 0.065),
+                ]
+            )
         # 浪头与细线错开滑入，背景变化范围限制在菜单栏内。
         for i, (item, _, _) in enumerate(self.water.rollers):
             tracks.append((item, (65 - i * 5) * (1 if self.page else -1), 0, i * 0.017))
@@ -354,12 +366,13 @@ class Navigation(OceanPage):
         '对照游戏内的追寻卡选择路线，打开对应的跟跑提示。',
         '将向游戏发送键鼠输入。请检查定位和目标，按 F12 或 End 急停。',
     )
-    angles = (27, 84, 147)
+    row_step = (-12, 82)
     names = ('DAILY WISHES', 'STARLIGHT PURSUIT', 'AUTO COLLECT')
     paths = (('village', '蒂多尼村', '弹床与屋顶'), ('crown', '表达之冠', '滑索与漂浮'), ('city', '万相境彩魇城', '云朵与跳跃'))
 
     def __init__(self, tabs, modes):
         super().__init__(tabs, 0)
+        self.art = Portrait(self)
         self.modes = modes
         self.mode = tk.IntVar(self, 0)
         self.trace = tk.BooleanVar(self)
@@ -375,8 +388,8 @@ class Navigation(OceanPage):
         self.options = ttk.Button(self, text='设置', command=self.toggle_settings, cursor='hand2')
         self.plan = ttk.Button(self, text='进入心愿规划', style='Action.TButton', command=lambda: self.switch(1), cursor='hand2')
         self.guide = ttk.Button(self, text='跟跑手册', style='TButton', cursor='hand2')
-        self.pursue = ttk.Button(self, text='执行标定路线', style='Action.TButton', cursor='hand2')
-        self.prepare = ttk.Button(self, text='识别路线并预选套装', style='Action.TButton', cursor='hand2')
+        self.pursue = ttk.Button(self, text='执行标定路线', style='Route.Action.TButton', cursor='hand2')
+        self.prepare = ttk.Button(self, text='识别路线并预选套装', style='Route.Action.TButton', cursor='hand2')
         self.routes = {key: ttk.Button(self, text=name, style='Guide.TButton', cursor='hand2')
                        for key, name, _ in self.paths}
         self.bind('<Up>', lambda _: self.choose((self.mode.get() - 1) % len(self.modes)))
@@ -403,7 +416,7 @@ class Navigation(OceanPage):
     def choose(self, index):
         if self.running or (index == self.mode.get() and not self.settings):
             return
-        previous = self.selection if self.motion else (self.mode.get(), self.angles[self.mode.get()])
+        previous = self.selection if self.motion else self.mode.get()
         self.settings = False
         self.options.configure(text='设置')
         self.mode.set(index)
@@ -416,159 +429,155 @@ class Navigation(OceanPage):
             self.slide(previous, index)
 
     def slide(self, previous, index):
-        # 连续按键时从当前波峰位置接续，避免先跳到上个终点。
-        position, bearing = previous
+        # 色块沿菜单滑动，套色与人物错开冲入，侧影反向滑动。
         start = perf_counter()
-        last_x = last_y = pop = 0
+        last = {}
+
+        def shift(tag, dx, dy=0):
+            x, y = round(dx * self.s), round(dy * self.s)
+            old_x, old_y = last.get(tag, (0, 0))
+            self.move(tag, x - old_x, y - old_y)
+            last[tag] = x, y
 
         def frame():
-            nonlocal last_x, last_y, pop
-            t = min(1, (perf_counter() - start) / 0.4)
-            distance = (position - index) * (1 - t) ** 2 * (1 - 1.95 * t)
-            # 文字跟随白浪变色，跨过中间选项时也保持对比度。
-            for i in range(len(self.modes)):
-                delta = i - index - distance
-                self.itemconfigure(f'title{i}', fill=BERRY if -0.37 < delta < 0.46 else INK)
-                self.itemconfigure(f'caption{i}', fill=DEEP if -0.69 < delta < 0.18 else INK)
-            angle = self.angles[index] + (bearing - self.angles[index]) * (1 - t) ** 3 * (1 - 3.5 * t)
-            self.selection = (index + distance, angle)
-            self.water.rotate(angle)
-            x = round(-44 * distance * self.s)
-            y = round(115 * distance * self.s)
-            self.move('selection', x - last_x, y - last_y)
-            last_x, last_y = x, y
-            offset = round(23 * self.s * sin(pi * t) * (1 - t) * 2)
-            self.move(f'row{index}', offset - pop, 0)
-            self.move('headline', pop - offset, 0)
-            pop = offset
+            t = min(1, (perf_counter() - start) / 0.46)
+            distance = (previous - index) * (1 - t) ** 3 * (1 - 2.4 * t)
+            self.selection = index + distance
+            dx, dy = self.row_step
+            shift('selection', dx * distance, dy * distance)
+            pop = 35 * sin(pi * t) * (1 - t) ** 2
+            shift(f'row{index}', pop, -pop * 0.17)
+            shift('headline', -pop)
+            shift('number', pop, -pop)
+            cut = (1 - t) ** 3
+            shift('profile', 91 * cut, -35 * cut)
+            shift('offset-ink', -202 * cut, 43 * cut)
+            shift('portrait', -124 * cut + pop * 0.55, 46 * cut)
+            shift('gleam', -67 * cut, 18 * cut)
+            self.art.sweep(t)
             self.motion = self.after(15, frame) if t < 1 else None
 
         frame()
 
     def menu(self, x, y):
-        # 各项沿浪线排列，当前项用白色水波托起。
         active = self.mode.get()
-        left = x + 187
-        top = y + 247
-        u, v = left - 44 * active, top + 115 * active
-        tag = ('menu', 'selection')
-        self.poly(
-            '#ffbdce',
-            u - 102,
-            v - 14,
-            u + 60,
-            v - 30,
-            u + 407,
-            v - 176,
-            u + 303,
-            v - 44,
-            u + 7,
-            v + 75,
-            u - 81,
-            v + 56,
-            tag=tag,
-            smooth=True,
-        )
-        self.poly(
-            PAPER,
-            u - 115,
-            v - 42,
-            u + 7,
-            v - 26,
-            u + 353,
-            v - 150,
-            u + 397,
-            v - 154,
-            u + 311,
-            v - 41,
-            u + 54,
-            v + 58,
-            u - 61,
-            v + 57,
-            tag=tag,
-            smooth=True,
-        )
-        self.line(ROSE, u - 48, v + 49, u + 74, v + 45, u + 189, v - 1, width=4, smooth=True, tag=tag)
-        self.star(u - 39, v + 49, 9, ROSE, tag=tag)
-        self.star(u + 266, v - 95, 11, ROSE, tag=tag)
-        self.star(u + 286, v - 109, 5, BERRY, tag=tag)
-        if self.settings:
-            self.delete('selection')
+        dx, dy = self.row_step
+        left, top = x + 117, y + 433
+        # 黑色底带与文字分开，选中条在两者之间滑过，点击范围跟随整行。
+        for i in range(len(self.modes)):
+            tx, ty = left + dx * i, top + dy * i
+            self.poly(
+                '#341a2f',
+                tx - 79,
+                ty - 18,
+                tx + 211,
+                ty - 70,
+                tx + 185,
+                ty + 6,
+                tx - 68,
+                ty + 50,
+                tag=('menu', f'row{i}'),
+            )
+        if not self.settings:
+            u, v = left + dx * active, top + dy * active
+            tag = ('menu', 'selection')
+            self.poly(PAPER, u - 98, v - 10, u + 275, v - 78, u + 233, v - 1, u - 86, v + 60, tag=tag)
+            self.poly('#ed1966', u - 94, v - 23, u + 249, v - 77, u + 220, v - 1, u - 69, v + 52, tag=tag)
+            self.poly('#ff5891', u - 75, v + 51, u + 194, v + 2, u + 45, v + 39, tag=tag)
+            self.poly(INK, u + 215, v - 66, u + 268, v - 79, u + 251, v - 68, tag=tag)
+            self.star(u + 216, v - 44, 16, PAPER, tag=tag)
+            self.star(u + 238, v - 56, 6, PAPER, tag=tag)
         for i, title in enumerate(self.modes):
             selected = i == active and not self.settings
-            tx = left - 44 * i
-            ty = top + 115 * i
+            tx, ty = left + dx * i, top + dy * i
             tag = ('menu', f'row{i}', f'mode{i}')
-            color = BERRY if selected else INK
-            # 空白处仍可点击，标签的点击范围不依赖字形。
-            self.poly('', tx - 57, ty - 37, tx + 230, ty - 97, tx + 230, ty - 6, tx - 57, ty + 53, tag=tag)
+            self.poly('', tx - 77, ty - 19, tx + 205, ty - 68, tx + 191, ty + 5, tx - 69, ty + 50, tag=tag)
+            if selected:
+                tx += 14
+                ty -= 2
             self.text(
-                tx - 42,
-                ty + 17,
+                tx - 54,
+                ty + 11,
                 f'F{i + 1}',
-                18,
-                color,
+                17,
+                PAPER if selected else '#ff94ba',
                 latin=True,
-                angle=12,
-                tag=(*tag, f'title{i}'),
+                angle=10,
                 italic=True,
+                tag=tag,
             )
-            self.text(tx, ty - 4, title, 50 if selected else 38, color, angle=12, tag=(*tag, f'title{i}'))
+            self.text(tx - 9, ty - 7, title, 42 if selected else 33, PAPER, angle=10, tag=tag)
             self.text(
-                tx + 4,
-                ty + 33 if selected else ty + 28,
+                tx - 6,
+                ty + 26 if selected else ty + 22,
                 self.names[i],
-                13,
-                DEEP if selected else INK,
+                12,
+                PAPER if selected else '#ffb3ce',
                 latin=True,
-                angle=12,
+                angle=10,
                 italic=True,
-                tag=(*tag, f'caption{i}'),
+                tag=tag,
             )
             if not selected and not self.running:
                 pointer = f'mode{i}-hover'
-                self.star(tx - 60, ty + 21, 8, '#ffeab2', tag=('menu', pointer))
+                self.star(tx + 163, ty - 26, 10, '#ffeab2', tag=(*tag, pointer))
                 self.itemconfigure(pointer, state='hidden')
             self.hot(f'mode{i}', lambda n=i: self.choose(n))
 
     def headline(self, x, y):
         x += 636
         active = self.mode.get()
+        tag = 'headline'
+        self.poly('#ffdfec', x - 8, y + 204, x + 220, y + 182, x + 160, y + 209, x - 14, y + 216, tag=tag)
+        self.poly(BERRY, x, y + 128, x + 8, y + 128, x + 3, y + 144, x - 5, y + 144, tag=tag)
         self.text(
-            x,
-            y + 144,
-            'SETTINGS   /   OFFLINE' if self.settings else f'0{active + 1}   /   {self.names[active]}',
+            x + 15,
+            y + 135,
+            'SETTINGS   /   OFFLINE' if self.settings else self.names[active],
             15,
             BERRY,
             latin=True,
             italic=True,
-            tag='headline',
+            tag=tag,
         )
-        self.text(x, y + 194, '离线模拟' if self.settings else self.modes[active], 40, INK, tag='headline')
-        self.star(x + 181, y + 180, 11, ROSE, tag='headline')
-        self.star(x + 196, y + 169, 5, PETAL, tag='headline')
+        self.text(x - 2, y + 183, '离线模拟' if self.settings else self.modes[active], 43, INK, tag=tag)
+        self.star(x + 200, y + 164, 12, ROSE, tag=tag)
+        self.star(x + 214, y + 152, 5, PETAL, tag=tag)
+        if not self.settings:
+            self.text(
+                x + 449,
+                y + 152,
+                f'0{active + 1}',
+                85,
+                '#ffd8e9',
+                latin=True,
+                italic=True,
+                anchor='e',
+                tag='number',
+            )
+            self.line('#fd91bb', x + 314, y + 185, x + 454, y + 121, width=2, tag='number')
+            self.star(x + 447, y + 124, 10, ROSE, tag='number')
         if not self.settings and active != 2:
             return
         self.ring(
             x + 370,
-            y + 196,
+            y + 204,
             4,
             PETAL if not self.running else ROSE,
             fill=PETAL if not self.running else ROSE,
             tag='headline',
         )
         self.text(
-            x + 385, y + 195, '运行中' if self.running else '等待启动', 14, MUTED, False, tag='headline'
+            x + 385, y + 203, '运行中' if self.running else '等待启动', 14, MUTED, False, tag='headline'
         )
 
     def content(self, x, y):
         self.origin = x, y
-        self.water.compass(x + 285, y + 559)
-        self.water.rotate(self.angles[self.mode.get()])
+        self.art.draw(x, y, self.mode.get())
+        self.water.brand()
         self.menu(x, y)
-        self.line(BERRY, 33, self.water.height - 44, 246, self.water.height - 44, width=36)
-        self.text(29, self.water.height - 44, '↑ ↓   切换任务', 14, PAPER)
-        self.text(153, self.water.height - 44, 'Ctrl + Tab   切页', 14, PAPER)
+        self.text(x + 29, y + 684, '↑ ↓   切换任务', 14, PAPER)
+        self.text(x + 153, y + 684, 'Ctrl + Tab   切页', 14, PAPER)
         self.headline(x, y)
         x += 636
         self.readout.box.configure(font=(FONT, -max(12, round(15 * self.s))))
@@ -632,6 +641,7 @@ class Navigation(OceanPage):
             if i < 2:
                 self.line('#f6e2eb', x + 56, cy + 36, x + 445, cy + 36)
         if not daily:
+            ttk.Style(self).configure('Route.Action.TButton', font=(FONT, -max(14, round(18 * self.s)), 'bold'))
             self.place_control(self.prepare, x, y + 510, 224, 56)
             self.place_control(self.pursue, x + 236, y + 510, 214, 56)
             self.place_control(self.cancel if self.running else self.guide, x + 320, y + 586, 130, 46)
