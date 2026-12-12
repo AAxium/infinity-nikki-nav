@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 import json
+import math
 from pathlib import Path
 import sys
 import time
@@ -165,6 +166,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default='',
         help='可选：多区域候选列表（如 miraland,firework_isles,star_sea）',
     )
+    parser.add_argument('--max-seconds', type=float, default=0.0, help='采集循环实际秒数上限，当前步结束后受控停止（默认不限）')
     parser.add_argument('--max-ticks', type=int, default=0, help='最大运行步数（0 表示不限制，dry-run 默认 200）')
     parser.add_argument('--max-duration', type=float, default=1800.0, help='最大运行时长（秒）')
     parser.add_argument('--dt', type=float, default=0.1, help='单步时间步长（秒）')
@@ -210,6 +212,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
+    if not math.isfinite(args.max_seconds) or args.max_seconds < 0:
+        parser.error('--max-seconds 必须为非负有限数')
 
     dry_run = bool(args.dry_run)
     probe_live = bool(args.probe_live)
@@ -330,9 +334,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         max_ticks = int(args.max_ticks) if int(args.max_ticks) > 0 else (200 if dry_run else 1000000)
         dt = max(0.01, float(args.dt))
         last_snap = app.engine._snapshot(0.0)
-        last_hb_wall = time.monotonic() - 1.0
+        started = time.monotonic()
+        deadline = started + args.max_seconds if args.max_seconds else math.inf
+        last_hb_wall = started - 1.0
 
         for _ in range(max_ticks):
+            if time.monotonic() >= deadline:
+                last_snap = app.request_stop(reason='TIME_LIMIT')
+                break
             last_snap = app.tick(dt_sec=dt)
             now_wall = time.monotonic()
             if not dry_run and (now_wall - last_hb_wall) >= 1.0:
@@ -341,7 +350,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             if last_snap.state in (TaskState.COMPLETED, TaskState.ABORTED_SAFE):
                 break
             if not dry_run:
-                time.sleep(dt)
+                time.sleep(min(dt, max(0.0, deadline - time.monotonic())))
 
         summary = snapshot_to_dict(
             last_snap,
@@ -351,6 +360,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             window_found=app.has_game_window(),
             seed_stats=app.seed_stats,
         )
+        summary['wall_elapsed_sec'] = round(time.monotonic() - started, 3)
+        if args.trace_movement:
+            summary['trace_file'] = str(app.trace_file_path)
         print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
 

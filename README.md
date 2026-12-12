@@ -395,3 +395,16 @@ Start-Process -FilePath ..\.venv-runtime\Scripts\python.exe `
 > 和 `test_stardust_route.py` 需要它们做视觉回归。这也是
 > `work/diag_classify_fixtures.py` 能离线验证界面判据的前提。
 
+## P6-14 运动压测与回放分析
+
+先用离线仿真验证输出路径，下面的命令不会操作游戏。
+
+```powershell
+python start_nav.py --dry-run --trace-movement --goal starlight_pursuit=5 --max-seconds 300
+```
+
+实机压测时，在已有采集命令后追加 `--trace-movement --max-seconds 300`。计时从采集循环开始，不含初始化和视频学习。达到时限后不再启动下一步，通过受控停止释放按键，摘要显示 `ABORTED_SAFE` 和 `TIME_LIMIT`。当前步可能超时，目标完成、急停、步数或任务时间限制也可能提前结束。默认 0 表示不额外设限。原有 `--max-duration` 按任务内部时间计时，实际经过时间看 `wall_elapsed_sec`。
+
+用摘要的 `trace_file` 路径运行 `python tools/analyze_live_trace.py "日志路径"`。报告中 `mode` 区分 live、assist、dry_run，旧日志显示 unknown。实机与领航日志按单调时钟计时，仿真仍用模拟时间。日志时长只覆盖首末样本，文件达到大小上限时停止录制。
+
+只有连续可信定位满 2 秒后才统计位移，跨区、失锁或相邻帧间隔达到 2 秒会重新累计。查看 `valid_displacement_samples` 判断有效样本量。没有有效窗口时 `effective_run_ratio` 为 null。转向翻转只统计同一段 NAVIGATING 内的指令。日志反映控制输出，无法证明游戏已接收输入。

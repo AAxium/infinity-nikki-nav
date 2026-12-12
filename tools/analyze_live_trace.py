@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -24,24 +25,10 @@ def analyze_trace_records(
 ) -> Dict[str, Any]:
     """对已解析的运动遥测记录序列计算量化调参指标。"""
     total = len(records)
-    if total == 0:
-        return {
-            'schema_version': 'live_trace_analysis_v1',
-            'total_samples': 0,
-            'duration_sec': 0.0,
-            'mean_abs_heading_err_deg': 0.0,
-            'p95_abs_heading_err_deg': 0.0,
-            'steer_sign_flips': 0,
-            'steer_flip_rate_hz': 0.0,
-            'effective_run_ratio': 0.0,
-            'stuck_recovery_events': 0,
-            'recovery_stage_counts': {},
-            'collections_completed': 0,
-            'mean_collection_time_sec': None,
-        }
-
-    ts_list = [float(r.get('ts', 0.0)) for r in records]
-    duration_sec = max(0.0, ts_list[-1] - ts_list[0]) if len(ts_list) >= 2 else 0.0
+    ts_list = [float(r['ts']) for r in records]
+    if not all(math.isfinite(t) for t in ts_list) or any(b < a for a, b in zip(ts_list, ts_list[1:])):
+        raise ValueError('时间戳必须有限且非递减，请检查是否混入多次录制')
+    duration_sec = ts_list[-1] - ts_list[0] if total else 0.0
 
     abs_errs: List[float] = []
     steer_flips = 0
@@ -49,14 +36,15 @@ def analyze_trace_records(
 
     nav_samples = 0
     effective_run_samples = 0
+    valid_windows = 0
 
     stuck_events = 0
     prev_stage = 'NONE'
     stage_counts: Dict[str, int] = {}
 
-    collection_times: List[float] = []
-    prev_collected = int(records[0].get('collections_succeeded', 0) or 0)
-    last_collect_ts = ts_list[0]
+    completed = 0
+    prev_collected = int(records[0].get('collections_succeeded', 0) or 0) if total else 0
+    last_collect_ts = ts_list[0] if total else 0.0
 
     for r in records:
         ts = float(r.get('ts', 0.0))
@@ -66,7 +54,9 @@ def analyze_trace_records(
             abs_errs.append(abs(float(err)))
 
         steer_dx = float(r.get('steer_dx', 0.0) or 0.0)
-        if abs(steer_dx) >= float(steer_deadzone_px):
+        if state != 'NAVIGATING':
+            prev_steer_sign = 0
+        elif steer_dx and abs(steer_dx) >= float(steer_deadzone_px):
             cur_sign = 1 if steer_dx > 0.0 else -1
             if prev_steer_sign != 0 and cur_sign != prev_steer_sign:
                 steer_flips += 1
@@ -75,9 +65,10 @@ def analyze_trace_records(
         if state == 'NAVIGATING':
             nav_samples += 1
             fwd = bool(r.get('forward_held', False))
-            disp_2s = float(r.get('displacement_2s', 0.0) or 0.0)
-            if fwd and disp_2s >= float(effective_disp_threshold):
-                effective_run_samples += 1
+            if r.get('displacement_2s') is not None:
+                valid_windows += 1
+                if fwd and float(r['displacement_2s']) >= effective_disp_threshold:
+                    effective_run_samples += 1
 
         stage = str(r.get('recovery_stage') or 'NONE')
         if stage != 'NONE':
@@ -88,11 +79,7 @@ def analyze_trace_records(
 
         cur_collected = int(r.get('collections_succeeded', prev_collected) or 0)
         if cur_collected > prev_collected:
-            delta_cnt = cur_collected - prev_collected
-            dt_collect = max(0.0, ts - last_collect_ts)
-            per_item = dt_collect / float(delta_cnt)
-            for _ in range(delta_cnt):
-                collection_times.append(per_item)
+            completed += cur_collected - prev_collected
             prev_collected = cur_collected
             last_collect_ts = ts
 
@@ -102,22 +89,24 @@ def analyze_trace_records(
     p95_err = abs_errs_sorted[p95_idx] if abs_errs_sorted else 0.0
 
     flip_rate_hz = (steer_flips / duration_sec) if duration_sec > 1e-6 else 0.0
-    eff_run_ratio = (effective_run_samples / float(nav_samples)) if nav_samples > 0 else 0.0
-    mean_col_sec = (sum(collection_times) / len(collection_times)) if collection_times else None
+    eff_run_ratio = (effective_run_samples / float(valid_windows)) if valid_windows else None
+    mean_col_sec = (last_collect_ts - ts_list[0]) / completed if completed else None
 
     return {
         'schema_version': 'live_trace_analysis_v1',
         'total_samples': total,
+        'mode': records[0].get('mode', 'unknown') if total else 'unknown',
+        'valid_displacement_samples': valid_windows,
         'duration_sec': round(duration_sec, 3),
         'mean_abs_heading_err_deg': round(mean_err, 3),
         'p95_abs_heading_err_deg': round(p95_err, 3),
         'steer_sign_flips': int(steer_flips),
         'steer_flip_rate_hz': round(flip_rate_hz, 4),
         'navigating_samples': int(nav_samples),
-        'effective_run_ratio': round(eff_run_ratio, 4),
+        'effective_run_ratio': round(eff_run_ratio, 4) if valid_windows else None,
         'stuck_recovery_events': int(stuck_events),
         'recovery_stage_counts': stage_counts,
-        'collections_completed': len(collection_times),
+        'collections_completed': completed,
         'mean_collection_time_sec': round(mean_col_sec, 3) if mean_col_sec is not None else None,
     }
 

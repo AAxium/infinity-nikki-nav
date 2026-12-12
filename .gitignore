@@ -62,3 +62,8 @@ maps/raw/
 *.mkv
 *.flv
 *.mov
+
+# 本地运动轨迹
+/cache/live_traces/
+/cache/nav_runtime_telemetry.json
+/cache/onnxruntime/
