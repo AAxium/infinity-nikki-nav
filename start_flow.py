@@ -1,0 +1,215 @@
+"""画面驱动的追寻与心愿流程。默认不连接游戏，实机输入必须显式选择。"""
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+import cv2
+
+from core.contracts import ControlCommand
+from core.input_ctrl import (
+    GameWindowLocator,
+    SafeInputExecutor,
+    Win32BitBltCapture,
+    Win32KeyboardDriver,
+    Win32MouseDriver,
+    enable_dpi_awareness,
+)
+from core.safety import SafetyGuard
+from tasks.daily_plan import describe_plan, plan_daily
+from tasks.visual_flow import (
+    DIRECTIONS,
+    compile_steps,
+    daily_steps,
+    execute,
+    image,
+    load_profile,
+    read_daily,
+)
+
+
+class Replay:
+    def __init__(self, directory):
+        self.frames = iter(sorted(directory.glob('*.png')))
+        self.tick = 0
+        self.sent = []
+
+    def frame(self):
+        path = next(self.frames, None)
+        if path is None:
+            raise ValueError('回放帧不足，不能确认完成')
+        self.tick += 1
+        return image(path)
+
+    def now(self):
+        return self.tick / 20
+
+    def send(self, step):
+        self.sent.append(step)
+
+    def pause(self):
+        pass
+
+    def release(self):
+        pass
+
+
+class Live:
+    now = staticmethod(time.monotonic)
+
+    def __init__(self, capture, guard):
+        self.capture = capture
+        self.guard = guard
+        self.executor = SafeInputExecutor(
+            guard, Win32KeyboardDriver(register_atexit=False), Win32MouseDriver()
+        )
+        self.window = capture.locator.locate()
+        self.last_frame = 0
+
+    def check(self):
+        current = self.capture.locator.locate()
+        same = (current.hwnd, current.pid, current.client_rect) == (
+            self.window.hwnd,
+            self.window.pid,
+            self.window.client_rect,
+        )
+        ok, reason = self.executor.enforce_guard(same and current.is_foreground)
+        if not ok:
+            raise RuntimeError(f'窗口变化、失焦或急停：{reason}')
+
+    def frame(self):
+        self.check()
+        packet = self.capture.capture()
+        self.check()
+        if packet.client_rect != self.window.client_rect or not packet.is_foreground:
+            raise RuntimeError('截屏窗口不一致')
+        self.last_frame = packet.timestamp_monotonic
+        return packet.norm_bgr
+
+    def send(self, step):
+        self.check()
+        if self.now() - self.last_frame > 0.2:
+            raise RuntimeError('画面已过期')
+        action = step['action']
+        if action == 'click':
+            mouse = self.executor.mouse
+            x, y = mouse.norm_to_screen(*step['point'], self.window.client_rect)
+            mouse.move_absolute_screen(x, y)
+            self.check()
+            if self.now() - self.last_frame > 0.2:
+                raise RuntimeError('点击前画面已过期')
+            try:
+                mouse.mouse_down()
+                self.guard.estop_event.wait(0.03)
+            finally:
+                mouse.mouse_up()
+        else:
+            cmd = ControlCommand(
+                move_vec=DIRECTIONS[step.get('direction', '')],
+                jump=action == 'jump',
+                interact_key=step['key'] if action in ('ability', 'glide', 'key') else None,
+            )
+            ok, reason = self.executor.execute_command(cmd, is_foreground=True)
+            if not ok:
+                raise RuntimeError(reason)
+
+    def pause(self):
+        self.guard.estop_event.wait(0.035)
+        self.check()
+
+    def release(self):
+        self.executor.keyboard.release_all()
+
+
+def run(config, markers, device, log=print):
+    if ('daily' in config) == ('route' in config):
+        raise ValueError('请只指定日常或路线一种流程')
+    if 'daily' in config:
+        data = read_daily(config['daily'], markers, device.frame())
+        device.pause()
+        if data != read_daily(config['daily'], markers, device.frame()):
+            raise ValueError('两帧心愿数据不一致')
+        log(describe_plan(plan_daily(data)))
+        raw = daily_steps(data, config['recipes'])
+    else:
+        raw = config['route']
+        if not isinstance(raw, list) or not raw:
+            raise ValueError('空路线')
+    steps = compile_steps(raw, markers, config.get('bindings', {}))
+    execute(steps, markers, device, log)
+    log(f'已核对 {len(steps)} 步画面结果')
+
+
+def record(directory, capture, guard, seconds):
+    """只读采集，不创建输入驱动。每次写入新目录，不与旧回放混合。"""
+    directory.mkdir(parents=True, exist_ok=False)
+    start = time.monotonic()
+    count = 0
+    while not guard.is_stopped and time.monotonic() - start < seconds:
+        tick = time.monotonic()
+        frame = capture.capture().norm_bgr
+        with (directory / f'{count:05d}.png').open('xb') as out:
+            out.write(cv2.imencode('.png', frame)[1].tobytes())
+        count += 1
+        guard.estop_event.wait(max(0, 0.05 - (time.monotonic() - tick)))
+    return count
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('profile', type=Path, nargs='?', help='本地校准 JSON')
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--record', type=Path, help='只读录制到新目录，目标 20 帧/秒')
+    parser.add_argument('--seconds', type=int, default=10, help='录制秒数，1 到 30')
+    mode.add_argument('--capture', type=Path, help='仅保存一张前台游戏截图')
+    mode.add_argument('--scan', type=Path, help='从截图识别六项心愿，输出可导入的 JSON')
+    mode.add_argument('--replay', type=Path, help='仅回放按文件名排序的 PNG')
+    mode.add_argument('--live', action='store_true', help='执行已校准的追寻路线，会输入键鼠')
+    mode.add_argument('--live-daily', action='store_true', help='执行心愿，可能扫荡一次和兑换闪亮泡泡')
+    args = parser.parse_args(argv)
+    try:
+        if args.record and not 1 <= args.seconds <= 30:
+            parser.error('录制时间应为 1 到 30 秒')
+        if not args.capture and not args.record:
+            if not args.profile:
+                parser.error('缺少配置文件')
+            config, markers = load_profile(args.profile)
+            if args.scan:
+                data = read_daily(config['daily'], markers, image(args.scan))
+                print(json.dumps(data, ensure_ascii=False, indent=2))
+                return 0
+            if args.replay:
+                print('离线回放，不发送输入')
+                run(config, markers, Replay(args.replay))
+                return 0
+            if config.get('simulation') or args.live_daily != ('daily' in config):
+                raise ValueError('模拟配置或实机模式与配置不符')
+        if sys.platform != 'win32':
+            raise RuntimeError('前台截图和实机操作仅支持 Windows')
+        enable_dpi_awareness()
+        print('请在 5 秒内切到游戏并保持前台，F12 或 End 停止。', flush=True)
+        with (
+            SafetyGuard() as guard,
+            Win32BitBltCapture(GameWindowLocator(), require_foreground=True) as capture,
+        ):
+            if guard.estop_event.wait(5):
+                raise RuntimeError('已急停')
+            if args.record:
+                count = record(args.record, capture, guard, args.seconds)
+                print(f'已保存 {count} 帧')
+            elif args.capture:
+                frame = capture.capture().norm_bgr
+                with args.capture.open('xb') as out:
+                    out.write(cv2.imencode('.png', frame)[1].tobytes())
+            else:
+                run(config, markers, Live(capture, guard))
+        return 0
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, cv2.error, AttributeError) as exc:
+        print(f'流程停止：{exc}', file=sys.stderr)
+        return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

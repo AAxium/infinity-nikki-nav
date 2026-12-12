@@ -141,6 +141,18 @@ class DesktopTest(unittest.TestCase):
         self.assertFalse(any(daily.type(item) == 'image' for item in daily.find_all()))
         self.assertLessEqual(daily.form.winfo_x() + daily.form.winfo_width(), daily.winfo_width())
         self.assertGreater(daily.report.winfo_height(), 1)
+        from examples.build_flows import make
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / 'demo'
+            make(folder, daily=True)
+            with patch('tkinter.filedialog.askopenfilename', side_effect=[
+                str(folder / 'profile.json'), str(folder / 'frames/000.png')
+            ]):
+                button(daily, '读截图').invoke()
+            self.assertIn('预计 30 秒', daily.result.get())
+            self.assertEqual(daily.read()['energy'], 87)
+
         button(daily, '载入示例').invoke()
         button(daily, '计算满奖方案').invoke()
         self.assertIn('预计 30 秒', daily.result.get())

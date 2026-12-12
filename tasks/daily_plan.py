@@ -93,6 +93,8 @@ def plan_daily(data):
                 steps.append(f'兑换闪亮泡泡 × {exchange} 份')
             candidates.append(dict(
                 steps=steps, score=plan['score'],
+                sweep_name=sweep['name'] if sweep else None,
+                task_names=[name for name in plan['actions'] if name is not None],
                 energy_credit=credit(available if None in plan['actions'] else reserve),
                 seconds_estimate=plan['seconds_estimate'] + (sweep['seconds'] if sweep else 0),
                 sweep_reserve=reserve, exchange_units=exchange,

@@ -84,10 +84,11 @@ class DailyPanel(Poster):
         for label, command in [
             ('计算满奖方案', self.calculate),
             ('导入', self.load),
+            ('读截图', self.scan),
             ('另存为', self.save),
             ('载入示例', lambda: self.load(EXAMPLE)),
         ]:
-            ttk.Button(buttons, text=label, width=-9, command=command).pack(side='left', padx=(0, 6))
+            ttk.Button(buttons, text=label, width=-7, command=command).pack(side='left', padx=(0, 6))
         self.report = Readout(self.form, self.result, DEEP)
         self.report.grid(row=4, column=0, sticky='nsew')
         self.invalidate()
@@ -132,6 +133,30 @@ class DailyPanel(Poster):
         except ValueError as exc:
             self.result.set(str(exc))
 
+    def scan(self):
+        import cv2
+
+        from tasks.visual_flow import image, load_profile, read_daily
+
+        profile = filedialog.askopenfilename(
+            parent=self, title='选择心愿标定配置', filetypes=[('配置', '*.json')]
+        )
+        if not profile:
+            return
+        screenshot = filedialog.askopenfilename(
+            parent=self, title='选择当天心愿截图', filetypes=[('截图', '*.png')]
+        )
+        if not screenshot:
+            return
+        try:
+            config, markers = load_profile(profile)
+            data = read_daily(config['daily'], markers, image(screenshot))
+        except (OSError, KeyError, TypeError, AttributeError, ValueError, cv2.error) as exc:
+            self.result.set(f'截图识别失败，已保留原表格　{exc}')
+            return
+        self.populate(data)
+        self.calculate()
+
     def load(self, path=None):
         path = path or filedialog.askopenfilename(parent=self, filetypes=[('心愿文件', '*.json')])
         if not path:
@@ -142,12 +167,15 @@ class DailyPanel(Poster):
         except (OSError, ValueError) as exc:
             self.result.set(f'导入失败　{exc}')
             return
+        self.populate(data)
+        self.result.set('已载入模拟数据，请点击计算。' if path == EXAMPLE else '已导入，请核对后计算。')
+
+    def populate(self, data):
         for key, var in self.totals.items():
             var.set(data[key])
         for row, wish in zip(self.rows, data['wishes']):
             for key, var in row.items():
                 var.set(KINDS[wish[key]] if key == 'kind' else wish.get(key, ''))
-        self.result.set('已载入模拟数据，请点击计算。' if path == EXAMPLE else '已导入，请核对后计算。')
 
     def save(self):
         try:
