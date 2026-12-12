@@ -6,14 +6,14 @@ from math import pi, sin
 from time import perf_counter
 from tkinter import ttk
 
-from console.tide import BLUE, ICE, INK, MUTED, PAPER, PINK, SKY, Tide
+from console.tide import BERRY, BLUSH, INK, MUTED, PAPER, PETAL, ROSE, Tide
 
 FONT = 'Microsoft YaHei UI' if sys.platform == 'win32' else 'Noto Sans CJK SC'
 LATIN = 'Arial' if sys.platform == 'win32' else 'DejaVu Sans'
-DEEP = '#1651ad'
-OFF = '#deeaf3'
-START = '#1452ee'
-STOP = '#cb316c'
+DEEP = '#982757'
+OFF = '#f4e6ec'
+START = BERRY
+STOP = '#8e1840'
 
 
 def theme(root):
@@ -26,7 +26,7 @@ def theme(root):
     style.configure('TLabel', background=PAPER)
     style.configure(
         'TButton',
-        background=ICE,
+        background=BLUSH,
         foreground=DEEP,
         padding=(10, 7),
         borderwidth=0,
@@ -35,31 +35,31 @@ def theme(root):
     )
     style.map(
         'TButton',
-        background=[('disabled', OFF), ('pressed', '#a5dfff'), ('active', '#d1efff')],
+        background=[('disabled', OFF), ('pressed', '#ffbdd6'), ('active', '#ffdeed')],
         foreground=[('disabled', MUTED)],
     )
-    for style_name, color, size in [('Action', START, 21), ('Cancel', STOP, 16), ('Primary', BLUE, 14)]:
+    for style_name, color, size in [('Action', START, 21), ('Cancel', STOP, 16), ('Primary', BERRY, 14)]:
         name = style_name + '.TButton'
         style.configure(name, background=color, foreground=PAPER, font=(FONT, -size, 'bold'))
         style.map(name, background=[('disabled', OFF), ('pressed', INK), ('active', color)])
     style.configure('Guide.TButton', foreground=DEEP, background=PAPER, padding=0)
     style.map(
-        'Guide.TButton', foreground=[('disabled', MUTED), ('active', BLUE)], background=[('active', PAPER)]
+        'Guide.TButton', foreground=[('disabled', MUTED), ('active', BERRY)], background=[('active', PAPER)]
     )
     for name in ('TEntry', 'TCombobox'):
         style.configure(
             name,
             padding=4,
-            fieldbackground=ICE,
+            fieldbackground=BLUSH,
             arrowcolor=DEEP,
-            bordercolor=ICE,
-            lightcolor=ICE,
-            darkcolor=ICE,
-            insertcolor=BLUE,
+            bordercolor=BLUSH,
+            lightcolor=BLUSH,
+            darkcolor=BLUSH,
+            insertcolor=BERRY,
         )
-        style.map(name, bordercolor=[('focus', SKY)], fieldbackground=[('readonly', '#e3f4ff')])
-    style.configure('TCheckbutton', background=PAPER, font=(FONT, -14), indicatorcolor=ICE)
-    style.map('TCheckbutton', indicatorcolor=[('selected', BLUE)], background=[('active', PAPER)])
+        style.map(name, bordercolor=[('focus', PETAL)], fieldbackground=[('readonly', '#ffe4ef')])
+    style.configure('TCheckbutton', background=PAPER, font=(FONT, -14), indicatorcolor=BLUSH)
+    style.map('TCheckbutton', indicatorcolor=[('selected', BERRY)], background=[('active', PAPER)])
     root.option_add('*Font', (FONT, -14))
     root.option_add('*TCombobox*Listbox.font', (FONT, -14))
 
@@ -67,7 +67,7 @@ def theme(root):
 class Readout(ttk.Frame):
     """显示可选择、复制的运行消息，内容溢出时显示滚动条。"""
 
-    def __init__(self, parent, variable, color=INK, background=ICE):
+    def __init__(self, parent, variable, color=INK, background=BLUSH):
         super().__init__(parent)
         self.box = tk.Text(
             self,
@@ -287,24 +287,24 @@ class OceanPage(tk.Canvas):
             tag = f'tab{i}'
             tx = x + i * 135
             active = i == self.page
-            color = BLUE if active else MUTED
+            color = BERRY if active else MUTED
             if self.tabs.tab(i, 'state') == 'disabled':
-                color = '#9cb0c4'
+                color = '#b79baa'
             self.poly('', tx - 12, 23, tx + 112, 23, tx + 112, 80, tx - 12, 80, tag=tag)
             self.text(tx + 10, 51, title, 18, color, active, tag=tag)
             if not active:
-                self.line('#96e6ff', tx + 12, 71, tx + 82, 71, width=2, tag=(tag, tag + '-hover'))
+                self.line('#ffc2da', tx + 12, 71, tx + 82, 71, width=2, tag=(tag, tag + '-hover'))
                 self.itemconfigure(tag + '-hover', state='hidden')
                 self.hot(tag, lambda n=i: self.switch(n))
         u = x + 135 * self.page
-        self.line(BLUE, u + 2, 74, u + 30, 69, u + 83, 71, width=3, tag='ink')
-        self.star(u + 91, 70, 6, PINK, tag='ink')
+        self.line(BERRY, u + 2, 74, u + 30, 69, u + 83, 71, width=3, tag='ink')
+        self.star(u + 91, 70, 6, ROSE, tag='ink')
         tx = w - 98
         self.poly(PAPER, tx - 10, 29, w - 10, 29, w - 10, 76, tx - 10, 76, tag='toggle')
         for i, height in enumerate((4, 8, 12, 6, 3)):
             d = height if self.animated else 1
             self.line(
-                BLUE if self.animated else MUTED,
+                BERRY if self.animated else MUTED,
                 tx + i * 4,
                 51 - d,
                 tx + i * 4,
@@ -414,8 +414,8 @@ class Navigation(OceanPage):
             # 文字跟随白浪变色，跨过中间选项时也保持对比度。
             for i in range(len(self.modes)):
                 delta = i - index - distance
-                self.itemconfigure(f'title{i}', fill=BLUE if -0.37 < delta < 0.46 else PAPER)
-                self.itemconfigure(f'caption{i}', fill=DEEP if -0.69 < delta < 0.18 else '#d2fcff')
+                self.itemconfigure(f'title{i}', fill=BERRY if -0.37 < delta < 0.46 else INK)
+                self.itemconfigure(f'caption{i}', fill=DEEP if -0.69 < delta < 0.18 else INK)
             angle = self.angles[index] + (bearing - self.angles[index]) * (1 - t) ** 3 * (1 - 3.5 * t)
             self.selection = (index + distance, angle)
             self.water.rotate(angle)
@@ -439,7 +439,7 @@ class Navigation(OceanPage):
         u, v = left - 44 * active, top + 115 * active
         tag = ('menu', 'selection')
         self.poly(
-            '#65edff',
+            '#ffbdce',
             u - 102,
             v - 14,
             u + 60,
@@ -474,16 +474,16 @@ class Navigation(OceanPage):
             tag=tag,
             smooth=True,
         )
-        self.line(PINK, u - 48, v + 49, u + 74, v + 45, u + 189, v - 1, width=4, smooth=True, tag=tag)
-        self.star(u - 39, v + 49, 9, PINK, tag=tag)
-        self.star(u + 266, v - 95, 11, PINK, tag=tag)
-        self.star(u + 286, v - 109, 5, BLUE, tag=tag)
+        self.line(ROSE, u - 48, v + 49, u + 74, v + 45, u + 189, v - 1, width=4, smooth=True, tag=tag)
+        self.star(u - 39, v + 49, 9, ROSE, tag=tag)
+        self.star(u + 266, v - 95, 11, ROSE, tag=tag)
+        self.star(u + 286, v - 109, 5, BERRY, tag=tag)
         for i, title in enumerate(self.modes):
             selected = i == active
             tx = left - 44 * i
             ty = top + 115 * i
             tag = ('menu', f'row{i}', f'mode{i}')
-            color = BLUE if selected else PAPER
+            color = BERRY if selected else INK
             # 空白处仍可点击，标签的点击范围不依赖字形。
             self.poly('', tx - 57, ty - 37, tx + 230, ty - 97, tx + 230, ty - 6, tx - 57, ty + 53, tag=tag)
             self.text(
@@ -503,7 +503,7 @@ class Navigation(OceanPage):
                 ty + 33 if selected else ty + 28,
                 self.names[i],
                 13,
-                DEEP if selected else '#d2fcff',
+                DEEP if selected else INK,
                 latin=True,
                 angle=12,
                 italic=True,
@@ -511,7 +511,7 @@ class Navigation(OceanPage):
             )
             if not selected and not self.running:
                 pointer = f'mode{i}-hover'
-                self.star(tx - 60, ty + 21, 8, '#ffcee0', tag=('menu', pointer))
+                self.star(tx - 60, ty + 21, 8, '#ffeab2', tag=('menu', pointer))
                 self.itemconfigure(pointer, state='hidden')
             self.hot(f'mode{i}', lambda n=i: self.choose(n))
 
@@ -523,20 +523,20 @@ class Navigation(OceanPage):
             y + 144,
             f'0{active + 1}   /   {self.names[active]}',
             15,
-            BLUE,
+            BERRY,
             latin=True,
             italic=True,
             tag='headline',
         )
         self.text(x, y + 194, self.modes[active], 40, INK, tag='headline')
-        self.star(x + 181, y + 180, 11, PINK, tag='headline')
-        self.star(x + 196, y + 169, 5, SKY, tag='headline')
+        self.star(x + 181, y + 180, 11, ROSE, tag='headline')
+        self.star(x + 196, y + 169, 5, PETAL, tag='headline')
         self.ring(
             x + 370,
             y + 196,
             4,
-            SKY if not self.running else PINK,
-            fill=SKY if not self.running else PINK,
+            PETAL if not self.running else ROSE,
+            fill=PETAL if not self.running else ROSE,
             tag='headline',
         )
         self.text(
@@ -556,10 +556,10 @@ class Navigation(OceanPage):
         self.place_control(self.readout, x, y + 227, 450, 72)
         self.text(x, y + 333, '采集目标', 19)
         self.text(x + 450, y + 333, '多目标用英文逗号分隔', 13, MUTED, False, anchor='e')
-        self.poly(ICE, x, y + 358, x + 450, y + 358, x + 450, y + 416, x, y + 416)
-        self.line('#73d9fa', x, y + 416, x + 450, y + 416, width=2)
-        self.ring(x + 27, y + 388, 9, BLUE, 2)
-        self.star(x + 27, y + 388, 6, BLUE)
+        self.poly(BLUSH, x, y + 358, x + 450, y + 358, x + 450, y + 416, x, y + 416)
+        self.line('#ff95bf', x, y + 416, x + 450, y + 416, width=2)
+        self.ring(x + 27, y + 388, 9, BERRY, 2)
+        self.star(x + 27, y + 388, 6, BERRY)
         self.goal.configure(font=(LATIN, -round(18 * self.s), 'bold'))
         self.place_control(self.goal, x + 44, y + 362, 398, 50)
         self.place_control(self.trace_box, x, y + 433, 190, 36)
@@ -581,12 +581,12 @@ class Navigation(OceanPage):
         )
         self.hot('launch', self.start.invoke)
         self.place_control(self.cancel, x + 309, y + 511, 141, 60)
-        self.line('#cfe7f8', x, y + 611, x + 450, y + 611)
+        self.line('#f4dbe5', x, y + 611, x + 450, y + 611)
         self.place_control(self.guide, x + 28, y + 624, 169, 38)
         self.poly('', x - 4, y + 620, x + 220, y + 620, x + 220, y + 669, x - 4, y + 669, tag='manual')
         self.hot('manual', self.guide.invoke)
         self.line(
-            BLUE,
+            BERRY,
             x + 1,
             y + 636,
             x + 8,
@@ -608,7 +608,7 @@ class Navigation(OceanPage):
             width=1.5,
             tag='manual',
         )
-        self.line(BLUE, x + 8, y + 632, x + 8, y + 649, tag='manual')
-        self.line(BLUE, x + 16, y + 636, x + 16, y + 653, tag='manual')
-        self.line(BLUE, x + 202, y + 648, x + 213, y + 637, x + 204, y + 637, width=1.5, tag='manual')
-        self.line(BLUE, x + 213, y + 637, x + 213, y + 646, width=1.5, tag='manual')
+        self.line(BERRY, x + 8, y + 632, x + 8, y + 649, tag='manual')
+        self.line(BERRY, x + 16, y + 636, x + 16, y + 653, tag='manual')
+        self.line(BERRY, x + 202, y + 648, x + 213, y + 637, x + 204, y + 637, width=1.5, tag='manual')
+        self.line(BERRY, x + 213, y + 637, x + 213, y + 646, width=1.5, tag='manual')

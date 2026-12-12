@@ -4,13 +4,14 @@ import math
 from random import Random
 from time import perf_counter
 
-INK = '#102d68'
-BLUE = '#124eed'
-SKY = '#17ccf6'
-PINK = '#ff709f'
+INK = '#3c213b'
+GOLD = '#f5cd8c'
+BERRY = '#c62b69'
+PETAL = '#ff84b1'
+ROSE = '#ef508b'
 PAPER = '#ffffff'
-MUTED = '#4e7092'
-ICE = '#edf8ff'
+MUTED = '#74546a'
+BLUSH = '#fff0f6'
 
 
 def blend(a, b, t):
@@ -39,7 +40,7 @@ class Tide:
     def paint(self, width):
         v, h, edge = self.view, self.height, self.edge
         # 倾斜光带形成水下的深浅渐变，窄窗口沿用相同的折射方向。
-        colors = ('#68f4fb', '#00baf3', '#067ffa', '#1554ed', '#142baf')
+        colors = ('#fff0f5', '#ffbdd1', '#ff90b8', '#fa6ea1', '#d14478')
         depth = h + 0.39 * edge
         for i in range(220):
             y = -0.39 * edge + depth * i / 220
@@ -60,14 +61,14 @@ class Tide:
                 t = i / 18
                 x = (u - t * reach * 1.6) * edge
                 y = t * reach * h
-                c = blend('#80f7ff', '#1ac9fc', t)
+                c = blend('#fff2ed', '#ffafca', t)
                 v.poly(c, x, y, x + span * edge * (1 - t), y, (u - 1.6 * reach) * edge, reach * h)
         for _ in range(77):
             x = rng.uniform(-65, 1.25 * edge)
             y = rng.uniform(-8, 33)
             length = rng.uniform(9, 99)
             v.poly(
-                rng.choice(('#67eaff', '#b7fcff', '#40dafa')),
+                rng.choice(('#ffdee5', '#fff9f3', '#ffc4da')),
                 x,
                 y,
                 x + length * 0.4,
@@ -79,9 +80,9 @@ class Tide:
             )
         # 近处暗涌和远处波纹。
         v.poly(
-            '#123fe1', 0, h * 0.78, edge * 0.37, h * 0.88, edge * 0.91, h * 0.64, edge, h, 0, h, smooth=True
+            '#ce3673', 0, h * 0.78, edge * 0.37, h * 0.88, edge * 0.91, h * 0.64, edge, h, 0, h, smooth=True
         )
-        for c, dy in [('#0a67f6', -15), ('#0a4eee', -5), ('#1236c3', 20)]:
+        for c, dy in [('#e9498c', -15), ('#d7377c', -5), ('#b82768', 20)]:
             v.poly(
                 c,
                 -100,
@@ -98,7 +99,7 @@ class Tide:
             )
         for i in range(3):
             v.line(
-                '#448bff',
+                '#ff7eb4',
                 -5,
                 h - 122 + 13 * i,
                 edge * 0.29,
@@ -109,10 +110,10 @@ class Tide:
             )
         # 海岸线由宽窄变化的五条弧线组成，曲率按页面宽度变化。
         for color, offset, amplitude, phase in [
-            ('#158df9', -43, 31, 2.3),
-            ('#55dcff', -32, 18, 2),
-            ('#bdf7ff', -19, 23, 3.8),
-            ('#e3fcff', -5, 15, 3),
+            ('#fa72a2', -43, 31, 2.3),
+            ('#ffa6c3', -32, 18, 2),
+            ('#ffdae7', -19, 23, 3.8),
+            ('#fff0f5', -5, 15, 3),
             (PAPER, 6, 12, 0),
         ]:
             path = []
@@ -126,10 +127,10 @@ class Tide:
             for n in range(81):
                 t = n / 80
                 path.extend([self.shore(t) - 42 + i * 44 + 19 * math.sin(t * 9 + i), h * t])
-            item = v.line(('#ffffff', '#8de6fe')[i], *path)
+            item = v.line(('#ffffff', '#ffb7ce')[i], *path)
             self.rollers.append((item, i, 0))
         # 右下角浅水纹。
-        for index, color in enumerate(('#eefaff', '#d4f5ff', '#a8eaff')):
+        for index, color in enumerate(('#fff1f6', '#ffdfeb', '#ffc2d9')):
             offset = 25 * index
             v.poly(
                 color,
@@ -151,12 +152,12 @@ class Tide:
     def brand(self):
         v = self.view
         x, y = 55, 69
-        v.ring(x, y, 18, 'white', 1.5)
-        v.poly('white', x - 20, y + 21, x - 6, y - 5, x + 20, y - 21, x + 5, y + 6)
-        v.poly(BLUE, x - 12, y + 13, x - 2, y - 1, x + 3, y + 2)
-        v.star(x + 18, y + 14, 8, '#ffbddb')
-        v.text(88, 60, '星海导航', 23, 'white')
-        v.text(89, 84, 'I N F I N I T Y   N I K K I', 10, 'white', latin=True)
+        v.ring(x, y, 18, INK, 1.5)
+        v.poly(INK, x - 20, y + 21, x - 6, y - 5, x + 20, y - 21, x + 5, y + 6)
+        v.poly(PAPER, x - 12, y + 13, x - 2, y - 1, x + 3, y + 2)
+        v.star(x + 18, y + 14, 8, '#ffe8a7')
+        v.text(88, 60, '星海导航', 23, INK)
+        v.text(89, 84, 'I N F I N I T Y   N I K K I', 10, INK, latin=True)
 
     def bubbles(self, rng):
         v, h = self.view, self.height
@@ -179,11 +180,11 @@ class Tide:
             if i % 7 == 0:
                 v.star(x, y, max(4, r), PAPER, tag=tag)
             elif r < 4:
-                v.ring(x, y, r, '#baf7ff', fill='#baf7ff', tag=tag)
+                v.ring(x, y, r, '#ffe8ee', fill='#ffe8ee', tag=tag)
             else:
-                v.ring(x, y, r, '#8ce7ff', tag=tag)
+                v.ring(x, y, r, '#ffdfef', tag=tag)
                 v.arc(x, y, r - 1, 85, 64, 'white', 1.6, tag=tag)
-                v.arc(x, y, r - 1, 260, 38, '#bcfbff', 1, tag=tag)
+                v.arc(x, y, r - 1, 260, 38, '#fff0f6', 1, tag=tag)
             self.particles.append((tag, rng.uniform(0.35, 1.1), rng.random() * 6, 0, 0))
         # 高光掠过水面时呈现的几个较大气泡。
         for i, (u, t, r) in enumerate(
@@ -193,21 +194,21 @@ class Tide:
             if v.page and i == 0:
                 x -= 32
             tag = f'pearl{i}'
-            v.ring(x, y, r, '#93ecff', 1.2, tag=tag)
+            v.ring(x, y, r, '#ffe7f0', 1.2, tag=tag)
             v.arc(x, y, r - 3, 86, 62, PAPER, 2.7, tag=tag)
-            v.arc(x, y, r - 2, 245, 71, '#75dfff', 1.9, tag=tag)
+            v.arc(x, y, r - 2, 245, 71, '#ffbdd9', 1.9, tag=tag)
             v.ring(x - r * 0.66, y - r * 0.24, 1.8, PAPER, fill=PAPER, tag=tag)
             v.star(x + r * 0.78, y - r * 0.68, r * 0.34, PAPER, tag=tag)
             self.particles.append((tag, 0.63, i * 1.9, 0, 0))
 
     def compass(self, x, y):
         v = self.view
-        v.ring(x, y, 58, '#73cfff')
-        v.ring(x, y, 51, '#3aa5ff')
+        v.ring(x, y, 58, '#ffe6ee')
+        v.ring(x, y, 51, '#ff9fc6')
         for i in range(36):
-            v.arc(x, y, 55, i * 10, 1.35, '#bcf5ff', 2)
+            v.arc(x, y, 55, i * 10, 1.35, '#ffe6ef', 2)
         v.line(
-            '#72e9ff',
+            '#ffc6dd',
             x - 95,
             y + 50,
             x - 115,
@@ -225,11 +226,11 @@ class Tide:
         v.star(x - 66, y + 18, 6, PAPER)
         v.star(x + 75, y - 26, 5, PAPER)
         self.needle_center = (x, y)
-        self.needles = [v.poly(PAPER if i % 2 == 0 else '#59daff', 0, 0, 1, 0, 1, 1) for i in range(8)]
-        v.itemconfigure(self.needles[0], fill=PINK)
-        v.itemconfigure(self.needles[1], fill='#ffb2ca')
-        v.ring(x, y, 11, PAPER, 3, fill=BLUE)
-        v.ring(x, y, 4, '#abf8ff', fill='#abf8ff')
+        self.needles = [v.poly(PAPER if i % 2 == 0 else '#ffbdd5', 0, 0, 1, 0, 1, 1) for i in range(8)]
+        v.itemconfigure(self.needles[0], fill=GOLD)
+        v.itemconfigure(self.needles[1], fill='#fff3ca')
+        v.ring(x, y, 11, PAPER, 3, fill=BERRY)
+        v.ring(x, y, 4, '#fff0bc', fill='#fff0bc')
 
     def rotate(self, degrees):
         x, y = self.needle_center

@@ -6,7 +6,7 @@ from pathlib import Path
 from time import perf_counter
 from tkinter import filedialog, font, ttk
 
-from console.tide import BLUE, MUTED, PAPER, PINK
+from console.tide import BERRY, INK, MUTED, PAPER, ROSE
 from console.visual import DEEP, FONT, OceanPage, Readout
 from tasks.daily_plan import KINDS, TARGET, describe_plan, plan_daily, validate_daily
 
@@ -110,21 +110,21 @@ class DailyPanel(OceanPage):
         style.configure('TLabel', font=(FONT, -size))
         self.report.box.configure(font=(FONT, -size))
         self.text(x + 407, y + 122, '心愿规划', 32, tag='headline')
-        self.text(x + 558, y + 130, 'DAILY   WISHES', 15, BLUE, latin=True, italic=True, tag='headline')
-        self.star(x + 542, y + 104, 8, PINK, tag='headline')
+        self.text(x + 558, y + 130, 'DAILY   WISHES', 15, BERRY, latin=True, italic=True, tag='headline')
+        self.star(x + 542, y + 104, 8, ROSE, tag='headline')
         self.place_control(self.form, x + 407, y + 171, 687, 515)
         cx, cy = x * 0.6 + 153, y + 335
-        self.ring(cx, cy, 116, '#64ccff', 2, tag='dial')
-        self.ring(cx, cy, 103, '#57bcff', 1, tag='dial')
+        self.ring(cx, cy, 116, '#ffc7db', 2, tag='dial')
+        self.ring(cx, cy, 103, '#ffaccc', 1, tag='dial')
         for i in range(36):
             self.arc(cx, cy, 110, 10 * i, 1.3, PAPER, 2, tag='dial')
         self.dial = self.arc(cx, cy, 116, 90, 0, PAPER, 7, tag='dial')
-        self.star(cx, cy - 116, 12, '#ffb2ce', tag='dial')
-        self.text(cx, cy - 56, '当前积分', 15, PAPER, tag='dial', anchor='center')
+        self.star(cx, cy - 116, 12, '#ffe096', tag='dial')
+        self.text(cx, cy - 56, '当前积分', 15, INK, tag='dial', anchor='center')
         self.score_label = self.text(
-            cx, cy - 2, '0', 55, PAPER, latin=True, italic=True, tag='dial', anchor='center'
+            cx, cy - 2, '0', 55, INK, latin=True, italic=True, tag='dial', anchor='center'
         )
-        self.text(cx, cy + 52, f'目标   /   {TARGET}', 15, PAPER, tag='dial', anchor='center')
+        self.text(cx, cy + 52, f'目标   /   {TARGET}', 15, INK, tag='dial', anchor='center')
         self.score_changed(enter=True)
         self.text(36, self.water.height - 44, 'Ctrl + Tab   切页', 14, PAPER)
 
