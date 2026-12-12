@@ -5,7 +5,7 @@
   - 平均航向误差（mean_abs_heading_err_deg / p95_abs_heading_err_deg）
   - 转向符号翻转次数与翻转频率（steer_sign_flips / steer_flip_rate_hz，画龙/振荡指标）
   - 有效奔跑占比（effective_run_ratio：NAVIGATING 中持续前进且 2s 位移达标占比）
-  - 卡死脱困次数与各级别触发计数（stuck_recovery_events / recovery_stage_counts）
+  - 卡死脱困次数与各级别触发计数（stuck_recovery_events / recovery_stage_entries，recovery_stage_counts 保留帧数）
   - 采集完成数与平均单点采集耗时（collections_completed / mean_collection_time_sec）
 """
 from __future__ import annotations
@@ -33,9 +33,11 @@ def analyze_trace_records(
             'p95_abs_heading_err_deg': 0.0,
             'steer_sign_flips': 0,
             'steer_flip_rate_hz': 0.0,
+            'navigating_samples': 0,
             'effective_run_ratio': 0.0,
             'stuck_recovery_events': 0,
             'recovery_stage_counts': {},
+            'recovery_stage_entries': {},
             'collections_completed': 0,
             'mean_collection_time_sec': None,
         }
@@ -53,6 +55,8 @@ def analyze_trace_records(
     stuck_events = 0
     prev_stage = 'NONE'
     stage_counts: Dict[str, int] = {}
+    stage_entries: Dict[str, int] = {}
+    prev_segment = None
 
     collection_times: List[float] = []
     prev_collected = int(records[0].get('collections_succeeded', 0) or 0)
@@ -66,7 +70,11 @@ def analyze_trace_records(
             abs_errs.append(abs(float(err)))
 
         steer_dx = float(r.get('steer_dx', 0.0) or 0.0)
-        if abs(steer_dx) >= float(steer_deadzone_px):
+        segment = (r.get('region_id'), r.get('active_target_id'))
+        if state != 'NAVIGATING' or segment != prev_segment:
+            prev_steer_sign = 0
+        prev_segment = segment
+        if state == 'NAVIGATING' and steer_dx and abs(steer_dx) >= float(steer_deadzone_px):
             cur_sign = 1 if steer_dx > 0.0 else -1
             if prev_steer_sign != 0 and cur_sign != prev_steer_sign:
                 steer_flips += 1
@@ -82,6 +90,8 @@ def analyze_trace_records(
         stage = str(r.get('recovery_stage') or 'NONE')
         if stage != 'NONE':
             stage_counts[stage] = stage_counts.get(stage, 0) + 1
+            if stage != prev_stage:
+                stage_entries[stage] = stage_entries.get(stage, 0) + 1
             if prev_stage == 'NONE':
                 stuck_events += 1
         prev_stage = stage
@@ -117,6 +127,7 @@ def analyze_trace_records(
         'effective_run_ratio': round(eff_run_ratio, 4),
         'stuck_recovery_events': int(stuck_events),
         'recovery_stage_counts': stage_counts,
+        'recovery_stage_entries': stage_entries,
         'collections_completed': len(collection_times),
         'mean_collection_time_sec': round(mean_col_sec, 3) if mean_col_sec is not None else None,
     }

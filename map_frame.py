@@ -57,7 +57,7 @@ def load_stations():
                     if isinstance(v, (list, tuple)) and len(v) >= 2}
     except Exception:
         pass
-    from tasks.stardust_route import STATIONS
+    from tasks.star_map import STATIONS
     return {k: [float(v[0]), float(v[1])] for k, v in STATIONS.items()}
 
 

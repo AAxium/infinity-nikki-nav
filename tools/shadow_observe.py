@@ -18,7 +18,6 @@ from collections import Counter
 from datetime import datetime
 import json
 import math
-import os
 from pathlib import Path
 import sys
 import time
@@ -267,33 +266,33 @@ def _iter_offline_dir(folder: Path, limit: int = 0):
 
 def _iter_live_game(duration_s: float, interval_s: float, max_frames: int, bring_to_front: bool = False):
     """实机只读抓帧生成器（复用 capture_dataset 只读通道，绝不发键鼠）。"""
-    from tools.capture_dataset import attach_window, build_runtime, grab_once
+    from tools.capture_dataset import open_capture, grab_once
 
-    runtime = build_runtime()
-    hwnd, pid = attach_window(runtime)
-    if bring_to_front:
-        try:
-            import ctypes
-            ctypes.windll.user32.SetForegroundWindow(int(hwnd))
-            time.sleep(0.3)
-        except Exception:
-            pass
-    print(f'[Shadow Read-Only] 已挂载只读画面 hwnd={hwnd} pid={pid}（严禁发送任何键鼠输入）', flush=True)
-    manager = runtime.device_manager
-    start = time.monotonic()
-    count = 0
-    while True:
-        if duration_s > 0 and (time.monotonic() - start) >= duration_s:
-            break
-        if max_frames > 0 and count >= max_frames:
-            break
-        frame, err = grab_once(manager, retries=3, delay=0.1)
-        if frame is not None:
-            count += 1
-            yield f'live_{count:05d}.png', frame
-        else:
-            print(f'[Shadow] 抓帧跳过: {err}', flush=True)
-        time.sleep(max(0.02, interval_s))
+    with open_capture() as capture:
+        info = capture.locator.locate()
+        hwnd, pid = info.hwnd, info.pid
+        if bring_to_front:
+            try:
+                import ctypes
+                ctypes.windll.user32.SetForegroundWindow(int(hwnd))
+                time.sleep(0.3)
+            except Exception:
+                pass
+        print(f'[Shadow Read-Only] 已挂载只读画面 hwnd={hwnd} pid={pid}（严禁发送任何键鼠输入）', flush=True)
+        start = time.monotonic()
+        count = 0
+        while True:
+            if duration_s > 0 and (time.monotonic() - start) >= duration_s:
+                break
+            if max_frames > 0 and count >= max_frames:
+                break
+            frame, err = grab_once(capture, retries=3, delay=0.1)
+            if frame is not None:
+                count += 1
+                yield f'live_{count:05d}.png', frame
+            else:
+                print(f'[Shadow] 抓帧跳过: {err}', flush=True)
+            time.sleep(max(0.02, interval_s))
 
 
 def main():
@@ -323,11 +322,6 @@ def main():
 
     summary = run_shadow_on_frames(frames, out_dir=out_dir, save_vis=not args.no_vis)
     print(json.dumps(summary, ensure_ascii=False, indent=2), flush=True)
-    if not args.offline_dir:
-        # ok-script 的 DeviceManager/update_window_size 含非守护后台线程，需主动退出进程避免终端卡住
-        sys.stdout.flush()
-        sys.stderr.flush()
-        os._exit(0)
     return 0
 
 

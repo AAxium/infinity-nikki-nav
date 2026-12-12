@@ -27,10 +27,8 @@ from core.app import AppRuntimeConfig, AutonomousCollectorApp, snapshot_to_dict 
 from core.input_ctrl import SUPPORTED_INPUT_BACKENDS  # noqa: E402
 from core.task import TaskState, TaskTelemetrySnapshot  # noqa: E402
 from core.vision import (  # noqa: E402
-    MapCoordinateTransform,
     OpenWorldVideoLearner,
     VideoLearningConfig,
-    VisionPipeline,
     discover_videos_in_dir,
 )
 
@@ -211,9 +209,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 
-    dry_run = bool(args.dry_run)
+    if args.learn_only:
+        if not (args.learn_video or args.videos or args.video_dir):
+            parser.error('--learn-only 需要指定视频或视频目录')
+        if args.probe_live or args.focus_game:
+            parser.error('--learn-only 不能与实机探测或聚焦窗口同时使用')
+    dry_run = bool(args.dry_run or args.learn_only)
+    if not dry_run and sys.platform != 'win32':
+        parser.error('实机导航仅支持 Windows，请使用 --dry-run 或 --learn-only')
     probe_live = bool(args.probe_live)
-    if (dry_run or probe_live) and args.db == 'data/nav.db':
+    if (args.dry_run or probe_live) and args.db == 'data/nav.db':
         db_path = Path(':memory:')
     else:
         db_path = Path(args.db)
@@ -288,23 +293,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                     export_json_path=learned_json,
                 )
             else:
-                import cv2
-                import numpy as np
-
                 active_rid = app.active_region_id
-                active_reg = app._region_registry.get_region(active_rid)
-                map_img = None
-                if active_reg.base_map_path and Path(active_reg.base_map_path).is_file():
-                    map_img = cv2.imdecode(np.fromfile(active_reg.base_map_path, dtype=np.uint8), cv2.IMREAD_COLOR)
-                if map_img is None:
-                    map_img = np.zeros((256, 256, 3), dtype=np.uint8)
-                vision = app._vision_pipeline or VisionPipeline(
-                    region_map=map_img,
-                    transform=MapCoordinateTransform(
-                        region_id=active_rid,
-                        origin_px=(-float(active_reg.bounds.min_x), -float(active_reg.bounds.min_y)),
-                    ),
-                )
+                vision = app.learning_vision()
                 learner = OpenWorldVideoLearner(
                     resource_manager=app.resource_manager,
                     terrain_map=app._terrain_maps[active_rid],
@@ -351,6 +341,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             window_found=app.has_game_window(),
             seed_stats=app.seed_stats,
         )
+        if app.trace_file_path is not None:
+            summary['trace_file'] = str(app.trace_file_path.resolve())
+            summary['trace_truncated'] = app.trace_truncated
         print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
 

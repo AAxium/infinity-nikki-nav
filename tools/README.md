@@ -37,13 +37,13 @@ V3.1 正是要评估/替换这些检测器，拿它的输出当真值再用它�
 
 ## 与现有工具的关系
 
-项目 `work/` 下已有一批诊断脚本，本目录**不复用也不修改**它们：
+项目 `legacy/work/` 下已有一批诊断脚本，本目录**不复用也不修改**它们：
 
 | 现有 | 差异 |
 |---|---|
-| `work/grab.py` | 一次性截屏 + OCR，无循环、无哈希、无元数据 |
-| `work/observe_screen.py` | 一次性观测界面，无批量采集 |
-| `work/verify_capture.py` | 验证截屏后端可用，不是数据集采集 |
+| `legacy/work/grab.py` | 一次性截屏 + OCR，无循环、无哈希、无元数据 |
+| `legacy/work/observe_screen.py` | 一次性观测界面，无批量采集 |
+| `legacy/work/verify_capture.py` | 验证截屏后端可用，不是数据集采集 |
 
 `capture_dataset.py` 复用它们的 **OK 运行时建立方式**，但增加了：循环采集、
 暂停/继续、SHA-256、清单登记、失败明确报错。

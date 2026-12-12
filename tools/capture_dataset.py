@@ -78,76 +78,27 @@ def save_manifest(data):
     MANIFEST.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
 
 
-def build_runtime():
-    """建立 ok-script 运行时（只用于取帧，不启动任务）。"""
-    from ok import OK
-    from config import config
+def open_capture():
+    """每帧重新定位游戏窗口，只接受前台客户区的原始像素。"""
+    from core.input_ctrl import Win32BitBltCapture
 
-    settings = dict(config)
-    settings['gui'] = None
-    settings['use_gui'] = False
-    settings['mcp'] = dict(settings.get('mcp') or {})
-    settings['mcp']['enabled'] = False
-    return OK(settings)
+    if sys.platform != 'win32':
+        raise RuntimeError('实机采集需要 Windows')
+    return Win32BitBltCapture(require_foreground=True)
 
 
-def attach_window(runtime):
-    """把 DeviceManager 绑到当前游戏窗口。
+def grab_once(capture, retries=6, delay=0.3):
+    from core.input_ctrl import CaptureError
 
-    句柄每次启动都会变，所以每次重新枚举。
-    只读：不调用任何 ShowWindow / MoveWindow。
-    """
-    import psutil
-    import win32gui
-    import win32process
-
-    candidates = []
-
-    def visit(hwnd, _):
+    error = '未取到画面'
+    for attempt in range(retries):
         try:
-            if win32gui.GetClassName(hwnd) != 'UnrealWindow':
-                return
-            if '暖暖' not in win32gui.GetWindowText(hwnd):
-                return
-            pid = win32process.GetWindowThreadProcessId(hwnd)[1]
-            if psutil.Process(pid).name() == 'X6Game-Win64-Shipping.exe':
-                candidates.append((hwnd, pid))
-        except Exception:
-            pass
-
-    win32gui.EnumWindows(visit, None)
-    if not candidates:
-        raise RuntimeError(
-            '没有找到游戏窗口（需要 UnrealWindow 类 + 标题含「暖暖」+ 进程 X6Game-Win64-Shipping.exe）。'
-            '请先启动游戏并登录进大世界。')
-
-    hwnd, pid = candidates[0]
-    manager = runtime.device_manager
-    manager.hwnd_window.hwnd = hwnd
-    manager.hwnd_window.top_hwnd = hwnd
-
-    # 只读：绝不做 MoveWindow / ShowWindow
-    if not manager.hwnd_window.is_foreground():
-        log(f'  注意：游戏不在前台（hwnd={hwnd}），ForegroundBitBlt 会返回 None')
-
-    manager.do_refresh(True)
-    manager.do_start()
-    return hwnd, pid
-
-
-def grab_once(manager, retries=6, delay=0.3):
-    """取一帧；失败返回 (None, 原因)。绝不返回伪造帧。"""
-    cap = manager.capture_method
-    if cap is None:
-        return None, '截屏后端未建立'
-    for _ in range(retries):
-        frame = cap.get_frame()
-        if frame is not None and getattr(frame, 'size', 0) > 0:
-            return frame, None
-        time.sleep(delay)
-    if not manager.hwnd_window.is_foreground():
-        return None, '游戏不在前台，ForegroundBitBlt 拿不到画面'
-    return None, '连续多次取帧失败（画面被遮挡或截屏后端异常）'
+            return capture.capture().raw_bgr, None
+        except CaptureError as exc:
+            error = str(exc)
+            if attempt + 1 < retries:
+                time.sleep(delay)
+    return None, error
 
 
 def frame_delta(prev, cur):
@@ -216,23 +167,13 @@ def main():
     log('按键    : Enter=暂停/继续  q=停止')
     log('')
 
-    log('建立运行时...')
     try:
-        runtime = build_runtime()
-    except Exception as exc:
-        log(f'FAIL 运行时建立失败：{type(exc).__name__}: {exc}')
+        capture = open_capture()
+    except (RuntimeError, OSError) as exc:
+        log(f'无法建立截屏后端：{exc}')
         return 2
     try:
-        try:
-            hwnd, pid = attach_window(runtime)
-        except RuntimeError as exc:
-            log(f'FAIL {exc}')
-            log('没有写入任何文件。')
-            return 2
-        manager = runtime.device_manager
-        log(f'游戏窗口 hwnd={hwnd} pid={pid}')
-
-        frame, err = grab_once(manager)
+        frame, err = grab_once(capture)
         if frame is None:
             log(f'FAIL {err}')
             log('没有写入任何文件。请把游戏切到前台并确认不被遮挡后重试。')
@@ -257,7 +198,7 @@ def main():
                 time.sleep(0.1)
                 continue
 
-            frame, err = grab_once(manager)
+            frame, err = grab_once(capture)
             if frame is None:
                 log(f'FAIL 第 {idx + 1} 帧取不到：{err}')
                 log(f'已保存 {len(saved)} 帧，清单将记录本次中断原因。')
@@ -319,10 +260,7 @@ def main():
         log(f'  python tools/annotate.py --dir {out_dir.relative_to(ROOT)}')
         return 0
     finally:
-        try:
-            runtime.quit()
-        except Exception:
-            pass
+        capture.close()
 
 
 if __name__ == '__main__':

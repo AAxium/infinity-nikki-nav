@@ -1,0 +1,8 @@
+{
+  "schema_version": "learned_world_v1",
+  "region_id": "wishfield",
+  "resources": [
+    {"node_id":"demo_1","material_type":"starlight_pursuit","region_id":"wishfield","x":150,"y":20,"source":"offline_demo"},
+    {"node_id":"demo_2","material_type":"starlight_pursuit","region_id":"wishfield","x":165,"y":20,"source":"offline_demo"}
+  ]
+}

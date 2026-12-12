@@ -1,11 +1,11 @@
-"""在桌面/开始菜单创建「星海控制台」快捷方式（指向 start_desktop.py）。
+"""在桌面/开始菜单创建「星海控制台」快捷方式（指向 start_console_app.py）。
 
 跑法：
     .venv-runtime\\Scripts\\python.exe make_shortcut.py            # 桌面
     .venv-runtime\\Scripts\\python.exe make_shortcut.py --start-menu
     .venv-runtime\\Scripts\\python.exe make_shortcut.py --remove
 
-快捷方式目标用 .venv-runtime 的 pythonw.exe（无控制台窗口），参数是 start_desktop.py。
+快捷方式目标用 .venv-runtime 的 pythonw.exe（无控制台窗口），参数是 start_console_app.py。
 图标优先用 assets/star-console.ico，没有就用 pythonw 自带图标。
 """
 import argparse
@@ -24,7 +24,7 @@ def pythonw():
     venv 在它的父目录），所以两处都要找。
     """
     candidates = []
-    for base in (ROOT / '.venv-runtime', ROOT.parent / '.venv-runtime'):
+    for base in (ROOT / '.venv', ROOT / '.venv-runtime', ROOT.parent / '.venv-runtime'):
         candidates += [base / 'Scripts' / 'pythonw.exe', base / 'Scripts' / 'python.exe']
     import sysconfig
     scripts = Path(sysconfig.get_paths()['scripts'])

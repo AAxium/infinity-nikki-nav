@@ -68,7 +68,7 @@ class DailyUI:
     """把界面操作封装成方法，供任务复用。
 
     可以接受两种宿主：
-      * ok-script 的 BaseTask 实例（有 ocr/click_relative/send_key/width/height）
+      * 具备识别和交互方法的任务实例（有 ocr/click_relative/send_key/width/height）
       * 轻量适配器（见 DeviceUI），直接包 DeviceManager，便于诊断脚本使用
     """
 

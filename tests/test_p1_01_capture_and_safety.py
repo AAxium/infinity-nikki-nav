@@ -178,6 +178,8 @@ class GameWindowLocatorTest(unittest.TestCase):
             cb(fake_hwnd, extra)  # 目标游戏窗口
 
         with (
+            mock.patch("core.input_ctrl.window.win32gui"),
+            mock.patch("core.input_ctrl.window.win32process"),
             mock.patch('core.input_ctrl.window.win32gui.EnumWindows', side_effect=fake_enum),
             mock.patch('core.input_ctrl.window.win32gui.IsWindowVisible', side_effect=lambda h: True),
             mock.patch('core.input_ctrl.window.win32gui.IsIconic', side_effect=lambda h: False),

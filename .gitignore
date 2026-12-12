@@ -62,3 +62,6 @@ maps/raw/
 *.mkv
 *.flv
 *.mov
+
+/cache/
+/data/*.db*

@@ -41,13 +41,14 @@ MOUSEEVENTF_VIRTUALDESK: int = 0x4000
 MOUSEEVENTF_ABSOLUTE: int = 0x8000
 
 
+# Windows LONG 和 DWORD 均为 32 位，Linux 离线回放不能使用宿主机的 long 宽度。
 class MOUSEINPUT(ctypes.Structure):
     _fields_ = [
-        ('dx', wintypes.LONG),
-        ('dy', wintypes.LONG),
-        ('mouseData', wintypes.DWORD),
-        ('dwFlags', wintypes.DWORD),
-        ('time', wintypes.DWORD),
+        ('dx', ctypes.c_int32),
+        ('dy', ctypes.c_int32),
+        ('mouseData', ctypes.c_uint32),
+        ('dwFlags', ctypes.c_uint32),
+        ('time', ctypes.c_uint32),
         ('dwExtraInfo', ULONG_PTR),
     ]
 
@@ -56,15 +57,15 @@ class KEYBDINPUT(ctypes.Structure):
     _fields_ = [
         ('wVk', wintypes.WORD),
         ('wScan', wintypes.WORD),
-        ('dwFlags', wintypes.DWORD),
-        ('time', wintypes.DWORD),
+        ('dwFlags', ctypes.c_uint32),
+        ('time', ctypes.c_uint32),
         ('dwExtraInfo', ULONG_PTR),
     ]
 
 
 class HARDWAREINPUT(ctypes.Structure):
     _fields_ = [
-        ('uMsg', wintypes.DWORD),
+        ('uMsg', ctypes.c_uint32),
         ('wParamL', wintypes.WORD),
         ('wParamH', wintypes.WORD),
     ]
@@ -81,7 +82,7 @@ class _INPUT_UNION(ctypes.Union):
 class INPUT(ctypes.Structure):
     _anonymous_ = ('_u',)
     _fields_ = [
-        ('type', wintypes.DWORD),
+        ('type', ctypes.c_uint32),
         ('_u', _INPUT_UNION),
     ]
 

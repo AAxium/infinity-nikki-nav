@@ -18,15 +18,16 @@ from console import data as console_data  # noqa: E402
 from core import AppRuntimeConfig, AutonomousCollectorApp  # noqa: E402
 from core.task import TaskState  # noqa: E402
 
-FORBIDDEN_ROOTS = {'ok', 'pynput', 'PySide6', 'shiboken6'}
+FORBIDDEN_ROOTS = {'ok', 'pynput', 'PySide6', 'shiboken6', 'legacy'}
 
 
 class P503PurityAstTest(unittest.TestCase):
     """AST 门禁：确保 core/ 全包与 start_nav.py 零禁用依赖。"""
 
-    def test_core_and_cli_zero_forbidden_imports(self) -> None:
-        targets = list(sorted((REPO_ROOT / 'core').rglob('*.py')))
-        targets.append(REPO_ROOT / 'start_nav.py')
+    def test_standalone_zero_forbidden_imports(self) -> None:
+        targets = list(REPO_ROOT.glob("*.py"))
+        for folder in ("core", "console", "tools", "tasks"):
+            targets.extend((REPO_ROOT / folder).rglob("*.py"))
         violations = []
         for py_file in targets:
             tree = ast.parse(py_file.read_text(encoding='utf-8'), filename=str(py_file))

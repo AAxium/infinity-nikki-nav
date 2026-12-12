@@ -1,6 +1,6 @@
 """纯 Win32 游戏窗口定位与客户区坐标换算（只读，严禁 MoveWindow / ShowWindow）。
 
-匹配规则沿用本仓库实机验证结果（见 config.py 与 tools/capture_dataset.py）：
+匹配规则沿用本仓库实机验证结果：
   - 进程名  : X6Game-Win64-Shipping.exe
   - 窗口类  : UnrealWindow
   - 标题    : 匹配 ^无限暖暖\\s*$ 或包含「暖暖」
@@ -10,11 +10,16 @@ from __future__ import annotations
 import ctypes
 from dataclasses import dataclass
 import re
+import sys
 from typing import List, Optional, Pattern, Sequence, Tuple
 
 import psutil
-import win32gui
-import win32process
+
+if sys.platform == "win32":
+    import win32gui
+    import win32process
+else:
+    win32gui = win32process = None
 
 DEFAULT_EXE_NAMES: Tuple[str, ...] = ('X6Game-Win64-Shipping.exe',)
 DEFAULT_WINDOW_CLASS: str = 'UnrealWindow'
@@ -101,6 +106,8 @@ class GameWindowLocator:
 
     def inspect_hwnd(self, hwnd: int) -> WindowInfo:
         """读取指定窗口句柄的客户区屏幕坐标、可见性、最小化与前台状态（只读）。"""
+        if win32gui is None:
+            raise WindowNotFoundError("游戏窗口定位仅支持 Windows")
         title = win32gui.GetWindowText(hwnd) or ''
         class_name = win32gui.GetClassName(hwnd) or ''
         is_visible = bool(win32gui.IsWindowVisible(hwnd))
@@ -142,6 +149,8 @@ class GameWindowLocator:
 
     def find_all(self, require_visible: bool = True, allow_minimized: bool = False) -> List[WindowInfo]:
         """枚举所有匹配进程名、窗口类与标题的游戏窗口。"""
+        if win32gui is None:
+            raise WindowNotFoundError("游戏窗口定位仅支持 Windows")
         found: List[WindowInfo] = []
 
         def _visit(hwnd: int, _extra) -> bool:

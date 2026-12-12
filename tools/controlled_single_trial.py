@@ -15,13 +15,12 @@
     # 离线/演练模式（不发键鼠）
     python tools/controlled_single_trial.py --dry-run --offline-dir tests/images
 
-    # 实机单点受控联调（需先完成影子模式且经 work/run_job.py 提权）
+    # 实机单点受控联调（需先完成影子模式）
     python tools/controlled_single_trial.py --confirm-shadow-passed --timeout 15 --max-steps 10
 """
 import argparse
 from datetime import datetime
 import json
-import os
 from pathlib import Path
 import sys
 import time
@@ -79,13 +78,15 @@ class DryRunTaskAdapter:
 
 
 class LiveControlledTaskAdapter:
-    """受控实机单点联调适配器：通过 ok-script Pynput 发键，严禁 MoveWindow。"""
+    """受控实机单点联调适配器：使用独立键盘驱动，严禁 MoveWindow。"""
 
     width = 1920
     height = 1080
 
-    def __init__(self, manager):
-        self.manager = manager
+    def __init__(self, capture):
+        from core.input_ctrl import Win32KeyboardDriver
+        self.keyboard = Win32KeyboardDriver()
+        self.capture = capture
         self.events = []
 
     def focus(self):
@@ -94,15 +95,15 @@ class LiveControlledTaskAdapter:
 
     def send_key_down(self, key, **kwargs):
         self.events.append({'op': 'down', 'key': key, 't': time.monotonic()})
-        self.manager.interaction.send_key_down(key)
+        self.keyboard.key_down(key)
 
     def send_key_up(self, key, **kwargs):
         self.events.append({'op': 'up', 'key': key, 't': time.monotonic()})
-        self.manager.interaction.send_key_up(key)
+        self.keyboard.key_up(key)
 
     def send_key(self, key, down_time=0.12, **kwargs):
         self.events.append({'op': 'key', 'key': key, 'down_time': down_time, 't': time.monotonic()})
-        self.manager.interaction.send_key(key, down_time=down_time)
+        self.keyboard.tap_key(key, hold_sec=down_time)
 
     def sleep(self, seconds):
         time.sleep(float(seconds))
@@ -113,12 +114,12 @@ class LiveControlledTaskAdapter:
 
     @property
     def executor(self):
-        manager = self.manager
+        capture = self.capture
 
         class _Exec:
             def next_frame(self):
                 from tools.capture_dataset import grab_once
-                frame, _ = grab_once(manager, retries=3, delay=0.1)
+                frame, _ = grab_once(capture, retries=3, delay=0.1)
                 return frame
 
         return _Exec()
@@ -250,10 +251,11 @@ def main():
         task = DryRunTaskAdapter(lambda: next(it, None))
         guard = SafetyGuard(config=breaker_cfg, hotkey_probe=lambda: False, foreground_probe=lambda: True)
     else:
-        from tools.capture_dataset import attach_window, build_runtime, grab_once
+        from tools.capture_dataset import open_capture, grab_once
 
-        runtime = build_runtime()
-        hwnd, pid = attach_window(runtime)
+        capture = open_capture()
+        info = capture.locator.locate()
+        hwnd, pid = info.hwnd, info.pid
         if args.bring_to_front:
             try:
                 import ctypes
@@ -262,23 +264,23 @@ def main():
             except Exception:
                 pass
         print(f'[SingleTrial] 已挂载游戏窗口 hwnd={hwnd} pid={pid}，全局急停热键=F12/End', flush=True)
-        manager = runtime.device_manager
         if dry_run:
-            task = DryRunTaskAdapter(lambda: grab_once(manager, retries=3, delay=0.1)[0])
+            task = DryRunTaskAdapter(lambda: grab_once(capture, retries=3, delay=0.1)[0])
         else:
-            task = LiveControlledTaskAdapter(manager)
+            task = LiveControlledTaskAdapter(capture)
         guard = SafetyGuard(
             config=breaker_cfg,
             foreground_probe=make_hwnd_foreground_probe(hwnd),
         )
 
-    summary = run_controlled_trial(task, guard, out_dir=out_dir, dry_run=dry_run)
+    try:
+        summary = run_controlled_trial(task, guard, out_dir=out_dir, dry_run=dry_run)
+    finally:
+        if not dry_run:
+            task.keyboard.release_all()
+        if not args.offline_dir:
+            capture.close()
     print(json.dumps(summary, ensure_ascii=False, indent=2), flush=True)
-    if not args.offline_dir:
-        # ok-script 的后台监听线程为非守护线程，主动退出避免终端无法返回提示符
-        sys.stdout.flush()
-        sys.stderr.flush()
-        os._exit(0)
     return 0
 
 

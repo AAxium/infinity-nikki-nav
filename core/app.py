@@ -351,6 +351,8 @@ class AutonomousCollectorApp:
         self._trace_file_path: Optional[Path] = None
         self._trace_fp: Optional[Any] = None
         self._trace_bytes_written: int = 0
+        self._trace_started_at: Optional[float] = None
+        self._trace_truncated = False
         self._pose_history_2s: Deque[Tuple[float, str, float, float]] = deque()
         self._pixels_per_deg: float = 6.0
 
@@ -757,9 +759,9 @@ class AutonomousCollectorApp:
         if self._config.trace_movement:
             tdir = Path(self._config.trace_dir)
             tdir.mkdir(parents=True, exist_ok=True)
-            ts_tag = datetime.now().strftime('%Y%m%d_%H%M%S')
+            ts_tag = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
             self._trace_file_path = tdir / f'trace_{ts_tag}.jsonl'
-            self._trace_fp = self._trace_file_path.open('a', encoding='utf-8')
+            self._trace_fp = self._trace_file_path.open('x', encoding='utf-8', newline='\n', buffering=1)
             self._trace_bytes_written = 0
         self._nav_controller = RealtimeNavigationController(
             planner=self._planner,
@@ -1036,6 +1038,11 @@ class AutonomousCollectorApp:
             self._window_found = False
             return False
 
+    def learning_vision(self) -> VisionPipeline:
+        """离线学习也使用当前区域的真实底图与多尺度定位参数。"""
+        self.initialize()
+        return self._vision_pipeline or self._build_vision_pipeline_for_region(self._active_region_id)
+
     def learn_from_video(
         self,
         video_path: str | Path,
@@ -1050,30 +1057,15 @@ class AutonomousCollectorApp:
         self.initialize()
         assert self._resource_manager is not None
         assert self._detector is not None
-        terrain = self._terrain_maps[self._config.region_id]
-        vision = self._vision_pipeline
-        if vision is None:
-            active_reg = self._region_registry.get_region(self._config.region_id)
-            map_img = None
-            if active_reg.base_map_path and Path(active_reg.base_map_path).is_file():
-                map_img = cv2.imdecode(np.fromfile(active_reg.base_map_path, dtype=np.uint8), cv2.IMREAD_COLOR)
-            if map_img is None:
-                map_img = np.zeros((256, 256, 3), dtype=np.uint8)
-            vision = VisionPipeline(
-                region_map=map_img,
-                transform=MapCoordinateTransform(
-                    region_id=self._config.region_id,
-                    origin_px=(-float(active_reg.bounds.min_x), -float(active_reg.bounds.min_y)),
-                ),
-            )
-
+        terrain = self._terrain_maps[self._active_region_id]
+        vision = self.learning_vision()
         learner = OpenWorldVideoLearner(
             resource_manager=self._resource_manager,
             terrain_map=terrain,
             detector=self._detector,
             vision_pipeline=vision,
             config=VideoLearningConfig(
-                region_id=self._config.region_id,
+                region_id=self._active_region_id,
                 sample_fps=float(sample_fps),
                 target_materials=tuple(materials),
                 merge_radius=float(merge_radius),
@@ -1160,10 +1152,20 @@ class AutonomousCollectorApp:
     def trace_file_path(self) -> Optional[Path]:
         return self._trace_file_path
 
+    @property
+    def trace_truncated(self) -> bool:
+        return self._trace_truncated
+
     def _record_movement_trace(self, snap: TaskTelemetrySnapshot, ts: float) -> None:
         """按主循环频率写入轻量运动控制遥测 JSONL（限制单文件体积不超上限）。"""
-        if self._trace_fp is None or self._trace_bytes_written >= int(self._config.trace_max_bytes):
+        if self._trace_fp is None or self._trace_truncated:
             return
+        # 控制器使用固定步长。实机遥测须包含识别、规划和调度的实际耗时。
+        if not self._config.dry_run:
+            now = time.monotonic()
+            if self._trace_started_at is None:
+                self._trace_started_at = now
+            ts = now - self._trace_started_at
         pose = snap.pose
         region_id = pose.coord.region_id if (pose is not None and pose.coord is not None) else None
         px = round(float(pose.coord.x), 3) if (pose is not None and pose.coord is not None) else None
@@ -1172,7 +1174,10 @@ class AutonomousCollectorApp:
 
         disp_2s = 0.0
         if region_id is not None and px is not None and py is not None:
-            if self._pose_history_2s and self._pose_history_2s[-1][1] != region_id:
+            if self._pose_history_2s and (
+                self._pose_history_2s[-1][1] != region_id
+                or ts - self._pose_history_2s[-1][0] > 2.0
+            ):
                 self._pose_history_2s.clear()
             self._pose_history_2s.append((float(ts), region_id, float(px), float(py)))
             cutoff = float(ts) - 2.0
@@ -1180,6 +1185,9 @@ class AutonomousCollectorApp:
                 self._pose_history_2s.popleft()
             _, _, ox, oy = self._pose_history_2s[0]
             disp_2s = round(math.hypot(float(px) - ox, float(py) - oy), 3)
+
+        else:
+            self._pose_history_2s.clear()
 
         target_bearing = None
         heading_err = None
@@ -1208,6 +1216,7 @@ class AutonomousCollectorApp:
 
         row = {
             'ts': round(float(ts), 3),
+            'clock': 'simulation' if self._config.dry_run else 'monotonic',
             'state': snap.state.value,
             'region_id': region_id,
             'x': px,
@@ -1223,8 +1232,12 @@ class AutonomousCollectorApp:
             'collections_succeeded': int(snap.collections_succeeded),
         }
         line = json.dumps(row, ensure_ascii=False) + '\n'
+        size = len(line.encode('utf-8'))
+        if self._trace_bytes_written + size > self._config.trace_max_bytes:
+            self._trace_truncated = True
+            return
         self._trace_fp.write(line)
-        self._trace_bytes_written += len(line.encode('utf-8'))
+        self._trace_bytes_written += size
 
     def _consume_control_inbox(self, now_ts: float) -> None:
         inbox_path = self._config.control_inbox_path

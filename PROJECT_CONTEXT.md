@@ -21,7 +21,7 @@
 - **视觉与运动补偿**：`tasks/dust_vision.py`（抗换装脚底定位、小地图朝向）、`tasks/camera_motion.py`（2×3 仿射补偿）。
 - **安全熔断**：`tasks/safety_guard.py`（F12/End + 控制台急停、失焦熔断、OS 级键鼠释放、故障快照）。
 - **地图与寻路雏形**：`map_frame.py`（HSV 水面/UI 掩膜与参考帧标定）、`tasks/dust_path.py`（A* 网格雏形）。
-- **控制台与提权通道**：`console/`（Starlette + WebView2 监控与急停台）、`work/elevated_worker.py`（零 UAC 计划任务提权）。
+- **桌面与控制台**：`start_gui.py`（Tk）和 `console/`（本地遥测、指令信箱）。旧计划任务和 Web 控制台已归档。
 - **离线评测体系**：`tools/eval.py`、`tools/annotate.py`、`tools/replay.py`、`dataset/splits.json`。
 - **历史回放夹具**：`routes/P1–P8.json`（仅保留作测试基准与种子点，不再作为核心导航主链路）。
 

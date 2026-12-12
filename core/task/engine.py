@@ -394,6 +394,8 @@ class CollectionTaskEngine:
         now_ts: float,
     ) -> TaskTelemetrySnapshot:
         """执行 17 状态采集任务引擎单步闭环驱动。"""
+        # 本帧可能提前返回，不能沿用前一帧的运动指令。
+        self._last_nav_result = None
         ts = float(now_ts)
         if self._fsm.current_state == TaskState.IDLE or self._fsm.is_terminal:
             return self._snapshot(ts)

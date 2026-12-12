@@ -34,17 +34,7 @@ from tasks.dust_vision import (
     movement_direction,
 )
 
-# 兼容离线无 ok-script 环境：优先从 stardust_route 导入，缺失时保留内置常量
-try:
-    from tasks.stardust_route import player_arrow, STATIONS
-except ImportError:  # pragma: no cover - 仅在无 ok 依赖的纯离线精简环境触发
-    STATIONS = {
-        '海滩': (225, 104), '主岛': (145, 2), '晶簇之谷': (-151, -208),
-        '繁星之滨': (62, -181), '无界枢纽': (-283, 24),
-    }
-
-    def player_arrow(frame):  # type: ignore[misc]
-        raise RuntimeError('当前环境缺少 ok-script，无法调用 stardust_route.player_arrow')
+from tasks.star_map import player_arrow, STATIONS
 
 MAP = dict(x=0, y=0, to_x=.2, to_y=.10)
 CARD = dict(x=.08, y=.71, to_x=.49, to_y=.80)
