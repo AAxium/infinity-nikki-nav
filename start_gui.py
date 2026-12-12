@@ -1,9 +1,9 @@
 """独立导航桌面入口。Tk 仅在主线程运行，导航线程负责释放资源。"""
+import os
+import sys
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
-import os
-import sys
 
 from core.app import AppRuntimeConfig, AutonomousCollectorApp
 from core.task import TaskState
@@ -51,41 +51,43 @@ def run_session(goal, mode, trace, stop, messages):
                 if app.trace_truncated:
                     result += '（达到大小上限）'
         messages.put(f'【{mode}】{result}')
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 后台线程须把异常转交给主窗口
         messages.put(f'运行失败  {exc}')
     finally:
         messages.put(None)
 
 
 def main():
-    import webbrowser
     import tkinter as tk
+    import webbrowser
     from tkinter import ttk
+
     from console.daily import DailyPanel
 
     os.chdir(Path(__file__).resolve().parent)
     root = tk.Tk()
     root.title('星海导航')
+    from console.visual import Navigation, artwork, theme
+    theme(root)
+    root.minsize(920, 590)
+    root.geometry(f'{min(1160,root.winfo_screenwidth()-50)}x{min(720,root.winfo_screenheight()-70)}')
     tabs = ttk.Notebook(root)
     tabs.pack(fill='both', expand=True)
-    panel = ttk.Frame(tabs, padding=24)
+    art = artwork()
+    panel = Navigation(tabs, art, MODES)
     tabs.add(panel, text='星海导航')
-    tabs.add(DailyPanel(tabs), text='朝夕心愿')
-    panel.columnconfigure(0, weight=1)
-    ttk.Label(panel, text='星海导航', font=('Microsoft YaHei UI', 18, 'bold')).grid(sticky='w')
-    ttk.Label(panel, text='采集目标（多个目标用英文逗号分隔）').grid(sticky='w', pady=(18, 5))
-    goal = ttk.Entry(panel, width=54)
-    goal.insert(0, 'starlight_pursuit=2')
-    goal.grid(sticky='ew')
-    mode = ttk.Combobox(panel, values=MODES, state='readonly')
-    mode.current(0)
-    mode.grid(sticky='ew', pady=12)
-    trace = tk.BooleanVar()
-    ttk.Checkbutton(panel, text='录制运动轨迹', variable=trace).grid(sticky='w')
-    status = tk.StringVar(value='离线演练使用两个模拟点。只读领航由你操作角色。\n自动采集会发送键鼠输入，实机按 F12 或 End 急停。')
-    ttk.Label(panel, textvariable=status, wraplength=440, justify='left').grid(sticky='w', pady=18)
-    buttons = ttk.Frame(panel)
-    buttons.grid(sticky='e')
+    tabs.add(DailyPanel(tabs, art), text='朝夕心愿')
+    root.bind('<Control-Tab>', lambda _: panel.switch(1 - tabs.index('current')))
+    status = panel.status
+
+    def select_mode(event):
+        if tabs.index('current') == 0:
+            panel.choose(int(event.keysym[-1])-1)
+            return 'break'
+
+    for key in ('F1', 'F2', 'F3'):
+        root.bind('<' + key + '>', select_mode)
+
     messages = SimpleQueue()
     stop = Event()
     closing = False
@@ -98,10 +100,7 @@ def main():
                     if closing:
                         root.destroy()
                     else:
-                        start.configure(state='normal')
-                        tabs.tab(1, state='normal')
-                        guide.configure(state='normal')
-                        cancel.configure(state='disabled')
+                        panel.set_running(False)
                     return
                 status.set(message)
         except Empty:
@@ -109,17 +108,14 @@ def main():
 
     def launch():
         stop.clear()
-        start.configure(state='disabled')
-        tabs.tab(1, state='disabled')
-        guide.configure(state='disabled')
-        cancel.configure(state='normal')
+        panel.set_running(True)
         status.set('正在加载地图和采集点…')
-        Thread(target=run_session, args=(goal.get(), mode.get(), trace.get(), stop, messages)).start()
+        Thread(target=run_session, args=(panel.goal.get(), MODES[panel.mode.get()], panel.trace.get(), stop, messages)).start()
         poll()
 
     def close():
         nonlocal closing
-        if start.instate(['disabled']):
+        if panel.running:
             closing = True
             stop.set()
             status.set('正在停止并释放按键…')
@@ -127,13 +123,9 @@ def main():
             root.destroy()
 
     guide_file = Path(__file__).resolve().parent / 'routes' / 'starlight_pursuit.html'
-    guide = ttk.Button(buttons, text='星光的追寻 · 跟跑手册',
-                       command=lambda: webbrowser.open(guide_file.as_uri()))
-    guide.pack(side='left')
-    cancel = ttk.Button(buttons, text='停止', command=stop.set, state='disabled')
-    cancel.pack(side='left', padx=8)
-    start = ttk.Button(buttons, text='开始', command=launch)
-    start.pack(side='left')
+    panel.guide.configure(command=lambda: webbrowser.open(guide_file.as_uri()))
+    panel.cancel.configure(command=stop.set)
+    panel.start.configure(command=launch)
     root.protocol('WM_DELETE_WINDOW', close)
     root.mainloop()
 
