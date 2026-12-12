@@ -408,3 +408,11 @@ python start_nav.py --dry-run --trace-movement --goal starlight_pursuit=5 --max-
 用摘要的 `trace_file` 路径运行 `python tools/analyze_live_trace.py "日志路径"`。报告中 `mode` 区分 live、assist、dry_run，旧日志显示 unknown。实机与领航日志按单调时钟计时，仿真仍用模拟时间。日志时长只覆盖首末样本，文件达到大小上限时停止录制。
 
 只有连续可信定位满 2 秒后才统计位移，跨区、失锁或相邻帧间隔达到 2 秒会重新累计。查看 `valid_displacement_samples` 判断有效样本量。没有有效窗口时 `effective_run_ratio` 为 null。转向翻转只统计同一段 NAVIGATING 内的指令。日志反映控制输出，无法证明游戏已接收输入。
+
+## P6-15 前台与地图核验
+
+- MCP 截图前，启动器仅尝试切回游戏一次。如果 Windows 拒绝切换，可在 8 秒内手动单击游戏。超时取消本次操作。保持大世界在前台且无遮挡。
+- 在大世界通过 MCP 的 `run_task` 运行 `tasks/region_check.py` 可打开地图一次，保存 `region_check.png` 和 OCR 结果，再确认返回大世界。任务不移动角色、不传送。截图可能包含 UID，请勿提交。
+- 实机自动采集需显式传入 `--region`，例如星海使用 `--region star_sea`。未传 `--map-dir` 时使用 `<maps-root>/<region>`。区域内的点位数量不能用于推断玩家所在位置。实机自适应定位需要当前帧检测到小地图圆环，否则按遮挡处理。
+
+**已知限制**：本次星海主岛样本在多张不同底图上都返回 HIGH。实机菜单误定位已修正，但指定正确区域仍不能保证小地图坐标正确。先核对大地图位置，偏差未解决前不要据此启动自动跑图。

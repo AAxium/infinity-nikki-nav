@@ -7,7 +7,7 @@
   - 离线干跑冒烟（不触碰真实游戏窗口与硬件输入）：
       python start_nav.py --dry-run --goal stardust=2 --max-ticks 20
   - 实机窗口绑定运行：
-      python start_nav.py --goal stardust=10,starlight_crystal=5 --db data/nav.db
+      python start_nav.py --region star_sea --goal stardust=10,starlight_crystal=5 --db data/nav.db
 """
 from __future__ import annotations
 
@@ -98,7 +98,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         '--map-dir',
         type=str,
-        default='maps/wishfield',
+        default=None,
         help='独立底图资产目录（含 _manifest.json / _map-frame.png / _stations.json）',
     )
     parser.add_argument(
@@ -152,7 +152,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         '--region',
         type=str,
         default='',
-        help='可选：显式指定活动区域 ID（默认留空，自动选择目标材料节点最多的区域）',
+        help='可选：显式指定活动区域 ID（实机采集需指定，离线默认按目标材料节点数量选择）',
     )
     parser.add_argument(
         '--maps-root',
@@ -241,14 +241,22 @@ def main(argv: Optional[List[str]] = None) -> int:
             preferred_mats = ()
 
     explicit_region = str(args.region or '').strip()
+    # 点位数量无法证明玩家所在区域。显式选区时也要同步选择对应的底图。
+    live_collection = not (dry_run or probe_live or args.learn_only or args.assist_mode)
+    if live_collection and explicit_region in ('', 'auto'):
+        parser.error('实机采集前请核对大地图并通过 --region 指定所在区域，点位数量不能用于定位')
+    region_dir = explicit_region if explicit_region not in ('', 'auto') else 'wishfield'
+    map_dir = Path(args.map_dir) if args.map_dir else Path(args.maps_root or 'maps') / region_dir
+    if live_collection and not all((map_dir / name).is_file() for name in ('_manifest.json', '_map-frame.png')):
+        parser.error('指定区域缺少底图或清单，请检查 --region 和 --map-dir')
     cfg = AppRuntimeConfig(
         db_path=db_path,
-        map_dir=Path(args.map_dir),
+        map_dir=map_dir,
         maps_root=Path(args.maps_root) if args.maps_root else None,
         profiles_path=Path(args.profiles) if args.profiles else None,
         learned_world_json=learned_json,
-        region_id=explicit_region or 'wishfield',
-        auto_select_region=(not explicit_region),
+        region_id=region_dir,
+        auto_select_region=explicit_region in ('', 'auto'),
         preferred_materials=preferred_mats,
         telemetry_path=telemetry_path,
         control_inbox_path=inbox_path,

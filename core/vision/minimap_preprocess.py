@@ -37,6 +37,7 @@ class MinimapConfig:
     overexposed_s_max: int = 20
     low_contrast_std_thresh: float = 8.0
     occlusion_alert_ratio: float = 0.45
+    require_current_circle: bool = False  # 实机不能仅靠上一帧圆心或默认裁剪框判定 HUD 存在
 
 
 class MinimapPreprocessor:
@@ -124,6 +125,7 @@ class MinimapPreprocessor:
         cfg: MinimapConfig,
     ) -> Tuple[float, float, int]:
         """在左上角预期区域内通过圆环梯度/HoughCircles 自适应检测小地图圆心与半径。"""
+        self._circle_visible = False
         h, w = norm_bgr.shape[:2]
         x0, y0, x1, y1 = cfg.auto_detect_roi
         rx0, ry0 = max(0, int(x0)), max(0, int(y0))
@@ -144,10 +146,19 @@ class MinimapPreprocessor:
             maxRadius=int(cfg.auto_max_radius_px),
         )
         if circles is not None and len(circles[0]) > 0:
-            c = circles[0][0]
+            candidates = circles[0]
+            if cfg.require_current_circle:
+                # 只接受左上角小地图附近的圆，菜单中的其它圆形图标不算。
+                candidates = [c for c in candidates if abs(c[0] + rx0 - cfg.center_norm[0]) <= 14
+                              and abs(c[1] + ry0 - cfg.center_norm[1]) <= 14
+                              and abs(c[2] - cfg.radius_px) <= 9]
+                if not candidates:
+                    return cfg.center_norm[0], cfg.center_norm[1], int(cfg.radius_px)
+            c = candidates[0]
             det_cx = float(c[0]) + rx0
             det_cy = float(c[1]) + ry0
             det_r = max(16, int(round(float(c[2]))))
+            self._circle_visible = True
             if self._cached_circle is None:
                 self._cached_circle = (det_cx, det_cy, det_r)
             else:
@@ -229,6 +240,9 @@ class MinimapPreprocessor:
             ui_occluded_ratio = pixel_occ_ratio
 
         ui_occluded_ratio = round(max(0.0, min(1.0, ui_occluded_ratio)), 4)
+        if cfg.require_current_circle and cfg.auto_detect_circle and not self._circle_visible:
+            ui_occluded_ratio = 1.0
+            self._cached_circle = None
         is_occluded = ui_occluded_ratio >= cfg.occlusion_alert_ratio
 
         # 遮挡严重时将掩膜置零，避免上游把黑屏/弹窗当作有效地形特征

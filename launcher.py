@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 import json
 from copy import deepcopy
 from pathlib import Path
@@ -66,10 +67,22 @@ def prepare_target(runtime, settings):
     manager = runtime.device_manager
     manager.hwnd_window.hwnd = candidates[0]
     manager.hwnd_window.top_hwnd = candidates[0]
-    window = manager.hwnd_window
-    if not window.is_foreground() and not window.bring_to_front():
-        raise RuntimeError('Windows 阻止切回游戏，请单击暖暖窗口再重试')
-    if not window.is_foreground():
-        raise RuntimeError('暖暖未在前台，请单击游戏窗口再重试')
+    wait_for_foreground(manager.hwnd_window)
     manager.do_refresh(True)
     manager.do_start()
+
+
+def wait_for_foreground(window, timeout=8.0):
+    """只尝试切换一次，给 Windows 或用户留出恢复前台的时间。"""
+    if window.is_foreground():
+        return
+    window.bring_to_front()
+    if window.is_foreground():
+        return
+    print(f'请在 {timeout:g} 秒内单击无限暖暖窗口，保持游戏画面无遮挡。', flush=True)
+    deadline = time.monotonic() + timeout
+    while not window.is_foreground():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError('等待游戏回到前台超时，已取消本次操作。请切回游戏后重试。')
+        time.sleep(min(0.2, remaining))

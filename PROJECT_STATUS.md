@@ -1,7 +1,8 @@
 # 项目当前状态（PROJECT_STATUS）
 
-- **当前阶段**：P6-14 实际计时与运动日志修正已完成离线验证，5 分钟实机压测待执行。
+- **当前阶段**：P6-15 已完成星海实机地图核验和菜单遮挡回放。大世界仍有高置信度误定位，5 分钟移动压测暂停。
 - **子任务进度**：
+  - `P6-15` 在星海打开地图并返回大世界。大地图三种裁剪尺度估算位置约 (144, 9)，小地图同区域返回 (314.5, -197.5)，相差约 268 底图像素。真实截图回放中 4 帧日历、1 帧大地图均为 LOST。前台等待逻辑仅做离线测试。
   - `P6-14` 新增 6 项回归。实机计时上限使用 `--max-seconds 300`，详见 README。
   - `P0`（`P0-01` / `P0-02` / `P0-03`）：**已审批通过** → [docs/p0/](./docs/p0/)
   - `P1`（`P1-01` ~ `P1-05` + `P1-VERIFY`）：**已正式验收签收**（34/34 P1 单测通过；多场景离线基准定位成功率 `100.0%`、平均位置误差 `0.367 px`、平均朝向误差 `0.065°`、安全停车率 `100.0%`）
@@ -13,5 +14,5 @@
   - `P6-10`（多通道输入后端 + 输入通道探针 + 3 项稳定性修复 + `--assist-mode` 纯只读领航）：**已完成（11/11 新单测通过；新增 5 种可切换输入后端 `scancode`/`dev_compat`/`hwnd_msg`/`xinput`/`serial_hid`、64 位 `SendInput` `argtypes` 显式对齐、UE5 子视口 HWND 定位与 `tools/probe_input_channels.py` 像素 MAD 通道探针；同时包含收紧 `starlight_pursuit` 阈值与发现冷却、`REPLANNING` 失锁转 `RECOVERING_LOCALIZATION`、`--assist-mode` 零注入实时领航与 1 Hz 终端心跳）**
   - `P6-12`（学习点位叠图可视化、离群假点审计与安全清洗工具）：**已完成（3/3 新单测通过；新增 `tools/visualize_learned_world.py`，导出 6 区域叠图与 `overview_6regions.png` 总览图，内置越界/孤立/重复/低纹理四类体检规则与 `--prune-dry-run` 默认只读/`--apply-prune` SQLite 原子备份清洗；已完成真实 `data/nav.db` 226 节点只读体检，检出 37 越界、107 孤立、15 疑似重复、118 低纹理，零写库）**
   - `P6-13`（运动遥测录制、PID 转向防过冲阻尼与 3 级卡死脱困升级）：**已完成（4/4 新单测通过；在 `configs/v34_nav_params.json` 暴露 `pid_damping_and_recovery` 参数并升级 `HeadingPIDController` 航向死区 `6.0°`/单步最大像素限幅 `90 px`/变化率平滑 `12°/步` 与 `55°` 原地先转后走；升级 `UnstuckRecoveryController` 为 3 级递进脱困（1 级跳跃观察 1.5s → 2 级后退 0.35s+侧移跳跃 0.6s → 3 级障碍写入+目标临时冷却+`FULL_TARGET_RESELECT`）；新增 `--trace-movement` JSONL 录制与 `tools/analyze_live_trace.py` 振荡率/有效奔跑占比分析工具）**
-- **基线代码状态**：`core/`、`start_nav.py` 及全部独立工具（含 `tools/probe_input_channels.py`、`tools/visualize_learned_world.py`、`tools/analyze_live_trace.py`）对 `ok` / `pynput` / `PySide6` / `shiboken6` 零依赖；本轮 405 项中 391 项通过、14 项跳过（临时目录使用工作区继承权限）。
-- **当前下一步**：在管理员 PowerShell 运行 5 分钟实机受控压测（`--input-backend scancode --focus-game --trace-movement --max-seconds 300`）并用 `tools/analyze_live_trace.py` 量化调参。
+- **基线代码状态**：`core/`、`start_nav.py` 及全部独立工具（含 `tools/probe_input_channels.py`、`tools/visualize_learned_world.py`、`tools/analyze_live_trace.py`）对 `ok` / `pynput` / `PySide6` / `shiboken6` 零依赖；本轮 411 项中 400 项通过、11 项跳过（临时目录使用工作区继承权限）。
+- **当前下一步**：优先用星海大地图作为参考，验证小地图缩放和候选位置的可靠性，再进行 5 分钟移动压测。

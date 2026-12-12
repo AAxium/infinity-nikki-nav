@@ -863,7 +863,10 @@ class AutonomousCollectorApp:
         is_panoramic = max(map_img.shape[:2]) <= 1280
         use_adaptive = bool(self._config.adaptive_multiscale_vision) or is_panoramic
         if use_adaptive:
-            mm_cfg = MinimapConfig(center_norm=(90.1, 82.0), radius_px=51, auto_detect_circle=True)
+            mm_cfg = MinimapConfig(
+                center_norm=(90.1, 82.0) if self._config.dry_run else (90.0, 60.0),
+                radius_px=51, auto_detect_circle=True, require_current_circle=not self._config.dry_run,
+            )
             loc_cfg = LocatorConfig(
                 multiscale_enabled=True,
                 multiscale_factors=tuple(self._config.multiscale_factors),
