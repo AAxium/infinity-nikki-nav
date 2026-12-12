@@ -2,10 +2,8 @@
 
 import sys
 import tkinter as tk
-from pathlib import Path
+from time import perf_counter
 from tkinter import ttk
-
-from PIL import Image, ImageOps, ImageTk
 
 INK = '#301c44'
 PINK = '#f53785'
@@ -106,19 +104,72 @@ class Readout(ttk.Frame):
 
 
 class Poster(tk.Canvas):
-    """保留原生表单控件，按窗口大小排版标题、角色插画和分区。"""
+    """保留原生表单控件，按窗口大小排版标题、星轨和分区。"""
 
-    def __init__(self, tabs, art, page):
+    def __init__(self, tabs, page):
         super().__init__(tabs, background=PAPER, bd=0, highlightthickness=0, width=1, height=1)
         self.tabs = tabs
         self.page = page
-        self.art = art
-        self.art_size = None
+        self.prepared = None
+        self.transition = None
         self.pending = self.motion = None
         self.bound_tags = set()
         self.bind('<Configure>', self.schedule)
-        self.bind('<Map>', self.schedule)
-        self.bind('<Unmap>', self.cancel_motion)
+        self.bind('<Map>', self.on_show)
+        self.bind('<Unmap>', self.on_hide)
+
+    def on_show(self, event):
+        if self.pending:
+            self.after_cancel(self.pending)
+            self.pending = None
+        if self.prepared != (self.winfo_width(), self.winfo_height()):
+            self.draw()
+        self.prepared = None
+        if hasattr(self, 'seam'):
+            self.reveal(self.seam, self.winfo_height() / self.s)
+
+    def on_hide(self, event):
+        if self.pending:
+            self.after_cancel(self.pending)
+            self.pending = None
+        self.cancel_motion()
+        self.cancel_transition()
+
+    def cancel_transition(self):
+        if self.transition:
+            self.after_cancel(self.transition)
+            self.transition = None
+        self.delete('wipe')
+
+    def reveal(self, seam, height):
+        # 色带在分界线下方滑动，原生输入控件始终可用。
+        started = perf_counter()
+        for offset, color in [(0, INK), (-47, 'white'), (-65, PINK if self.page else BLUE)]:
+            band = self.poly(
+                color, -220, 0, seam + 70 + offset, 0, seam - 60 + offset, height, -220, height, tag='wipe'
+            )
+            self.tag_lower(band, 'edge')
+        previous = [0, 0, 0]
+        self.move('headline', -120 * self.s, 26 * self.s)
+        self.move('subtitle', -190 * self.s, 42 * self.s)
+
+        def frame():
+            elapsed = perf_counter() - started
+            for i, (tag, delay, dx, dy) in enumerate(
+                (('wipe', 0, -seam - 85, 0), ('headline', 0.06, 120, -26), ('subtitle', 0.11, 190, -42))
+            ):
+                t = min(1, max(0, (elapsed - delay) / 0.31))
+                progress = 1 - (1 - t) ** 3
+                delta = (progress - previous[i]) * self.s
+                self.move(tag, dx * delta, dy * delta)
+                previous[i] = progress
+            if elapsed < 0.42:
+                self.transition = self.after(15, frame)
+            else:
+                self.transition = None
+                self.delete('wipe')
+
+        frame()
 
     def cancel_motion(self, _event=None):
         if self.motion:
@@ -131,7 +182,11 @@ class Poster(tk.Canvas):
         self.pending = self.after_idle(self.draw)
 
     def switch(self, index):
-        if self.tabs.tab(index, 'state') == 'normal':
+        if self.tabs.tab(index, 'state') == 'normal' and index != self.tabs.index('current'):
+            current = self.tabs.nametowidget(self.tabs.select())
+            target = self.tabs.nametowidget(self.tabs.tabs()[index])
+            target.prepared = current.winfo_width(), current.winfo_height()
+            target.draw(target.prepared)
             self.tabs.select(index)
         return 'break'
 
@@ -191,9 +246,9 @@ class Poster(tk.Canvas):
         self.tag_bind(tag, '<Enter>', lambda _: self.configure(cursor='hand2'))
         self.tag_bind(tag, '<Leave>', lambda _: self.configure(cursor=''))
 
-    def draw(self):
+    def draw(self, size=None):
         self.pending = None
-        width, height = self.winfo_width(), self.winfo_height()
+        width, height = size or (self.winfo_width(), self.winfo_height())
         if min(width, height) < 20:
             return
         self.delete('all')
@@ -203,19 +258,13 @@ class Poster(tk.Canvas):
         # 留出表单最小宽度。超宽窗口的空白由两侧均分。
         x = (w + 1160) / 2 - (702 if self.page else 552)
         y = (h - 720) / 2
-        seam = x - 50
-        aw = round((seam + 68) * self.s)
-        if self.art_size != (aw, height):
-            cropped = ImageOps.fit(
-                self.art, (aw, height), method=Image.Resampling.LANCZOS, centering=(0.55, 0.35)
-            )
-            self.photo = ImageTk.PhotoImage(cropped)
-            self.art_size = (aw, height)
-        self.create_image(0, 0, anchor='nw', image=self.photo)
+        self.seam = seam = x - 50
+        self.cancel_transition()
+        self.draw_graphics(seam, h)
         # 斜切分界与三色偏移边。
         for offset, color in [(-30, 'white'), (-22, INK), (-5, PINK), (3, PAPER)]:
             a = seam + offset
-            self.poly(color, a + 56, 0, w, 0, w, h, a - 72, h)
+            self.poly(color, a + 56, 0, w, 0, w, h, a - 72, h, tag='edge')
         self.poly(BLUE, w - 165, 0, w, 0, w, 102)
         self.poly(PINK, w - 86, 0, w, 0, w, 33)
         for i in range(9):
@@ -227,24 +276,6 @@ class Poster(tk.Canvas):
         self.poly(INK, 0, 0, 254, 0, 225, 45, 0, 56)
         self.star(27, 25, 15, '#ffe38d')
         self.text(51, 25, 'INFINITY  NIKKI', 18, 'white', latin=True, angle=3)
-        # 人物海报下沿的双层剪贴标题。
-        scale = min(1, (seam - 81) / 420)
-        for i, title in enumerate(('星海导航', '朝夕心愿')):
-            if self.page != i:
-                continue
-            self.poly(PINK, 0, h - 105, 447 * scale, h - 181, 363 * scale, h - 55, 0, h - 4)
-            self.poly(INK, 0, h - 158, 433 * scale, h - 202, 390 * scale, h - 93, 0, h - 43)
-            self.text(29 * scale, h - 106, title, 82 * scale, 'white', angle=6)
-            self.star(395 * scale, h - 183, 28 * scale, '#ffdf79')
-            self.text(
-                67 * scale,
-                h - 39,
-                ('S T A R   N A V I G A T I O N', 'D A I L Y   W I S H E S')[i],
-                15 * scale,
-                INK,
-                latin=True,
-                angle=6,
-            )
         for i, title in enumerate(('星海导航', '朝夕心愿')):
             tx = x + i * 193
             ty = y + 40
@@ -279,13 +310,70 @@ class Poster(tk.Canvas):
                 self.hot(tag, lambda n=i: self.switch(n))
         self.content(x, y)
 
+    def draw_graphics(self, seam, h):
+        main, light, accent = ('#66baff', '#a7e3ff', PINK) if self.page else ('#ff579b', '#ff93be', BLUE)
+        self.poly(main, 0, 0, seam + 90, 0, seam + 90, h, 0, h)
+        # 星图、轨道和偏移的斜切纸片均用矢量绘制。
+        k = min(1.1, (seam - 25) / 520)
+        cx, cy = seam * 0.46, h / 2
+        self.poly(light, 0, 0, seam + 60, 0, 0, cy + 50)
+        self.poly(INK, 0, h - 106, seam + 30, h - 300, seam, h, 0, h)
+        self.poly(accent, 0, h - 76, seam, h - 270, 0, h - 49)
+        for i in range(15):
+            for j in range(15 - i):
+                x, y = 9 + 13 * i, 80 + 13 * j
+                r = (15 - i - j) * 0.22
+                self.poly(main, x - r, y, x, y - r, x + r, y, x, y + r)
+        for r, color, width in ((259, 'white', 2), (278, INK, 1), (218, 'white', 5)):
+            r *= k
+            self.create_oval(
+                *[round(n * self.s) for n in (cx - r, cy - r, cx + r, cy + r)],
+                outline=color,
+                width=max(1, round(width * self.s)),
+            )
+        self.text(
+            seam - 30, cy - 250, f'0{self.page + 1}', 156 * k, 'white', latin=True, angle=11, anchor='e'
+        )
+        self.star(cx - 117 * k, cy - 211 * k, 49 * k, INK)
+        self.star(cx - 119 * k, cy - 215 * k, 40 * k, '#ffe48c')
+        self.star(cx - 62 * k, cy - 241 * k, 14 * k, 'white')
+        self.star(cx + 132 * k, cy + 170 * k, 83 * k, 'white')
+        self.star(cx + 132 * k, cy + 170 * k, 54 * k, accent)
+        self.star(cx + 193 * k, cy + 108 * k, 21 * k, INK)
+        self.star(cx + 60 * k, cy + 205 * k, 13 * k, '#ffe48c')
+
+        # 两条标题共用局部坐标，在较窄的心愿页等比收紧。
+        def strip(color, tag, *coords):
+            self.poly(color, *[(cx if i % 2 == 0 else cy) + v * k for i, v in enumerate(coords)], tag=tag)
+
+        first, second, label = (
+            ('朝夕', '心愿', 'DAILY  WISHES') if self.page else ('星海', '导航', 'STAR  NAVIGATION')
+        )
+        strip(INK, 'headline', -310, -92, 174, -183, 114, -27, -310, 57)
+        strip(accent, 'headline', -310, -110, 158, -199, 100, -45, -310, 42)
+        self.text(cx - 217 * k, cy - 54 * k, first, 119 * k, INK, angle=11, tag='headline')
+        strip('white', 'subtitle', -178, 54, 264, -53, 209, 113, -225, 197)
+        strip(INK, 'subtitle', -194, 34, 253, -73, 199, 94, -239, 178)
+        self.text(cx - 125 * k, cy + 71 * k, second, 122 * k, 'white', angle=12, tag='subtitle')
+        self.star(cx + 173 * k, cy + 3 * k, 40 * k, '#ffe48c', tag='subtitle')
+        self.text(27, h - 55, label, 24 * k, 'white', latin=True, angle=5)
+        self.text(28, h - 23, f'0{self.page + 1}    /    02', 14, accent, latin=True)
+        for i in range(2):
+            x = 139 + i * 66
+            self.poly(
+                'white' if self.page == i else '#795485',
+                x,
+                h - 24,
+                x + 58,
+                h - 24,
+                x + 55,
+                h - 18,
+                x - 3,
+                h - 18,
+            )
+
     def content(self, x, y):
         raise NotImplementedError
-
-
-def artwork():
-    with Image.open(Path(__file__).resolve().parents[1] / 'assets' / 'starlight-guide.png') as source:
-        return source.convert('RGB')
 
 
 class Navigation(Poster):
@@ -295,8 +383,8 @@ class Navigation(Poster):
         '将向游戏发送键鼠输入。请确认定位和目标，按 F12 或 End 急停。',
     )
 
-    def __init__(self, tabs, art, modes):
-        super().__init__(tabs, art, 0)
+    def __init__(self, tabs, modes):
+        super().__init__(tabs, 0)
         self.modes = modes
         self.mode = tk.IntVar(self, 0)
         self.trace = tk.BooleanVar(self)
@@ -328,13 +416,19 @@ class Navigation(Poster):
             return
         self.draw_modes()
         tag = f'mode{index}'
-        self.move(tag, 0, 7 * self.s)
+        # 先向斜上方弹出，再回落到精确选中位置。
+        started = perf_counter()
+        previous = 0
 
-        def slide(step):
-            self.move(tag, 0, -step * self.s)
-            self.motion = self.after(18, slide, step / 2) if step > 1 else None
+        def bounce():
+            nonlocal previous
+            t = min(1, (perf_counter() - started) / 0.23)
+            offset = round(28 * (1 - t) ** 2 * (1 - 5 * t) * self.s)
+            self.move(tag, (previous - offset) * 0.34, offset - previous)
+            previous = offset
+            self.motion = self.after(15, bounce) if t < 1 else None
 
-        slide(4)
+        bounce()
 
     def draw_modes(self):
         self.cancel_motion()

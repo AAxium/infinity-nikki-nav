@@ -20,8 +20,8 @@ def _integer(text, field):
 
 
 class DailyPanel(Poster):
-    def __init__(self, parent, art):
-        super().__init__(parent, art, 1)
+    def __init__(self, parent):
+        super().__init__(parent, 1)
         self.form = ttk.Frame(self)
         self.form.columnconfigure(0, weight=1)
         self.form.rowconfigure(4, weight=1)

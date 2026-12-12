@@ -67,16 +67,15 @@ def main():
     os.chdir(Path(__file__).resolve().parent)
     root = tk.Tk()
     root.title('星海导航')
-    from console.visual import Navigation, artwork, theme
+    from console.visual import Navigation, theme
     theme(root)
     root.minsize(920, 590)
     root.geometry(f'{min(1160,root.winfo_screenwidth()-50)}x{min(720,root.winfo_screenheight()-70)}')
     tabs = ttk.Notebook(root)
     tabs.pack(fill='both', expand=True)
-    art = artwork()
-    panel = Navigation(tabs, art, MODES)
+    panel = Navigation(tabs, MODES)
     tabs.add(panel, text='星海导航')
-    tabs.add(DailyPanel(tabs, art), text='朝夕心愿')
+    tabs.add(DailyPanel(tabs), text='朝夕心愿')
     root.bind('<Control-Tab>', lambda _: panel.switch(1 - tabs.index('current')))
     status = panel.status
 
