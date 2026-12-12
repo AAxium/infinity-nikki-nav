@@ -3,10 +3,12 @@
 import json
 import tkinter as tk
 from pathlib import Path
+from time import perf_counter
 from tkinter import filedialog, font, ttk
 
-from console.visual import DEEP, FONT, Poster, Readout
-from tasks.daily_plan import KINDS, describe_plan, plan_daily, validate_daily
+from console.tide import BLUE, MUTED, PAPER, PINK
+from console.visual import DEEP, FONT, OceanPage, Readout
+from tasks.daily_plan import KINDS, TARGET, describe_plan, plan_daily, validate_daily
 
 EXAMPLE = Path(__file__).resolve().parents[1] / 'examples' / 'daily_wishes.json'
 LABELS = {label: key for key, label in KINDS.items()}
@@ -19,7 +21,7 @@ def _integer(text, field):
     return int(value)
 
 
-class DailyPanel(Poster):
+class DailyPanel(OceanPage):
     def __init__(self, parent):
         super().__init__(parent, 1)
         self.form = ttk.Frame(self)
@@ -28,6 +30,7 @@ class DailyPanel(Poster):
         self.result = tk.StringVar(self)
         self.field_font = font.Font(self, family=FONT, size=-14)
         self.rows = []
+        self.dial = None
         summary = ttk.Frame(self.form)
         summary.grid(row=0, column=0, sticky='w')
         self.totals = {}
@@ -44,6 +47,7 @@ class DailyPanel(Poster):
             )
             var.trace_add('write', self.invalidate)
 
+        self.totals['score'].trace_add('write', self.score_changed)
         table = ttk.Frame(self.form)
         table.grid(row=1, column=0, sticky='ew', pady=(8, 4))
         for column, weight in enumerate((36, 21, 13, 17, 13), 1):
@@ -76,8 +80,9 @@ class DailyPanel(Poster):
             self.rows.append(row)
         ttk.Label(
             self.form,
-            text='普通任务和扫荡填预计秒数。扫荡填单次体力，消耗体力类填还差的体力。\n'
-            '已完成的分数须包含在当前积分里。仅读取表格，不操作游戏。',
+            text='普通任务和扫荡填预计秒数。体力栏填单次扫荡消耗或心愿还差的体力。\n'
+            '当前积分应包含已完成的心愿。此页仅计算方案，不操作游戏。',
+            foreground=MUTED,
         ).grid(row=2, column=0, sticky='w')
         buttons = ttk.Frame(self.form)
         buttons.grid(row=3, column=0, sticky='ew', pady=4)
@@ -88,7 +93,10 @@ class DailyPanel(Poster):
             ('另存为', self.save),
             ('载入示例', lambda: self.load(EXAMPLE)),
         ]:
-            ttk.Button(buttons, text=label, width=-7, command=command).pack(side='left', padx=(0, 6))
+            style = 'Primary.TButton' if label == '计算满奖方案' else 'TButton'
+            ttk.Button(buttons, text=label, style=style, width=-7, cursor='hand2', command=command).pack(
+                side='left', padx=(0, 6)
+            )
         self.report = Readout(self.form, self.result, DEEP)
         self.report.grid(row=4, column=0, sticky='nsew')
         self.invalidate()
@@ -101,9 +109,45 @@ class DailyPanel(Poster):
             style.configure(name, padding=max(1, round(5 * self.s) - 3))
         style.configure('TLabel', font=(FONT, -size))
         self.report.box.configure(font=(FONT, -size))
-        self.text(x, y + 135, '心愿规划', 32)
-        self.text(x + 151, y + 142, 'D A I L Y   P L A N', 14, DEEP, latin=True)
-        self.place_control(self.form, x, y + 174, 656, 522)
+        self.text(x + 407, y + 122, '心愿规划', 32, tag='headline')
+        self.text(x + 558, y + 130, 'DAILY   WISHES', 15, BLUE, latin=True, italic=True, tag='headline')
+        self.star(x + 542, y + 104, 8, PINK, tag='headline')
+        self.place_control(self.form, x + 407, y + 171, 687, 515)
+        cx, cy = x * 0.6 + 153, y + 335
+        self.ring(cx, cy, 116, '#64ccff', 2, tag='dial')
+        self.ring(cx, cy, 103, '#57bcff', 1, tag='dial')
+        for i in range(36):
+            self.arc(cx, cy, 110, 10 * i, 1.3, PAPER, 2, tag='dial')
+        self.dial = self.arc(cx, cy, 116, 90, 0, PAPER, 7, tag='dial')
+        self.star(cx, cy - 116, 12, '#ffb2ce', tag='dial')
+        self.text(cx, cy - 56, '当前积分', 15, PAPER, tag='dial', anchor='center')
+        self.score_label = self.text(
+            cx, cy - 2, '0', 55, PAPER, latin=True, italic=True, tag='dial', anchor='center'
+        )
+        self.text(cx, cy + 52, f'目标   /   {TARGET}', 15, PAPER, tag='dial', anchor='center')
+        self.score_changed(enter=True)
+        self.text(36, self.water.height - 44, 'Ctrl + Tab   切页', 14, PAPER)
+
+    def score_changed(self, *_, enter=False):
+        if not self.dial:
+            return
+        self.cancel_timer('motion')
+        value = self.totals['score'].get().strip() or '0'
+        valid = value.isdecimal() and len(value) <= 4
+        self.itemconfigure(self.score_label, text=value if valid else '—')
+        target = -359.99 * min(1, int(value) / TARGET) if valid else 0
+        current = float(self.itemcget(self.dial, 'extent'))
+        if current == target or not self.animated or (not enter and not self.winfo_ismapped()):
+            self.itemconfigure(self.dial, extent=target)
+            return
+        start = perf_counter()
+
+        def fill():
+            progress = min(1, (perf_counter() - start) / 0.55)
+            self.itemconfigure(self.dial, extent=target + (current - target) * (1 - progress) ** 3)
+            self.motion = self.after(15, fill) if progress < 1 else None
+
+        fill()
 
     def invalidate(self, *_):
         self.result.set('请填写六项心愿后计算，或载入示例试用。')

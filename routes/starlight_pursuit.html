@@ -4,43 +4,212 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>星光的追寻 · 分区跟跑手册</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#fff7fb;color:#301c44;font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif}
-main{max-width:850px;margin:auto;padding:24px 14px 56px}header{padding:24px;background:linear-gradient(118deg,#301c44 78%,#452759 78%);color:white;border-left:7px solid #f53785;box-shadow:5px 6px #b3e1ff}
-h1,h2,p{margin:0}h1{font-size:30px;letter-spacing:2px}h2{font-size:21px}header p{color:#edebff;margin-top:8px}
-small{font-size:14px}nav,.spread{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-nav{margin:18px 0}nav a{background:#301c44;color:white;font-weight:700;clip-path:polygon(6% 0,100% 0,94% 100%,0 100%);flex:1;text-align:center;padding:8px;min-width:100px}
-a{color:#992453;text-underline-offset:4px}nav a{text-decoration:none}a:hover{color:#ba1a63}nav a:is(:hover,:focus-visible){color:#301c44;background:#b3e1ff}
-article,section{background:white;border:1px solid #dedff1;border-radius:4px;box-shadow:4px 5px #efdff2;padding:18px;margin:14px 0;scroll-margin-top:12px}
-article p,section p,footer{font-size:14px;color:#565a76;margin:6px 0 12px}
-.row{display:grid;grid-template-columns:24px 56px 1fr;gap:8px;padding:11px 0;border-top:1px solid #eeebf7;align-items:start}
-label{cursor:pointer}input[type=checkbox]{margin:5px 2px;width:18px;height:18px;accent-color:#f53785}
-input:checked~label{color:#797b91;text-decoration:line-through}
-time{font-variant-numeric:tabular-nums}progress{width:100%;accent-color:#f53785;height:12px}
-button,input[type=search]{font:inherit;border:1px solid #cbc9e0;background:white;border-radius:3px;padding:6px 12px;color:inherit}
-button{cursor:pointer;font-size:14px}input[type=search]{width:100%}#list a{display:flex;gap:8px;padding:10px 0;border-bottom:1px solid #eee;text-decoration:none}
-#list small{margin-left:auto;color:#62637b;white-space:nowrap}#list span{min-width:34px;color:#ba1a63}
-@media(max-width:500px){main{padding:12px 9px 34px}article,section{padding:14px}h2{font-size:18px}nav{gap:4px}nav a{font-size:14px;min-width:0;padding:8px 4px}.row{gap:4px}}
-select{width:100%;padding:8px 12px;color:#301c44;border:1px solid #aaa8d0;border-radius:3px;background:#fff8fa;font:inherit}
-#cues strong{display:block;padding:12px 0;color:#992453}
-.cue{display:grid;grid-template-columns:50px 1fr;gap:5px;padding:8px 0;border-top:1px solid #eee}
-summary{cursor:pointer;color:#992453;font-weight:600}details{margin:10px 0}#abilities small{color:#62637b}
-body{background-image:radial-gradient(#f6d9e7 1px,transparent 1px);background-size:12px 12px}
-header{position:relative;isolation:isolate}
-header:after{content:"✦";position:absolute;right:6%;top:0;font-size:58px;color:#ffe38d;text-shadow:16px 12px #f53785;z-index:-1}
-header small{color:#b3e1ff;font-weight:bold}
-h1{width:fit-content;transform:rotate(-2deg);background:#c52169;margin:10px 0 14px;padding:0 32px 0 14px;clip-path:polygon(4% 0,100% 0,92% 100%,0 100%)}
-h2{border-left:6px solid #f53785;padding-left:10px;line-height:1.3;margin-bottom:10px}
-section:target,article:target{border-color:#f53785;box-shadow:4px 5px #ffbad8}
-time,#list span{font-weight:700}
-button{font-weight:bold;border:1px solid #301c44;box-shadow:2px 2px #301c44}
-button:hover{background:#b3e1ff}
-@media(prefers-reduced-motion:no-preference){nav a{transition:transform .16s}nav a:hover{transform:translateY(-3px)}}
+:root{
+  --ink:#102d68;--blue:#124eed;--aqua:#1bcefb;--pink:#ff709f;--muted:#47648b;
+  --line:#d8e9f8;--ice:#effaff;--page:1076px;
+  font:16px/1.7 system-ui,"Microsoft YaHei",sans-serif;color:var(--ink);scroll-padding-top:92px;
+}
+*{box-sizing:border-box}
+body,h1,h2,p{margin:0}
+body{background:linear-gradient(125deg,#f0fcff,#f8fcff 54%,#fff9fd) fixed}
+a{color:var(--blue);text-underline-offset:4px}
+a:hover{color:#bd2067}
+:focus-visible{outline:3px solid #1263c5;outline-offset:4px}
+small,article p,section p,footer{font-size:14px;color:var(--muted)}
+button,select,input{font:inherit;color:inherit}
+button,select,summary,label,input[type=checkbox]{cursor:pointer}
+header{position:relative;isolation:isolate;overflow:hidden;background:linear-gradient(120deg,#fff 6%,#e4fbff 43%,#78e9ff 75%,#1782f9)}
+.lead,main,nav div{width:min(var(--page),92%);margin:auto}
+.lead{padding:42px 0 36px}
+.lead small,.kicker{font:italic 800 12px/1.4 Arial,sans-serif;letter-spacing:.16em;color:#1261ce}
+.lead small{display:flex;align-items:center;gap:14px;letter-spacing:.09em}
+.lead small::before,.kicker::before{content:"";display:inline-block;width:24px;height:10px;transform:skewX(-32deg);background:linear-gradient(90deg,var(--aqua) 46%,transparent 46% 57%,var(--blue) 57% 76%,transparent 76% 88%,var(--pink) 88%)}
+h1{font-size:clamp(46px,5.25vw,74px);letter-spacing:.04em;line-height:1.25;transform:skewX(-10deg) rotate(-3deg);margin:16px 0 22px;width:fit-content;font-weight:1000}
+h1 span{color:var(--blue)}
+h1::after{content:"";position:absolute;inset:auto -7% -4px 4%;height:9px;background:linear-gradient(90deg,#70edff,var(--aqua),var(--pink));clip-path:polygon(0 45%,100% 0,86% 85%,7% 80%)}
+.lead p{max-width:min(52%,520px);font-size:15px;color:#2a507e;text-wrap:pretty}
+.sky{position:absolute;z-index:-1;inset:0;width:100%;height:100%;pointer-events:none}
+.rose{position:absolute;z-index:-1;left:74%;top:49%;width:min(43%,680px);height:116%;transform:translate(-50%,-50%);pointer-events:none}
+nav{position:sticky;top:0;z-index:2;background:rgb(255 255 255/.95);box-shadow:0 8px 35px #0767d410}
+nav div,.spread{display:flex;align-items:center;justify-content:space-between;gap:12px}
+nav div{padding:8px 0}
+nav a{display:flex;align-items:center;justify-content:center;position:relative;isolation:isolate;padding:10px;gap:12px;flex:1;text-decoration:none;font-weight:750;color:var(--ink)}
+nav a::before{content:"";position:absolute;inset:0 2%;z-index:-1;transform:skewX(-20deg) scaleX(.78);transform-origin:left;background:var(--ice);opacity:0}
+nav a::after{content:"";position:absolute;bottom:0;left:0;width:10%;height:3px;background:var(--pink);transform:skewX(-22deg) scaleX(0)}
+nav a i{font:italic 800 19px/1 Arial,sans-serif;color:var(--blue)}
+nav a:is(:hover,:focus-visible,[aria-current])::before{opacity:1;transform:skewX(-20deg) scaleX(1)}
+nav a:is(:hover,:focus-visible){color:var(--blue)}
+nav a[aria-current]::before{background:linear-gradient(105deg,#1140e3,#087eea)}
+nav a[aria-current]::after{transform:skewX(-22deg) scaleX(1)}
+nav a[aria-current],nav a[aria-current] i{color:white}
+nav a:last-child i{font-size:13px;letter-spacing:.05em}
+main{padding:34px 0 48px;display:grid;grid-template-columns:35fr 65fr;align-items:start;gap:32px}
+#catalog,footer{grid-column:1/-1}
+section,article{position:relative}
+#abilities,#catalog{background:linear-gradient(154deg,#e1f9ff,#fff 35%);border-radius:4px 36px 4px 18px;padding:26px;box-shadow:0 12px 40px #1860b70b}
+#abilities{border-top:3px solid var(--aqua)}
+.kicker{display:flex;align-items:center;gap:10px}
+h2{font-size:24px;line-height:1.4;font-weight:850;transform:skewX(-7deg)}
+section h2{margin:6px 0}
+select,input[type=search]{width:100%;background:white;border:1px solid #97ccee;border-radius:8px;padding:10px 12px;font-weight:650}
+select{margin-top:16px}
+input[type=search]{margin:16px 0 10px;font-weight:400}
+#cues strong{display:block;padding:14px 0 10px;color:#164aaf;font-size:15px}
+.cue,.row{display:grid;grid-template-columns:50px 1fr;gap:8px;padding:12px 0;border-top:1px solid var(--line);align-items:start}
+.cue{font-size:15px}
+.cue b{color:#a72966}
+summary{color:#104abb;font-weight:650;font-size:15px}
+details{padding:14px 0 10px;border-top:1px solid var(--line)}
+details p{margin:10px 0}
+#abilities small{display:block;line-height:1.75}
+#count{font-size:17px;font-weight:800;letter-spacing:.02em}
+#reset{background:none;border:0;padding:5px;color:#3d628d;font-size:14px}
+#reset:hover{color:#bd2067}
+progress{appearance:none;width:100%;height:7px;margin:9px 0 24px;background:#deecfb;border:0;border-radius:8px;display:block;overflow:hidden;accent-color:var(--blue)}
+progress::-webkit-progress-bar{background:#deecfb}
+progress::-webkit-progress-value{background:linear-gradient(95deg,var(--blue),var(--aqua) 72%,var(--pink));border-radius:8px}
+progress::-moz-progress-bar{background:linear-gradient(95deg,var(--blue),var(--aqua) 72%,var(--pink))}
+article{padding:0 0 15px}
+article+article{padding-top:16px}
+article h2{display:flex;gap:14px;align-items:center}
+article h2 i{font:italic 900 38px/1 Arial,sans-serif;letter-spacing:-.05em;color:var(--blue)}
+article .spread{flex-wrap:wrap;gap:6px}
+article .spread a{font-size:14px;font-weight:650;text-decoration:none;display:flex;align-items:center;gap:6px;white-space:nowrap}
+article .spread a::before{content:"";border:6px solid transparent;border-left:9px solid currentColor;border-right:none}
+article p{margin:10px 0 15px}
+.row{grid-template-columns:24px 56px 1fr;padding:14px 0;position:relative;isolation:isolate}
+.row::before{content:"";position:absolute;inset:0 -6px;z-index:-1;border-radius:8px;background:linear-gradient(90deg,#d3f6ff,#f5fcff);opacity:0;transform:scaleX(.8);transform-origin:left}
+.row:is(:focus-within,:hover)::before{opacity:1;transform:none}
+input[type=checkbox]{width:20px;height:20px;appearance:none;border-radius:50%;border:1.5px solid #78a7d4;margin:4px 0;display:grid;place-items:center;background:white}
+input:checked{background:var(--blue);border-color:var(--blue)}
+input:checked::after{content:"";width:8px;height:4px;margin-bottom:2px;border:solid white;border-width:0 0 2px 2px;transform:rotate(-45deg)}
+input:checked~label{color:#637d99;text-decoration:line-through}
+time,.cue a,#list span{font-weight:700;font-variant-numeric:tabular-nums}
+#list{display:grid;grid-template-columns:1fr 1fr;gap:0 40px}
+#list a{display:flex;gap:8px;align-items:baseline;padding:12px 0;border-bottom:1px solid var(--line);text-decoration:none}
+#list small{margin-left:auto;white-space:nowrap}
+#list span{min-width:34px;color:#b03171}
+footer{line-height:1.9}
+@media(min-width:951px) and (min-height:720px){
+  #abilities{position:sticky;top:88px;max-height:calc(100vh - 104px);overflow:auto;scrollbar-width:thin;scrollbar-color:#b6d5f9 transparent}
+}
+@media(max-width:950px){
+  main{grid-template-columns:1fr;gap:24px}
+  .lead p{font-size:14px;max-width:56%}
+  .rose{left:79%;width:47%}
+  #list{grid-template-columns:1fr}
+}
+@media(max-width:650px){
+  :root{scroll-padding-top:70px}
+  .lead{padding:24px 0 20px}
+  .lead small{font-size:11px;gap:8px}
+  .lead p{max-width:100%;margin-top:26px}
+  .rose{width:min(48%,238px);left:83%;height:auto;top:30%}
+  .sky{opacity:.44}
+  header{background:linear-gradient(125deg,#fff,#dcfaff 72%,#80e9ff)}
+  h1{font-size:clamp(30px,9vw,44px);margin-top:22px}
+  nav div{gap:0}
+  nav a{font-size:14px;padding:7px 1px;white-space:nowrap}
+  nav a i{display:none}
+  #abilities,#catalog{padding:20px 16px}
+  main{padding-top:22px}
+  h2{font-size:21px}
+  article h2{gap:9px}
+  article h2 i{font-size:30px}
+  .row{gap:6px;grid-template-columns:24px 44px 1fr}
+  #list a{font-size:15px;gap:4px}
+  #list small{font-size:12px}
+}
+@media(prefers-reduced-motion:no-preference){
+  :root{scroll-behavior:smooth}
+  .lead{animation:drift .65s cubic-bezier(.15,.8,.24,1) both}
+  .rose g.compass{transform-box:fill-box;transform-origin:center;animation:sway 9s ease-in-out infinite alternate}
+  .trail{animation:flow 24s linear infinite}
+  .glint{transform-box:fill-box;transform-origin:center;animation:pulse 2.7s ease-in-out infinite alternate}
+  .glint:nth-child(even){animation-delay:-2s}
+  .water{animation:float 8s ease-in-out infinite alternate}
+  nav a::before,nav a::after,.row::before{transition:opacity .18s,transform .32s cubic-bezier(.12,.78,.22,1)}
+  .cue,details[open] p,article:target .row,#list a{animation:drift .36s cubic-bezier(.18,.77,.24,1) both}
+  .cue:nth-child(3),article:target .row:nth-child(4){animation-delay:.05s}
+  .cue:nth-child(4),article:target .row:nth-child(n+5){animation-delay:.09s}
+  input:checked{animation:pop .32s ease-out}
+  progress::-webkit-progress-value{transition:width .35s ease-out}
+  @keyframes drift{from{opacity:0;transform:translate(12px,-5px)}to{opacity:1;transform:none}}
+  @keyframes sway{from{transform:rotate(-3deg)}to{transform:rotate(8deg)}}
+  @keyframes flow{to{stroke-dashoffset:-350}}
+  @keyframes pulse{from{opacity:.5;transform:scale(.64)}to{opacity:1;transform:scale(1)}}
+  @keyframes float{to{transform:translate(-20px,12px)}}
+  @keyframes pop{40%{transform:scale(1.28)}}
+}
 </style>
+<header>
+<svg class="sky" aria-hidden="true" viewBox="0 0 1280 280" preserveAspectRatio="none">
+ <defs>
+  <linearGradient id="sea"><stop stop-color="#08d6fc" stop-opacity="0"/><stop offset="1" stop-color="#0a4efb"/></linearGradient>
+  <linearGradient id="foam"><stop stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity=".85"/></linearGradient>
+ </defs>
+ <path fill="url(#sea)" d="M420 0H1280V280H370C890 214 705 97 1100 52C866 47 723 172 420 0Z"/>
+ <g class="water">
+  <path d="M370 264C897 292 899 62 1320 52V316H370Z" fill="url(#foam)" opacity=".7"/>
+  <path d="M442 283C811 274 1166 130 1320 24V316H442Z" fill="url(#sea)"/>
+  <path d="M323 314C810 264 1036 212 1320 92V316H323Z" fill="url(#foam)"/>
+  <path d="M622 300Q1070 265 1320 140M704 301Q1067 266 1320 211M462 -16Q760 240 1282 -84" fill="none" stroke="#fff" opacity=".7"/>
+ </g>
+ <path d="M1280 85V0H665Q1000 148 1280 85Z" fill="#fff" opacity=".12"/>
+</svg>
+<svg class="rose" aria-hidden="true" viewBox="0 0 500 300">
+ <defs>
+   <path id="star" d="M0 -12Q1 -1 10 0Q1 1 0 12Q-1 1 -10 0Q-1 -1 0 -12"/>
+   <linearGradient id="needle" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#c4faff"/><stop offset="1" stop-color="#25cbff"/></linearGradient>
+ </defs>
+ <g fill="none" stroke="#fff">
+  <circle cx="260" cy="151" r="144" opacity=".33"/>
+  <circle cx="260" cy="151" r="113" stroke-width="6" stroke-dasharray="1 7" opacity=".65"/>
+  <path d="M164 202A109 109 0 0 1 291 46M338 75A109 109 0 0 1 224 254" opacity=".79" stroke-width="2"/>
+  <ellipse cx="257" cy="151" rx="241" ry="58" transform="rotate(-18 257 151)" opacity=".68"/>
+  <ellipse class="trail" cx="257" cy="151" rx="222" ry="68" transform="rotate(-31 257 151)" stroke-width="2" stroke-dasharray="115 8 2 8 18 24"/>
+  <path d="M54 116H155L185 90M365 184L455 184" opacity=".7" stroke-dasharray="3 6"/>
+ </g>
+ <g transform="translate(260 151) rotate(25)">
+  <g class="compass">
+   <path d="M0 -119L23 -23L85 0L23 23L0 119L-23 23L-85 0L-23 -23Z" fill="#fff" stroke="#fff" stroke-width="4"/>
+   <path d="M0 -119L23 -23L0 0L-23 23L0 119V0L23 23L85 0H0L-23 -23L-85 0H0Z" fill="url(#needle)"/>
+   <path d="M0 -119L0 -8L-22 -22Z" fill="#ff709f"/>
+   <path d="M0 119L0 8L22 22ZM85 0H6L22 -22Z" fill="#124eed"/>
+   <circle r="16" fill="white"/>
+   <path d="M0 -11L9 0L0 11L-9 0Z" fill="#124eed"/>
+  </g>
+ </g>
+ <g fill="#fff">
+  <use class="glint" href="#star" x="68" y="176"/>
+  <use class="glint" href="#star" x="382" y="51"/>
+  <use class="glint" href="#star" x="162" y="54"/>
+  <use class="glint" href="#star" x="441" y="144"/>
+  <use class="glint" href="#star" x="272" y="259"/>
+  <use href="#star" x="343" y="222" fill="#ffbed4"/>
+  <circle cx="158" cy="193" r="4" fill="#ff709f"/>
+  <circle cx="80" cy="241" r="6" stroke="#fff" stroke-width="2" fill="none"/>
+  <circle cx="401" cy="120" r="4" />
+  <circle cx="227" cy="29" r="3" />
+  <circle cx="405" cy="239" r="13" fill="none" stroke="#fff" opacity=".58"/>
+  <circle cx="115" cy="90" r="18" fill="none" stroke="#fff" opacity=".85"/>
+ </g>
+</svg>
+<div class="lead">
+ <small>无限暖暖　/　2026.12.07 周次</small>
+ <h1>星光<span>的追寻</span></h1>
+ <p>先对照游戏里的三张追寻卡。若区域不同，直接查下方分区合集。时间码可跳到 B 站对应分 P，建议提前几秒观察起跳位置。</p>
+</div>
+</header>
+<nav aria-label="分区跟跑导航"><div>
+ <a href="#village" aria-current="location"><i aria-hidden="true">01</i>蒂多尼村</a>
+ <a href="#crown"><i aria-hidden="true">02</i>表达之冠</a>
+ <a href="#city"><i aria-hidden="true">03</i>彩魇城</a>
+ <a href="#catalog"><i aria-hidden="true">ALL</i>17 区索引</a>
+</div></nav>
 <main>
-<header><small>无限暖暖　/　2026.12.07 周次</small><h1>星光的追寻</h1>
-<p>先对照游戏里的三张追寻卡。若区域不同，直接查下方分区合集。时间码可跳到 B 站对应分 P，建议提前几秒观察起跳位置。</p></header>
-<nav><a href="#village">蒂多尼村</a><a href="#crown">表达之冠</a><a href="#city">彩魇城</a><a href="#catalog">17 区索引</a></nav>
 <section id="abilities">
+<div class="kicker" aria-hidden="true">ABILITY</div>
 <h2>出发前 · 能力套装</h2>
 <p>选择追寻卡上的地区，查看何时切换能力。时间码对应彤梨咚咚的教程，依据画面地标操作，不要按秒盲放。</p>
 <select id="area" aria-label="选择追寻区域"></select>
@@ -52,10 +221,14 @@ button:hover{background:#b3e1ff}
 </details>
 <small>仅列抽样字幕明确提及的动作。未标套装的路段仍可能需要其他能力。这里不会读取衣柜或自动换装。</small>
 </section>
+<div class="routes">
 <div class="spread"><strong id="count" aria-live="polite"></strong><button id="reset">清空勾选</button></div>
-<progress id="progress" value="0" max="15"></progress>
+<progress id="progress" aria-labelledby="count" value="0" max="15"></progress>
 <div id="guide"></div>
-<section id="catalog"><h2>分区跟跑合集</h2><p>彤梨咚咚 · 按分 P 标题整理。时长指视频长度。输入地名、能力或套装名筛选。</p>
+</div>
+<section id="catalog">
+<div class="kicker" aria-hidden="true">ALL ROUTES</div>
+<h2>分区跟跑合集</h2><p>彤梨咚咚 · 按分 P 标题整理。时长指视频长度。输入地名、能力或套装名筛选。</p>
 <input id="search" type="search" aria-label="筛选分区" placeholder="试试 小石树田村、黏黏爪 或 迷你星芒">
 <div id="list"></div></section>
 <footer>来源为彤梨咚咚的 <a href="https://www.bilibili.com/video/BV1YRkDzdEbM/">12 月 7 日攻略</a> 和
@@ -138,7 +311,7 @@ get('area').onchange=showCues;
 showCues();
 weekly.forEach(([id,name,duration,tip,steps],i)=>{
  const p=i+1;
- get('guide').insertAdjacentHTML('beforeend',`<article id="${id}"><div class="spread"><h2>0${p}　${name}</h2>
+ get('guide').insertAdjacentHTML('beforeend',`<article id="${id}"><div class="spread"><h2><i>0${p}</i>${name}</h2>
  <a href="${link(p)}">跟跑视频 · ${clock(duration)}</a></div><p>${tip}</p>`+
  steps.map(([t,hint])=>`<div class="row"><input type="checkbox" id="${id}-${t}"><a href="${link(p,t)}"><time>${clock(t)}</time></a><label for="${id}-${t}">${hint}</label></div>`).join('')+'</article>');
 });
@@ -169,5 +342,30 @@ function filter(){
 get('search').oninput=filter;
 filter();
 document.querySelectorAll('a[href^="https:"]').forEach(a=>{a.target='_blank';a.rel='noopener noreferrer'});
+// 用当前阅读位置移动选中标记。手动切换能力区域时不改变跟跑位置。
+const tabs=[...document.querySelectorAll('nav a')];
+const sections=tabs.map(tab=>get(tab.hash.slice(1)));
+const nav=document.querySelector('nav');
+let activeTab;
+
+function syncTab(){
+ const top=nav.offsetHeight+60;
+ const current=Math.max(0,sections.filter(el=>el.getBoundingClientRect().top<top).length-1);
+ if(current===activeTab)return;
+ activeTab=current;
+ tabs.forEach((tab,i)=>{
+  if(i===activeTab)tab.setAttribute('aria-current','location');
+  else tab.removeAttribute('aria-current');
+ });
+}
+for(const [i,tab] of tabs.entries()){
+ if(i<weekly.length)tab.addEventListener('click',()=>{
+  get('area').value=String([16,17,13][i]);
+  showCues();
+ });
+}
+window.addEventListener('scroll',syncTab,{passive:true});
+window.addEventListener('resize',syncTab);
+syncTab();
 </script>
 </html>
