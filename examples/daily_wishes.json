@@ -1,0 +1,13 @@
+{
+  "score": 100,
+  "energy": 87,
+  "exchange_seconds": 30,
+  "wishes": [
+    {"name": "登录", "kind": "done", "points": 100},
+    {"name": "完成一次幻境挑战", "kind": "sweep", "points": 200, "seconds": 18, "energy": 40},
+    {"name": "消耗活跃能量", "kind": "energy", "points": 100, "energy": 40},
+    {"name": "拍照", "kind": "task", "points": 100, "seconds": 12},
+    {"name": "完成小游戏", "kind": "task", "points": 200, "seconds": 150},
+    {"name": "参加聚会", "kind": "unavailable", "points": 100}
+  ]
+}

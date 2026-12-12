@@ -60,12 +60,16 @@ def run_session(goal, mode, trace, stop, messages):
 def main():
     import tkinter as tk
     from tkinter import ttk
+    from console.daily import DailyPanel
 
     os.chdir(Path(__file__).resolve().parent)
     root = tk.Tk()
     root.title('星海导航')
-    panel = ttk.Frame(root, padding=24)
-    panel.pack(fill='both', expand=True)
+    tabs = ttk.Notebook(root)
+    tabs.pack(fill='both', expand=True)
+    panel = ttk.Frame(tabs, padding=24)
+    tabs.add(panel, text='星海导航')
+    tabs.add(DailyPanel(tabs), text='朝夕心愿')
     panel.columnconfigure(0, weight=1)
     ttk.Label(panel, text='星海导航', font=('Microsoft YaHei UI', 18, 'bold')).grid(sticky='w')
     ttk.Label(panel, text='采集目标（多个目标用英文逗号分隔）').grid(sticky='w', pady=(18, 5))
@@ -94,6 +98,7 @@ def main():
                         root.destroy()
                     else:
                         start.configure(state='normal')
+                        tabs.tab(1, state='normal')
                         cancel.configure(state='disabled')
                     return
                 status.set(message)
@@ -103,6 +108,7 @@ def main():
     def launch():
         stop.clear()
         start.configure(state='disabled')
+        tabs.tab(1, state='disabled')
         cancel.configure(state='normal')
         status.set('正在加载地图和采集点…')
         Thread(target=run_session, args=(goal.get(), mode.get(), trace.get(), stop, messages)).start()
