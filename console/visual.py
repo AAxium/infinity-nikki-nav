@@ -385,6 +385,7 @@ class Navigation(OceanPage):
         self.start = ttk.Button(self, text='开始', style='Action.TButton', cursor='hand2')
         self.cancel = ttk.Button(self, text='停止', state='disabled', style='Cancel.TButton', cursor='hand2')
         self.settings = False
+        self.calibrate = ttk.Button(self, text="视觉标定中心", command=self.open_calibration, cursor="hand2")
         self.options = ttk.Button(self, text='设置', command=self.toggle_settings, cursor='hand2')
         self.plan = ttk.Button(self, text='进入心愿规划', style='Action.TButton', command=lambda: self.switch(1), cursor='hand2')
         self.guide = ttk.Button(self, text='跟跑手册', style='TButton', cursor='hand2')
@@ -398,11 +399,17 @@ class Navigation(OceanPage):
     def set_running(self, running):
         self.running = running
         state = 'disabled' if running else 'normal'
-        for widget in (self.goal, self.trace_box, self.start, self.options, self.guide, self.prepare, self.pursue, self.plan, *self.routes.values()):
+        for widget in (self.goal, self.trace_box, self.start, self.options, self.calibrate, self.guide, self.prepare, self.pursue, self.plan, *self.routes.values()):
             widget.configure(state=state)
         self.tabs.tab(1, state=state)
         self.cancel.configure(state='normal' if running else 'disabled')
         self.schedule()
+
+    def open_calibration(self):
+        if self.settings and not self.running:
+            from console.calibration import Calibration
+
+            Calibration(self)
 
     def toggle_settings(self):
         if self.running:
@@ -587,6 +594,7 @@ class Navigation(OceanPage):
             return
         self.start.configure(text='开始模拟' if self.settings else '开始采集')
         if self.settings:
+            self.place_control(self.calibrate, x + 240, y + 346, 210, 54)
             self.text(x, y + 333, '模拟目标', 19)
             self.text(x, y + 389, '星光追寻   ×   2', 21, BERRY)
         else:
