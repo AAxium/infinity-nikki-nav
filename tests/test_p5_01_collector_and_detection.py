@@ -170,12 +170,12 @@ class CollectionInteractorTest(unittest.TestCase):
                 now_ts=100.0,
             )
 
-            # 1. 成功路径：观测到目标 -> 发送 1 次 F -> 下一帧目标与提示消失 -> SUCCESS + COLLECTED_COOLDOWN + 流水
+            # 1. 成功路径：观测到目标 -> 发送 1 次 F -> 收到独立拾取回执 -> SUCCESS + COLLECTED_COOLDOWN + 流水
             r1 = interactor.step('n_ok', 'stardust', _make_collectible_frame(True, True), expected_yield=2, now_ts=100.0)
             self.assertEqual(r1.status, CollectionOutcomeStatus.INTERACTION_RETRYING)
             self.assertEqual(spy.key_downs('F'), 1)
 
-            r2 = interactor.step('n_ok', 'stardust', _make_empty_playfield_frame(), expected_yield=2, now_ts=100.2)
+            r2 = interactor.step('n_ok', 'stardust', _make_empty_playfield_frame(), expected_yield=2, pickup_feedback_detected=True, now_ts=100.2)
             self.assertEqual(r2.status, CollectionOutcomeStatus.SUCCESS)
             self.assertEqual(r2.actual_yield, 2)
             node_after = mgr.get_node('n_ok')

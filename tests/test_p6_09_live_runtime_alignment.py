@@ -168,6 +168,9 @@ class ContactPickupModeTest(unittest.TestCase):
 
         stardust_frame = np.full((540, 960, 3), (75, 100, 80), dtype=np.uint8)
         cv2.circle(stardust_frame, (480, 310), 14, (240, 75, 245), -1)
+        cv2.rectangle(stardust_frame, (580, 275), (695, 310), (30, 30, 35), -1)
+        cv2.rectangle(stardust_frame, (590, 282), (612, 303), (248, 248, 248), -1)
+        cv2.rectangle(stardust_frame, (622, 287), (678, 298), (242, 242, 242), -1)
 
         with NavDatabase(':memory:') as db:
             rm = ResourceManager(db)

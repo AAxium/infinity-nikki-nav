@@ -37,12 +37,13 @@ class DailyPanel(OceanPage):
         for key, label, default in [
             ('score', '当前积分', ''),
             ('energy', '现有体力', ''),
-            ('exchange_seconds', '兑换预计秒数', '30'),
+            ('exchange_seconds', '兑换秒数', '30'),
+            ('stock_units', '可兑份数', ''),
         ]:
             ttk.Label(summary, text=label).pack(side='left')
             var = tk.StringVar(self, value=default)
             self.totals[key] = var
-            ttk.Entry(summary, width=6, textvariable=var, font=self.field_font, style='Wish.TEntry').pack(
+            ttk.Entry(summary, width=5, textvariable=var, font=self.field_font, style='Wish.TEntry').pack(
                 side='left', padx=(5, 16)
             )
             var.trace_add('write', self.invalidate)
@@ -81,7 +82,7 @@ class DailyPanel(OceanPage):
         ttk.Label(
             self.form,
             text='普通任务和扫荡填预计秒数。体力栏填单次扫荡消耗或心愿还差的体力。\n'
-            '当前积分应包含已完成的心愿。此页仅计算方案，不操作游戏。',
+            '可兑份数留空按体力估算，填 0 不兑换。当前积分包含已完成心愿。',
             foreground=MUTED,
         ).grid(row=2, column=0, sticky='w')
         buttons = ttk.Frame(self.form)
@@ -162,6 +163,9 @@ class DailyPanel(OceanPage):
                 ('exchange_seconds', self.totals['exchange_seconds'], '兑换预计秒数'),
             )
         }
+        stock = self.totals['stock_units'].get().strip()
+        if stock:
+            data['stock_units'] = _integer(stock, '可兑份数')
         data['wishes'] = []
         for i, row in enumerate(self.rows, 1):
             wish = {'name': row['name'].get().strip(), 'kind': LABELS[row['kind'].get()]}
@@ -217,7 +221,7 @@ class DailyPanel(OceanPage):
 
     def populate(self, data):
         for key, var in self.totals.items():
-            var.set(data[key])
+            var.set(data.get(key, ''))
         for row, wish in zip(self.rows, data['wishes']):
             for key, var in row.items():
                 var.set(KINDS[wish[key]] if key == 'kind' else wish.get(key, ''))

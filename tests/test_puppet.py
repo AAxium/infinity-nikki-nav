@@ -29,3 +29,9 @@ class PuppetTest(unittest.TestCase):
                 self.assertEqual(a.size, size)
                 self.assertEqual(a.mode, 'RGBA')
                 self.assertNotEqual(a.crop((0, 410, width, 625)), b.crop((0, 410, width, 625)))
+
+    def test_high_dpi_limits_work_grid_only(self):
+        with Image.open(ART / 'starlight.png') as source:
+            rig = Puppet('starlight', source, (964, 1466))
+            self.assertEqual(rig.grid_size[0], 720)
+            self.assertEqual(rig.render(1.65).size, (964, 1466))

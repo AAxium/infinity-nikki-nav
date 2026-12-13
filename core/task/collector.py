@@ -3,7 +3,7 @@
 状态闭环：
   1. 前置安全门控（急停 / 失焦 / 低置信度立即释放全键并返回 HALTED_BY_SAFETY）
   2. 多帧存在性核验：连续 presence_check_frames 帧无目标且无提示 -> mark_unavailable(VISUAL_DEPLETED)
-  3. 静止单次 F 键交互（带冷却防连按）-> 多帧确认目标与提示消失或收到拾取反馈 -> mark_collected + 流水落库
+  3. 静止单次 F 键交互（带冷却防连按）-> 核验独立拾取反馈 -> mark_collected + 流水落库
   4. 达到 max_interact_attempts 仍未确认 -> mark_unavailable(INTERACTION_TIMEOUT) 避免死循环
 """
 from __future__ import annotations
@@ -64,6 +64,7 @@ class CollectorConfig:
     unavailable_retry_after_sec: float = 300.0
     contact_materials: Tuple[str, ...] = ('starlight_pursuit',)
     contact_confirm_distance_world: float = 3.5
+    simulated_pickups: bool = False
 
     def __post_init__(self) -> None:
         if int(self.presence_check_frames) <= 0:
@@ -114,6 +115,8 @@ class CollectionInteractor:
         )
         self._contact_seen_frames: int = 0
         self._contact_view = None
+        self._receipt_frames = 0
+        self._awaiting_receipt = False
 
     @property
     def contact_visible(self) -> bool:
@@ -131,6 +134,8 @@ class CollectionInteractor:
         self._contact_tracker.reset()
         self._contact_seen_frames = 0
         self._contact_view = None
+        self._receipt_frames = 0
+        self._awaiting_receipt = False
 
     def _safe_mark_collected(self, node_id: str, actual_yield: int, now_ts: float) -> None:
         if self._resource_manager.get_node(node_id) is not None:
@@ -219,6 +224,26 @@ class CollectionInteractor:
                 else ('contact' if material_type in self._config.contact_materials else 'key')
             )
         )
+        if mode != 'contact':
+            if det.reason in ('black_screen', 'overexposed_screen'):
+                self.reset()
+                return CollectionStepResult(
+                    CollectionOutcomeStatus.HALTED_BY_SAFETY, node_id, material_type, 0, 0, det,
+                    'invalid_collection_frame',
+                )
+            # 提示框自身也能使 detected 为真。物品轮廓和交互提示必须同时存在。
+            ready = det.prompt_visible and det.bbox_norm is not None and det.material_type == material_type
+            receipt = self._detector.receipts.get(material_type)
+            visible = receipt is not None and receipt.matches(frame_bgr)
+            if not self._attempt_count and (visible or pickup_feedback_detected):
+                # 进入点位时已有旧提示，等它退场，不能把目标登记为空点。
+                self._absent_frames = 0
+                return CollectionStepResult(
+                    CollectionOutcomeStatus.INTERACTION_RETRYING, node_id, material_type,
+                    0, 0, det, 'waiting_old_receipt',
+                )
+            if self._attempt_count:
+                self._receipt_frames = self._receipt_frames + 1 if visible else 0
         if mode == 'contact':
             nearby = distance_to_target is None or distance_to_target <= self._config.contact_confirm_distance_world
             valid = nearby and det.reason not in ('black_screen', 'overexposed_screen')
@@ -232,7 +257,7 @@ class CollectionInteractor:
                 self._contact_tracker.reset()
             self._contact_view = view if valid else None
             signal = valid and self._contact_tracker.update(det, target_materials={material_type}).triggered
-            if pickup_feedback_detected or (signal and not det.detected):
+            if (valid and pickup_feedback_detected and self._contact_seen_frames) or (signal and not det.detected):
                 self._safe_mark_collected(node_id, actual_yield=expected_yield, now_ts=ts)
                 self.reset()
                 return CollectionStepResult(
@@ -288,20 +313,37 @@ class CollectionInteractor:
 
         # 2. 已触发过交互 -> 确认结果或冷却后重试/超时放弃
         if self._attempt_count > 0:
-            if pickup_feedback_detected or (
-                not det.detected and not det.prompt_visible and det.reason == 'not_found'
-            ):
+            simulated = self._config.simulated_pickups and det.reason == 'not_found'
+            if pickup_feedback_detected or simulated or self._receipt_frames >= 2:
+                quantity = receipt.quantity if self._receipt_frames >= 2 else int(expected_yield)
                 attempts = self._attempt_count
-                self._safe_mark_collected(node_id, actual_yield=expected_yield, now_ts=ts)
+                self._safe_mark_collected(node_id, actual_yield=quantity, now_ts=ts)
                 self.reset()
                 return CollectionStepResult(
                     status=CollectionOutcomeStatus.SUCCESS,
                     node_id=node_id,
                     material_type=material_type,
                     attempt_count=attempts,
-                    actual_yield=int(expected_yield),
+                    actual_yield=quantity,
                     detection=det,
                     message='pickup_confirmed',
+                )
+
+            # 提示一旦消失，即使重现也不再重试，防止误点下一目标。
+            if not ready or visible:
+                self._awaiting_receipt = True
+            if self._awaiting_receipt:
+                if ts - self._last_interact_ts < 2.0:
+                    return CollectionStepResult(
+                        CollectionOutcomeStatus.INTERACTION_RETRYING, node_id, material_type,
+                        self._attempt_count, 0, det, 'waiting_pickup_receipt',
+                    )
+                attempts = self._attempt_count
+                self._safe_mark_unavailable(node_id, reason='PICKUP_UNCONFIRMED', now_ts=ts)
+                self.reset()
+                return CollectionStepResult(
+                    CollectionOutcomeStatus.INTERACTION_TIMEOUT, node_id, material_type,
+                    attempts, 0, det, 'pickup_unconfirmed',
                 )
 
             if (ts - self._last_interact_ts) < self._config.interact_cooldown_sec:
@@ -357,7 +399,7 @@ class CollectionInteractor:
             )
 
         # 3. 尚未交互 -> 存在性核验
-        if det.detected or det.prompt_visible:
+        if ready:
             self._absent_frames = 0
             ok, exec_reason = self._executor.execute_command(
                 ControlCommand(interact_key=self._config.interact_key, reason='collect_interact'),

@@ -153,7 +153,11 @@ class Puppet:
         self.body = image.copy()
         self._separate()
         # 采样坐标与网格均以像素中心对齐。只在窗口缩放时创建。
-        w, h = size
+        # 只限制骨骼采样网格，最终输出仍与窗口及视差图层逐像素对齐。
+        w = min(size[0], 720)
+        h = round(size[1] * w / size[0])
+        self.grid_size = w, h
+        self.uv = np.empty((h, w, 2), dtype='float32')
         self.scale = image.width / 470
         yy, xx = np.indices((h, w), dtype='float32')
         self.rest = (np.stack([xx, yy], axis=2) + 0.5) * (image.width / w) - 0.5
@@ -279,8 +283,10 @@ class Puppet:
         angle = self.part.degrees * (0.78 * sin(phase) + 0.22 * sin(phase * 1.74))
         piece = self.sprite.rotate(angle, resample=Image.Resampling.BILINEAR, center=self.pivot)
         source.alpha_composite(piece, self.box[:2])
-        uv = cv2.resize(self._pose(t), self.size, interpolation=cv2.INTER_CUBIC)
+        uv = cv2.resize(self._pose(t), self.grid_size, dst=self.uv, interpolation=cv2.INTER_CUBIC)
         uv += self.rest
         rgba = cv2.cvtColor(np.asarray(source), cv2.COLOR_RGBA2mRGBA)
         frame = cv2.remap(rgba, uv, None, cv2.INTER_LINEAR)
+        if self.grid_size != self.size:
+            frame = cv2.resize(frame, self.size, interpolation=cv2.INTER_LINEAR)
         return Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_mRGBA2RGBA))

@@ -791,6 +791,7 @@ class AutonomousCollectorApp:
             resource_manager=self._resource_manager,
             db=self._db,
             config=CollectorConfig(
+                simulated_pickups=self._config.dry_run,
                 interact_key='F',
                 presence_check_frames=2,
                 max_interact_attempts=3,

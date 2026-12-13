@@ -129,19 +129,24 @@ class Live:
         self.executor.keyboard.release_all()
 
 
-def run(config, markers, device, log=print):
+def run(config, markers, device, log=print, *, prepare_only=False):
     if sum(k in config for k in ('daily', 'route', 'pursuit')) != 1:
         raise ValueError('请只指定日常或路线一种流程')
     if 'pursuit' in config:
-        pursue(config, markers, device, log)
-        return
+        pursue(config, markers, device, log, prepare_only=prepare_only, require_run=not prepare_only)
+        if prepare_only:
+            log('已完成预选检查，未执行路线')
+            return 'prepared'
+        return 'completed'
+    if prepare_only:
+        raise ValueError('仅追寻配置支持预选')
     if 'daily' in config:
         data = read_daily(config['daily'], markers, device.frame())
         device.pause()
         if data != read_daily(config['daily'], markers, device.frame()):
             raise ValueError('两帧心愿数据不一致')
         log(describe_plan(plan_daily(data)))
-        raw = daily_steps(data, config['recipes'])
+        raw = daily_steps(data, config['recipes'], markers)
         if (
             isinstance(device, Live)
             and raw
@@ -155,6 +160,7 @@ def run(config, markers, device, log=print):
     steps = compile_steps(raw, markers, config.get('bindings', {}))
     execute(steps, markers, device, log)
     log(f'已核对 {len(steps)} 步画面结果')
+    return 'completed'
 
 
 def record(directory, capture, guard, seconds):
@@ -184,7 +190,10 @@ def main(argv=None):
     mode.add_argument('--replay', type=Path, help='仅回放按文件名排序的 PNG')
     mode.add_argument('--live', action='store_true', help='执行已校准的追寻路线，会输入键鼠')
     mode.add_argument('--live-daily', action='store_true', help='执行心愿，可能扫荡一次和兑换闪亮泡泡')
+    parser.add_argument('--prepare-only', action='store_true', help='仅追寻预选，可配合 --live 或 --replay')
     args = parser.parse_args(argv)
+    if args.prepare_only and not (args.live or args.replay):
+        parser.error('--prepare-only 需要 --live 或 --replay')
     try:
         if args.report and not args.replay:
             parser.error('--report 仅用于离线回放')
@@ -209,9 +218,16 @@ def main(argv=None):
                             print(message)
                             events.append({'frame': device.tick, 'message': message})
 
-                        result = {'passed': False, 'events': events, 'inputs': device.sent}
+                        result = {
+                            'passed': False,
+                            'stage': 'failed',
+                            'events': events,
+                            'inputs': device.sent,
+                        }
                         try:
-                            run(config, markers, device, trace)
+                            result['stage'] = run(
+                                config, markers, device, trace, prepare_only=args.prepare_only
+                            )
                             result['passed'] = True
                         except Exception as exc:
                             result['error'] = str(exc)
@@ -220,7 +236,7 @@ def main(argv=None):
                             result['frames'] = device.tick
                             json.dump(result, report, ensure_ascii=False, indent=2)
                 else:
-                    run(config, markers, device)
+                    run(config, markers, device, prepare_only=args.prepare_only)
                 return 0
             if config.get('simulation') or args.live_daily != ('daily' in config):
                 raise ValueError('模拟配置或实机模式与配置不符')
@@ -242,7 +258,7 @@ def main(argv=None):
                 with args.capture.open('xb') as out:
                     out.write(cv2.imencode('.png', frame)[1].tobytes())
             else:
-                run(config, markers, Live(capture, guard))
+                run(config, markers, Live(capture, guard), prepare_only=args.prepare_only)
         return 0
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, cv2.error, AttributeError) as exc:
         print(f'流程停止：{exc}', file=sys.stderr)

@@ -180,8 +180,7 @@ def pursue(config, markers, device, log=print, *, prepare_only=False, require_ru
             for key in ('region', 'finish', 'pickup'):
                 if checks.get(key) not in markers.regions:
                     raise ValueError(f'{card} 缺少区域、拾取或完成标记 {key}')
-            if len({checks[k] for k in ('region', 'finish', 'pickup')}) != 3:
-                raise ValueError('区域、拾取和完成标记必须独立')
+            markers.require_independent([checks[k] for k in ('region', 'finish', 'pickup')])
             for node in KNOWLEDGE['routes'][card]['nodes']:
                 if checks.get(node) not in markers.regions:
                     raise ValueError(f'缺少节点标定 {node}')

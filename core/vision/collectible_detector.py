@@ -86,6 +86,48 @@ class CollectibleDetection:
     reason: str = ''
 
 
+@dataclass(frozen=True)
+class PickupReceipt:
+    """固定区域内带材料名和数量的独立拾取提示。"""
+
+    region: tuple
+    patch: np.ndarray
+    quantity: int
+
+    @classmethod
+    def load(cls, root, spec):
+        x, y, w, h = spec['rect']
+        qty = spec['quantity']
+        if (
+            not all(type(v) is int for v in (x, y, w, h, qty))
+            or qty < 1
+            or min(x, y) < 0
+            or min(w, h) < 8
+            or x + w > 960
+            or y + h > 540
+        ):
+            raise ValueError('拾取回执范围或数量无效')
+        frame = cv2.imdecode(np.fromfile(root / spec['file'], np.uint8), cv2.IMREAD_COLOR)
+        if frame is None or frame.shape != (540, 960, 3):
+            raise ValueError('拾取回执需要 960×540 截图')
+        region = np.s_[y : y + h, x : x + w]
+        patch = frame[region].copy()
+        if patch.std(axis=(0, 1)).max() < 12:
+            raise ValueError('拾取回执缺少纹理')
+        return cls(region, patch, qty)
+
+    def matches(self, frame):
+        if frame.shape != (540, 960, 3):
+            return False
+        roi = frame[self.region]
+        diff = cv2.absdiff(roi, self.patch)
+        return (
+            diff.mean() < 8
+            and np.mean(diff > 40) < 0.015
+            and cv2.matchTemplate(roi, self.patch, cv2.TM_CCOEFF_NORMED)[0, 0] >= 0.97
+        )
+
+
 class CollectibleDetector:
     """960×540 归一化采集物与 F 键拾取提示视觉检测器。"""
 
@@ -94,6 +136,7 @@ class CollectibleDetector:
         config: Optional[CollectibleDetectorConfig] = None,
         profiles: Optional[Dict[str, MaterialVisualProfile]] = None,
     ) -> None:
+        self.receipts: dict[str, PickupReceipt] = {}
         self._config: CollectibleDetectorConfig = config or CollectibleDetectorConfig()
         self._profiles: Dict[str, MaterialVisualProfile] = dict(DEFAULT_MATERIAL_PROFILES)
         if profiles:
@@ -274,7 +317,17 @@ class CollectibleDetector:
     ) -> 'CollectibleDetector':
         """从 JSON 配置文件加载多材料视觉特征并构造 CollectibleDetector。"""
         profiles = load_profiles_from_json(json_path)
-        return cls(config=config, profiles=profiles)
+        detector = cls(config=config, profiles=profiles)
+        path = Path(json_path)
+        if path.is_file():
+            raw = json.loads(path.read_text(encoding='utf-8'))
+            items = raw.get('profiles') if isinstance(raw, dict) else None
+            if not isinstance(items, dict):
+                return detector
+            for name, spec in items.items():
+                if isinstance(spec, dict) and 'receipt' in spec:
+                    detector.receipts[name] = PickupReceipt.load(path.parent, spec['receipt'])
+        return detector
 
 
 def load_profiles_from_json(json_path: str | Path) -> Dict[str, MaterialVisualProfile]:

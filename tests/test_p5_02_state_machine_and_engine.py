@@ -361,6 +361,7 @@ class CollectionTaskEngineE2ETest(unittest.TestCase):
             resource_manager=rm,
             db=db,
             config=CollectorConfig(
+                simulated_pickups=True,
                 interact_key='F',
                 presence_check_frames=2,
                 max_interact_attempts=3,

@@ -59,6 +59,24 @@ class Markers:
             and cv2.matchTemplate(actual, patch, cv2.TM_CCOEFF_NORMED)[0, 0] >= 0.97
         )
 
+    def same_evidence(self, a, b):
+        """同一截图区域换名、裁边或轻微偏移，不能当作两份凭据。"""
+        (ay, ax), pa, _ = self.regions[a]
+        (by, bx), pb, _ = self.regions[b]
+        x, y = max(ax.start, bx.start), max(ay.start, by.start)
+        w, h = min(ax.stop, bx.stop) - x, min(ay.stop, by.stop) - y
+        if w <= 0 or h <= 0 or w * h * 3 < 0.8 * min(pa.size, pb.size):
+            return False
+        left = pa[y - ay.start : y - ay.start + h, x - ax.start : x - ax.start + w]
+        right = pb[y - by.start : y - by.start + h, x - bx.start : x - bx.start + w]
+        return cv2.absdiff(left, right).mean() < 8
+
+    def require_independent(self, names):
+        for i, name in enumerate(names):
+            for other in names[:i]:
+                if self.same_evidence(name, other):
+                    raise ValueError(f'标记必须独立，不能复用画面：{name} / {other}')
+
     def read(self, frame, choices, *, pending=False):
         hits = [value for name, value in choices.items() if self.matches(frame, name)]
         if not hits and pending:
@@ -86,7 +104,7 @@ def read_daily(spec, markers, frame):
     return data
 
 
-def daily_steps(data, recipes):
+def daily_steps(data, recipes, markers=None):
     """使用结构化任务标识，避免从显示文字反推消费授权。"""
     best = plan_daily(data)['best']
     if not best:
@@ -97,6 +115,13 @@ def daily_steps(data, recipes):
     jobs.extend(('task', name, 0, 0) for name in best['task_names'])
     if best['exchange_units']:
         jobs.append(('bubbles', '闪亮泡泡', best['exchange_units'], best['exchange_energy']))
+    # 包括今天不执行的消费配方，普通任务和返回步骤也不能借用确认按钮。
+    protected = {
+        recipe[-1]['target']
+        for key, recipe in recipes.items()
+        if key.startswith(('sweep/', 'bubbles/')) and recipe and recipe[-1].get('action') == 'click'
+    }
+    payments = set()
     balance = data['energy']
     steps = []
     for kind, name, count, cost in jobs:
@@ -116,6 +141,7 @@ def daily_steps(data, recipes):
             # 不接受配置传入的余额、费用或数量，全部由当天最优方案派生。
             if any(s.get('target') == steps[-1]['target'] for s in recipe[:-1] if s['action'] == 'click'):
                 raise ValueError('同一消费操作不得重复点击确认')
+            payments.add(len(steps) - 1)
             steps[-1]['before'] = [
                 *steps[-1]['before'],
                 *(['stock/ready'] if kind == 'bubbles' else []),
@@ -135,8 +161,19 @@ def daily_steps(data, recipes):
     blocked = recipes.get('blocked', [])
     if not isinstance(blocked, list):
         raise TypeError('日常拦截标记必须为列表')
-    for step in steps:
+    for i, step in enumerate(steps):
         step['blocked'] = [*blocked, *step.get('blocked', [])]
+        if i in payments:
+            if markers is not None:
+                markers.require_independent(list(dict.fromkeys(step['before'])))
+            continue
+        if step['action'] == 'click':
+            target = step['target']
+            for button in protected:
+                if target == button or (markers is not None and markers.same_evidence(target, button)):
+                    raise ValueError('普通步骤不能复用消费确认按钮')
+        if step['action'] != 'wait':
+            step['before_blocked'] = sorted(protected)
     return steps
 
 
@@ -198,7 +235,10 @@ def _wait(step, markers, device, label, *, before):
     previous = None
     while device.now() < deadline:
         frame = device.frame()
-        if any(markers.matches(frame, n) for n in step.get('blocked', ())):
+        blocked = step.get('blocked', ())
+        if before:
+            blocked = (*blocked, *step.get('before_blocked', ()))
+        if any(markers.matches(frame, n) for n in blocked):
             raise ValueError(f'{label} 遇到禁止操作的画面')
         ready = all(markers.matches(frame, n) for n in names)
         done = before and all(markers.matches(frame, n) for n in step['after'])

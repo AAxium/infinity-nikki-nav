@@ -364,7 +364,7 @@ class Navigation(OceanPage):
     hints = (
         '填写今日心愿，计算达到满奖所需的时间和体力。',
         '对照游戏内的追寻卡选择路线，打开对应的跟跑提示。',
-        '将向游戏发送键鼠输入。请检查定位和目标，按 F12 或 End 急停。',
+        '将向游戏发送键鼠输入。按键采集须标定拾取回执才能计数。',
     )
     row_step = (-12, 82)
     names = ('DAILY WISHES', 'STARLIGHT PURSUIT', 'AUTO COLLECT')

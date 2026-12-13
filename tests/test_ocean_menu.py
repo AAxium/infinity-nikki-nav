@@ -177,3 +177,23 @@ class OceanMenuTest(unittest.TestCase):
         nav.choose(2)
         self.assertFalse(nav.settings)
         self.assertEqual(nav.start.cget('text'), '开始采集')
+
+    def test_stock_roundtrip(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from tasks.daily_plan import plan_daily
+
+        sample = json.loads(Path('examples/daily_wishes.json').read_text(encoding='utf8'))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'saved.json'
+            for limit in (0, 1, None):
+                data = sample if limit is None else dict(sample, stock_units=limit)
+                self.daily.populate(data)
+                with patch('tkinter.filedialog.asksaveasfilename', return_value=str(path)):
+                    self.daily.save()
+                self.daily.load(path)
+                self.assertEqual(self.daily.read(), data)
+                self.assertEqual(plan_daily(self.daily.read()), plan_daily(data))
