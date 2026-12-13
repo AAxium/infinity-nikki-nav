@@ -185,7 +185,8 @@ class DailyPanel(OceanPage):
     def scan(self):
         import cv2
 
-        from tasks.visual_flow import image, load_profile, read_daily
+        from core.reference_frame import load_source
+        from tasks.visual_flow import load_profile, read_daily
 
         profile = filedialog.askopenfilename(
             parent=self, title='选择心愿标定配置', filetypes=[('配置', '*.json')]
@@ -199,7 +200,7 @@ class DailyPanel(OceanPage):
             return
         try:
             config, markers = load_profile(profile)
-            data = read_daily(config['daily'], markers, image(screenshot))
+            data = read_daily(config['daily'], markers, load_source(screenshot))
         except (OSError, KeyError, TypeError, AttributeError, ValueError, cv2.error) as exc:
             self.result.set(f'截图识别失败，已保留原表格　{exc}')
             return

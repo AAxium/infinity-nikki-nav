@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections import deque
 import ctypes
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 import json
 import math
@@ -27,6 +27,7 @@ from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 import cv2
 import numpy as np
 
+from core.reference_frame import check_client
 from core.contracts import (
     ConfidenceLevel,
     FramePacket,
@@ -1353,6 +1354,10 @@ class AutonomousCollectorApp:
                     if isinstance(self._keyboard, HwndMessageKeyboardDriver):
                         self._keyboard.set_hwnd(find_viewport_hwnd(win.hwnd))
                     pkt = self._capturer.capture()
+                    try:
+                        check_client(pkt.raw_size)
+                    except ValueError as exc:
+                        return self.trigger_emergency_stop(str(exc), now_ts=ts)
                     frame = pkt.norm_bgr
                     if fg is None:
                         fg = bool(pkt.is_foreground)

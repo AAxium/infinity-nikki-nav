@@ -17,7 +17,7 @@ from core.input_ctrl import (
     Win32MouseDriver,
     enable_dpi_awareness,
 )
-from core.reference_frame import FULL_HD
+from core.reference_frame import FULL_HD, check_client, load_source
 from core.safety import SafetyGuard
 from tasks.daily_plan import describe_plan, plan_daily
 from tasks.pursuit import pursue
@@ -33,6 +33,8 @@ from tasks.visual_flow import (
 
 
 class Replay:
+    daily = False
+
     def __init__(self, directory):
         self.frames = iter(sorted(directory.glob('*.png')))
         self.tick = 0
@@ -43,7 +45,7 @@ class Replay:
         if path is None:
             raise ValueError('回放帧不足，不能确认完成')
         self.tick += 1
-        return image(path)
+        return load_source(path) if self.daily else image(path)
 
     def now(self):
         return self.tick / 20
@@ -59,6 +61,7 @@ class Replay:
 
 
 class Live:
+    daily = False
     now = staticmethod(time.monotonic)
 
     def __init__(self, capture, guard, stop=None):
@@ -90,8 +93,9 @@ class Live:
         self.check()
         if packet.client_rect != self.window.client_rect or not packet.is_foreground:
             raise RuntimeError('截屏窗口不一致')
+        check_client(packet.raw_size, payment=self.daily)
         self.last_frame = packet.timestamp_monotonic
-        return packet.norm_bgr
+        return packet.raw_bgr if self.daily else packet.norm_bgr
 
     def send(self, step):
         self.check()
@@ -133,6 +137,8 @@ class Live:
 def run(config, markers, device, log=print, *, prepare_only=False):
     if sum(k in config for k in ('daily', 'route', 'pursuit')) != 1:
         raise ValueError('请只指定日常或路线一种流程')
+    if isinstance(device, (Live, Replay)):
+        device.daily = 'daily' in config
     if 'pursuit' in config:
         pursue(config, markers, device, log, prepare_only=prepare_only, require_run=not prepare_only)
         if prepare_only:
@@ -142,12 +148,23 @@ def run(config, markers, device, log=print, *, prepare_only=False):
     if prepare_only:
         raise ValueError('仅追寻配置支持预选')
     if 'daily' in config:
-        data = read_daily(config['daily'], markers, device.frame())
+        first = device.frame()
+        if isinstance(device, Live):
+            for field in ('score', 'energy', 'stock_units'):
+                for name in config['daily'].get(field, {}):
+                    if name not in markers.native:
+                        raise ValueError(f'实机心愿需要 1080p 原图标定：{name}')
+        data = read_daily(config['daily'], markers, first)
         device.pause()
         if data != read_daily(config['daily'], markers, device.frame()):
             raise ValueError('两帧心愿数据不一致')
         log(describe_plan(plan_daily(data)))
         raw = daily_steps(data, config['recipes'], markers)
+        if isinstance(device, Live):
+            for step in raw:
+                for name in step['before'] + step['after']:
+                    if name.startswith(('count/', 'cost/', 'balance/')) and name not in markers.native:
+                        raise ValueError(f'实机消费需要 1080p 原图标定：{name}')
         if (
             isinstance(device, Live)
             and raw
@@ -218,7 +235,7 @@ def main(argv=None):
                 parser.error('缺少配置文件')
             config, markers = load_profile(args.profile)
             if args.scan:
-                data = read_daily(config['daily'], markers, image(args.scan))
+                data = read_daily(config['daily'], markers, load_source(args.scan))
                 print(json.dumps(data, ensure_ascii=False, indent=2))
                 return 0
             if args.replay:

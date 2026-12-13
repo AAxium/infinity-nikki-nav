@@ -50,7 +50,11 @@ class PursuitTest(unittest.TestCase):
         self.device.release.assert_called()
 
     def test_already_equipped(self):
-        self.spec['equipped']['黏黏爪'] = 'Card'
+        frames = [self.device.frame() for _ in range(4)]
+        region, patch, _ = self.markers.regions['Equipped']
+        for frame in frames:
+            frame[region] = patch
+        self.device.frame = Mock(side_effect=frames)
         self.prepare()
         self.assertFalse(self.device.sent)
 

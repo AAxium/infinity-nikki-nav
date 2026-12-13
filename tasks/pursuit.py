@@ -63,6 +63,11 @@ def _controls(spec, markers, ability):
         or any(name not in markers.regions for name in [*icon, *equipped, *pages, *slots])
     ):
         raise ValueError('缺少轮盘标记')
+    context = [*spec['cards'], *icon, *pages, *spec.get('switch_at', {}).values()]
+    context.extend(spec[k] for k in ('ready', 'loaded') if k in spec)
+    for status in equipped:
+        for other in context:
+            markers.require_independent([status, other])
     # 用标定框中心定位槽位，在每个槽位上匹配同一个能力图标。
     points = [markers.regions[name][2] for name in slots]
     opening = _control(spec['open'], markers)

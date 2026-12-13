@@ -19,16 +19,19 @@ def save_marks(profile, screenshot, boxes, wishes=None):
     data = json.loads(profile.read_text(encoding='utf-8-sig')) if profile.exists() else {}
     filename = os.path.relpath(screenshot, profile.parent)
     added = {name: [filename, *coords] for name, coords in boxes.items()}
-    Markers(profile.parent, added)
+    templates = Markers(profile.parent, added)
     markers = data.setdefault('markers', {})
     if set(added) & set(markers):
         raise ValueError('同名标记已存在，请选用新名称')
     if wishes is not None:
         validate_daily(wishes)
-        if 'route' in data:
+        if 'route' in data or 'pursuit' in data:
             raise ValueError('请为心愿单独创建配置')
         names = list(added)
-        if len(names) != 8:
+        has_stock = 'stock_units' in wishes
+        if has_stock and len(names) != 9:
+            raise ValueError('含库存时须在六条心愿之后单独框选可兑份数')
+        if not has_stock and len(names) != 8:
             raise ValueError('须依次框选积分、体力和六条心愿')
         daily = data.setdefault(
             'daily',
@@ -39,6 +42,10 @@ def save_marks(profile, screenshot, boxes, wishes=None):
                 'exchange_seconds': wishes['exchange_seconds'],
             },
         )
+        if has_stock:
+            for other in names[:8]:
+                templates.require_independent([names[8], other])
+            daily.setdefault('stock_units', {})[names[8]] = wishes['stock_units']
         for i, field in enumerate(('score', 'energy')):
             daily[field][names[i]] = wishes[field]
         for i, wish in enumerate(wishes['wishes']):
@@ -59,6 +66,8 @@ def main():
     if args.wishes:
         wishes = json.loads(args.wishes.read_text(encoding='utf-8-sig'))
         validate_daily(wishes)
+        if 'stock_units' in wishes:
+            labels.append('材料可兑份数（含 0）')
     try:
         screenshot = Image.fromarray(image(args.screenshot)[:, :, ::-1])
     except (ValueError, OSError) as exc:
@@ -78,7 +87,7 @@ def main():
         canvas.delete('rect')
         for x, y, w, h in boxes.values():
             canvas.create_rectangle(x, y, x + w, y + h, outline='#f53785', width=2, tags='rect')
-        target = '自定义标记' if wishes is None else (labels[len(boxes)] if len(boxes) < 8 else '已选完')
+        target = '自定义标记' if wishes is None else (labels[len(boxes)] if len(boxes) < len(labels) else '已选完')
         help_text.set(f'拖框选取 {target}　｜　已选 {len(boxes)} 项　｜　退格撤销　回车保存　Esc 取消')
 
     def press(event):
@@ -91,7 +100,7 @@ def main():
 
     def finish(event):
         canvas.delete('drag')
-        if wishes is not None and len(boxes) >= 8:
+        if wishes is not None and len(boxes) >= len(labels):
             return
         x, y = start
         box = [min(x, event.x), min(y, event.y), abs(x - event.x), abs(y - event.y)]

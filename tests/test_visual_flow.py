@@ -85,7 +85,12 @@ class VisualFlowTest(unittest.TestCase):
 
     def test_no_second_click_when_balance_unconfirmed(self):
         daily = Replay(self.root / 'daily/frames')
-        self.dm.regions['balance/47'] = self.dm.regions['balance/7']
+        frames = [daily.frame() for _ in range(6)]
+        for frame in frames[4:]:
+            frame[self.dm.regions['balance/47'][0]] = 0
+            old, patch, _ = self.dm.regions['balance/87']
+            frame[old] = patch
+        daily.frame = Mock(side_effect=frames)
         with self.assertRaises(ValueError):
             run(self.daily, self.dm, daily, Mock())
         self.assertEqual(len(daily.sent), 1)

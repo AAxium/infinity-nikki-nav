@@ -6,7 +6,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from core.reference_frame import load_reference as image
+from core.reference_frame import load_reference, load_source
 from tasks.daily_plan import EXCHANGE_UNIT, plan_daily, validate_daily
 
 ABILITIES = ('漂浮', '飞花滑翔', '变小', '变大', '黏黏爪')
@@ -14,9 +14,23 @@ KEYS = frozenset('0123456789QERTFGZXCV') | {'SPACE', 'ESC', 'TAB'}
 DIRECTIONS = {'W': (0, 1), 'A': (-1, 0), 'S': (0, -1), 'D': (1, 0), '': (0, 0)}
 
 
+image = load_reference
+
+
+def _numeric_match(actual, expected):
+    # 严格比较局部笔画，禁止大面积相同背景掩盖一个发生变化的数字。
+    delta = cv2.absdiff(actual, expected).max(axis=2)
+    return cv2.boxFilter(delta, cv2.CV_32F, (3, 3)).max() < 24
+
+
+def _double(region):
+    return tuple(slice(i.start * 2, i.stop * 2) for i in region)
+
+
 class Markers:
     def __init__(self, root, definitions):
         self.regions = {}
+        self.native = {}
         sources = {}
         for name, (filename, x, y, w, h) in definitions.items():
             if (
@@ -29,14 +43,19 @@ class Markers:
             ):
                 raise ValueError(f'标记范围无效：{name}')
             if filename not in sources:
-                sources[filename] = image(root / filename)
+                sources[filename] = load_source(root / filename)
             region = np.s_[y : y + h, x : x + w]
-            patch = sources[filename][region].copy()
+            source = sources[filename]
+            if source.shape[0] == 1080:
+                self.native[name] = source[_double(region)].copy()
+                patch = cv2.resize(self.native[name], (w, h), interpolation=cv2.INTER_AREA)
+            else:
+                patch = source[region].copy()
             if patch.std(axis=(0, 1)).max() < 12:
                 raise ValueError(f'标记缺少纹理：{name}')
             self.regions[name] = (region, patch, (x + w // 2, y + h // 2))
 
-    def matches(self, frame, name, *, center=None):
+    def matches(self, frame, name, *, center=None, numeric=False):
         region, patch, _ = self.regions[name]
         if center is not None:
             h, w = patch.shape[:2]
@@ -44,7 +63,17 @@ class Markers:
             if x < 0 or y < 0 or x + w > 960 or y + h > 540:
                 raise ValueError('图标超出槽位画面')
             region = np.s_[y : y + h, x : x + w]
-        actual = frame[region]
+        numeric = numeric or name.startswith(('count/', 'cost/', 'balance/'))
+        if frame.shape[:2] == (1080, 1920):
+            actual = frame[_double(region)]
+            if numeric and name in self.native:
+                patch = self.native[name]
+            else:
+                actual = cv2.resize(actual, patch.shape[1::-1], interpolation=cv2.INTER_AREA)
+        else:
+            actual = frame[region]
+        if numeric and not _numeric_match(actual, patch):
+            return False
         # 相关度排除轮廓变化，绝对差排除同形异色的禁用按钮。
         diff = cv2.absdiff(actual, patch)
         return (
@@ -71,8 +100,8 @@ class Markers:
                 if self.same_evidence(name, other):
                     raise ValueError(f'标记必须独立，不能复用画面：{name} / {other}')
 
-    def read(self, frame, choices, *, pending=False):
-        hits = [value for name, value in choices.items() if self.matches(frame, name)]
+    def read(self, frame, choices, *, pending=False, numeric=False):
+        hits = [value for name, value in choices.items() if self.matches(frame, name, numeric=numeric)]
         if not hits and pending:
             return None
         if not hits or any(value != hits[0] for value in hits[1:]):
@@ -89,9 +118,9 @@ def load_profile(path):
 def read_daily(spec, markers, frame):
     if len(spec['rows']) != 6:
         raise ValueError('需要六条心愿的标定数据')
-    data = {field: markers.read(frame, spec[field]) for field in ('score', 'energy')}
+    data = {field: markers.read(frame, spec[field], numeric=True) for field in ('score', 'energy')}
     if 'stock_units' in spec:
-        data['stock_units'] = markers.read(frame, spec['stock_units'])
+        data['stock_units'] = markers.read(frame, spec['stock_units'], numeric=True)
     data['exchange_seconds'] = spec['exchange_seconds']
     data['wishes'] = [markers.read(frame, choices) for choices in spec['rows']]
     validate_daily(data)
@@ -144,7 +173,16 @@ def daily_steps(data, recipes, markers=None):
                 f'cost/{cost}',
                 f'balance/{balance}',
             ]
+            old = f'balance/{balance}'
             balance -= cost
+            new = f'balance/{balance}'
+            if markers is not None:
+                # 前后可在同一位置显示，内容必须可区分。
+                a, b = (markers.regions[n][1] for n in (old, new))
+                if a.shape == b.shape and _numeric_match(a, b):
+                    raise ValueError('消费前后余额模板不可区分')
+            steps[-1]['before_blocked'] = [new]
+            steps[-1]['after_blocked'] = [old]
             steps[-1]['after'] = [*steps[-1]['after'], f'balance/{balance}']
     if steps:
         for step in recipes.get('return', []):
@@ -232,6 +270,8 @@ def _wait(step, markers, device, label, *, before):
         blocked = step.get('blocked', ())
         if before:
             blocked = (*blocked, *step.get('before_blocked', ()))
+        else:
+            blocked = (*blocked, *step.get('after_blocked', ()))
         if any(markers.matches(frame, n) for n in blocked):
             raise ValueError(f'{label} 遇到禁止操作的画面')
         ready = all(markers.matches(frame, n) for n in names)
