@@ -17,6 +17,7 @@ from core.input_ctrl import (
     Win32MouseDriver,
     enable_dpi_awareness,
 )
+from core.reference_frame import FULL_HD
 from core.safety import SafetyGuard
 from tasks.daily_plan import describe_plan, plan_daily
 from tasks.pursuit import pursue
@@ -163,6 +164,16 @@ def run(config, markers, device, log=print, *, prepare_only=False):
     return 'completed'
 
 
+def save_capture(path, packet, *, full_hd=False):
+    frame = packet.raw_bgr if full_hd else packet.norm_bgr
+    height, width = frame.shape[:2]
+    if full_hd and (width, height) != FULL_HD:
+        raise ValueError(f'游戏客户区为 {width}×{height}，请调至 1920×1080 后重试')
+    png = cv2.imencode('.png', frame)[1]
+    with path.open('xb') as out:
+        out.write(png.tobytes())
+
+
 def record(directory, capture, guard, seconds):
     """只读采集，不创建输入驱动。每次写入新目录，不与旧回放混合。"""
     directory.mkdir(parents=True, exist_ok=False)
@@ -185,6 +196,7 @@ def main(argv=None):
     mode.add_argument('--record', type=Path, help='只读录制到新目录，目标 20 帧/秒')
     parser.add_argument('--seconds', type=int, default=10, help='录制秒数，1 到 30')
     mode.add_argument('--capture', type=Path, help='仅保存一张前台游戏截图')
+    parser.add_argument('--1080p', dest='full_hd', action='store_true', help='仅配合 --capture 保存 1920×1080 客户区原图')
     mode.add_argument('--scan', type=Path, help='从截图识别六项心愿，输出可导入的 JSON')
     parser.add_argument('--report', type=Path, help='回放结果与模拟输入 JSON，写入新文件')
     mode.add_argument('--replay', type=Path, help='仅回放按文件名排序的 PNG')
@@ -192,6 +204,8 @@ def main(argv=None):
     mode.add_argument('--live-daily', action='store_true', help='执行心愿，可能扫荡一次和兑换闪亮泡泡')
     parser.add_argument('--prepare-only', action='store_true', help='仅追寻预选，可配合 --live 或 --replay')
     args = parser.parse_args(argv)
+    if args.full_hd and not args.capture:
+        parser.error('--1080p 仅用于 --capture')
     if args.prepare_only and not (args.live or args.replay):
         parser.error('--prepare-only 需要 --live 或 --replay')
     try:
@@ -254,9 +268,7 @@ def main(argv=None):
                 count = record(args.record, capture, guard, args.seconds)
                 print(f'已保存 {count} 帧')
             elif args.capture:
-                frame = capture.capture().norm_bgr
-                with args.capture.open('xb') as out:
-                    out.write(cv2.imencode('.png', frame)[1].tobytes())
+                save_capture(args.capture, capture.capture(), full_hd=args.full_hd)
             else:
                 run(config, markers, Live(capture, guard), prepare_only=args.prepare_only)
         return 0

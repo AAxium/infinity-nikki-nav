@@ -12,7 +12,7 @@ from PIL import Image, ImageTk
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tasks.daily_plan import validate_daily
-from tasks.visual_flow import Markers
+from tasks.visual_flow import Markers, image
 
 
 def save_marks(profile, screenshot, boxes, wishes=None):
@@ -59,9 +59,10 @@ def main():
     if args.wishes:
         wishes = json.loads(args.wishes.read_text(encoding='utf-8-sig'))
         validate_daily(wishes)
-    screenshot = Image.open(args.screenshot)
-    if screenshot.size != (960, 540):
-        parser.error('请使用 start_flow.py --capture 保存的 960×540 截图')
+    try:
+        screenshot = Image.fromarray(image(args.screenshot)[:, :, ::-1])
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
     root = tk.Tk()
     root.title('星海导航 · 画面标定')
     help_text = tk.StringVar()

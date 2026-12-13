@@ -6,18 +6,12 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from core.reference_frame import load_reference as image
 from tasks.daily_plan import EXCHANGE_UNIT, plan_daily, validate_daily
 
 ABILITIES = ('漂浮', '飞花滑翔', '变小', '变大', '黏黏爪')
 KEYS = frozenset('0123456789QERTFGZXCV') | {'SPACE', 'ESC', 'TAB'}
 DIRECTIONS = {'W': (0, 1), 'A': (-1, 0), 'S': (0, -1), 'D': (1, 0), '': (0, 0)}
-
-
-def image(path):
-    frame = cv2.imdecode(np.frombuffer(Path(path).read_bytes(), np.uint8), cv2.IMREAD_COLOR)
-    if frame is None or frame.shape != (540, 960, 3):
-        raise ValueError(f'需要 960×540 画面：{path}')
-    return frame
 
 
 class Markers:

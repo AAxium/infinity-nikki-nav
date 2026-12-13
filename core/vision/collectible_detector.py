@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 
 from core.contracts import NORM_HEIGHT, NORM_WIDTH
+from core.reference_frame import load_reference
 
 
 @dataclass(frozen=True)
@@ -107,9 +108,7 @@ class PickupReceipt:
             or y + h > 540
         ):
             raise ValueError('拾取回执范围或数量无效')
-        frame = cv2.imdecode(np.fromfile(root / spec['file'], np.uint8), cv2.IMREAD_COLOR)
-        if frame is None or frame.shape != (540, 960, 3):
-            raise ValueError('拾取回执需要 960×540 截图')
+        frame = load_reference(root / spec['file'])
         region = np.s_[y : y + h, x : x + w]
         patch = frame[region].copy()
         if patch.std(axis=(0, 1)).max() < 12:
