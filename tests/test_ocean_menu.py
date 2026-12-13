@@ -93,6 +93,23 @@ class OceanMenuTest(unittest.TestCase):
         nav.event_generate('<Motion>', x=30, y=80)
         self.assertEqual(nav.coords('portrait'), stopped)
 
+    def test_live_portrait_stops_and_restores_static_art(self):
+        nav = self.nav
+        for index in range(3):
+            nav.choose(index)
+            art = nav.art
+            static = nav.itemcget('portrait', 'image')
+            art.animate(art.started + 1)
+            live = nav.itemcget('portrait', 'image')
+            self.assertNotEqual(live, static)
+            art.animate(art.started + 2.1)
+            self.assertEqual(nav.itemcget('portrait', 'image'), live)
+            nav.toggle()
+            self.assertIsNone(nav.water.animate_art)
+            self.assertIsNone(art.live)
+            self.assertEqual(nav.itemcget('portrait', 'image'), static)
+            nav.toggle()
+
     def test_no_motion_and_focus_after_switch(self):
         nav, daily = self.nav, self.daily
         nav.goal.focus_force()

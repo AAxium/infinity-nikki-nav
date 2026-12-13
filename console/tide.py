@@ -25,6 +25,7 @@ class Tide:
         self.height = height
         self.edge = edge
         self.job = None
+        self.animate_art = None
         self.paint(width)
         self.drift()
 
@@ -148,7 +149,10 @@ class Tide:
             if (x, y) != (dx, dy):
                 v.move(tag, x - dx, y - dy)
                 self.particles[i] = (tag, speed, phase, x, y)
-        self.job = v.after(42, self.drift)
+        if self.animate_art:
+            self.animate_art(now)
+        delay = max(5, 42 - round((perf_counter() - now) * 1000))
+        self.job = v.after(delay, self.drift)
 
     def stop(self):
         if self.job:
