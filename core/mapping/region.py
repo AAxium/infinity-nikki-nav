@@ -24,6 +24,19 @@ LEGACY_STAR_SEA_ORIGIN_PX: Tuple[float, float] = (537.0, 373.0)
 LEGACY_STAR_SEA_SIZE: Tuple[int, int] = (960, 495)
 
 
+def _read_bgr_image_unicode(path: Path) -> Optional[np.ndarray]:
+    """Unicode-safe image loader for Windows paths (avoids cv2.imread ASCII limitation)."""
+    if not path.is_file() or path.stat().st_size <= 0:
+        return None
+    try:
+        buf = np.fromfile(str(path), dtype=np.uint8)
+        if buf.size == 0:
+            return None
+        return cv2.imdecode(buf, cv2.IMREAD_COLOR)
+    except (OSError, cv2.error):
+        return None
+
+
 @dataclass(frozen=True)
 class WorldBounds:
     """区域世界坐标边界框。"""
@@ -236,6 +249,122 @@ class RegionRegistry:
         return reg
 
     @classmethod
+    def from_region_manifest(
+        cls,
+        manifest_path: str | Path,
+        region_id: Optional[str] = None,
+        name: Optional[str] = None,
+        origin_px: Optional[Tuple[float, float]] = None,
+        world_per_px: Optional[float] = None,
+    ) -> RegionDescriptor:
+        """统一解析现代区域清单（含 origin/world_width/world_height）与历史 routes/_manifest.json。"""
+        mpath = Path(manifest_path)
+        if not mpath.is_file():
+            raise FileNotFoundError(f'区域清单文件不存在: {mpath}')
+
+        raw = json.loads(mpath.read_text(encoding='utf-8'))
+        if not isinstance(raw, dict):
+            raise ValueError(f'无效清单格式: {mpath}')
+
+        resolved_rid = str(region_id or raw.get('region_id') or mpath.parent.name or 'wishfield')
+        resolved_name = str(name or raw.get('name') or resolved_rid)
+
+        origin_raw = raw.get('origin')
+        has_manifest_origin = isinstance(origin_raw, (list, tuple)) and len(origin_raw) >= 2
+        has_world_size = (raw.get('world_width') is not None) or (raw.get('world_height') is not None)
+        is_modern_manifest = (
+            has_manifest_origin
+            or has_world_size
+            or any(k in raw for k in ('region_id', 'width', 'height', 'file', 'scale_x', 'scale_y'))
+        )
+
+        # 仅提取历史子区域名称与标定状态汇总，严禁读取或绑定任何固定路线航点列表
+        subregions = sorted({
+            str(entry['region']).strip()
+            for entry in raw.values()
+            if isinstance(entry, dict) and entry.get('region')
+        })
+        if is_modern_manifest:
+            calibrated = bool(raw.get('calibrated', True))
+        else:
+            calibrated = bool(raw) and all(
+                isinstance(entry, dict) and entry.get('status') == 'calibrated'
+                for entry in raw.values()
+            )
+
+        map_filename = str(raw.get('file') or '_map-frame.png')
+        map_img_path = mpath.parent / map_filename
+        img_size: Tuple[int, int] = LEGACY_STAR_SEA_SIZE
+        img = _read_bgr_image_unicode(map_img_path)
+        if img is not None:
+            img_size = (int(img.shape[1]), int(img.shape[0]))
+        elif raw.get('width') and raw.get('height'):
+            try:
+                mw, mh = int(raw['width']), int(raw['height'])
+                if mw > 0 and mh > 0:
+                    img_size = (mw, mh)
+            except (TypeError, ValueError):
+                pass
+
+        w_px, h_px = float(img_size[0]), float(img_size[1])
+
+        if has_manifest_origin:
+            eff_origin = (float(origin_raw[0]), float(origin_raw[1]))
+        elif has_world_size:
+            eff_origin = (w_px * 0.5, h_px * 0.5)
+        elif origin_px is not None:
+            eff_origin = (float(origin_px[0]), float(origin_px[1]))
+        else:
+            eff_origin = LEGACY_STAR_SEA_ORIGIN_PX
+
+        base_scale = float(world_per_px) if world_per_px is not None else 1.0
+        scale_x = base_scale
+        scale_y = base_scale
+        if raw.get('world_width') is not None and w_px > 0.0:
+            ww = float(raw['world_width'])
+            if ww > 0.0:
+                scale_x = ww / w_px
+        elif raw.get('scale_x') is not None:
+            sx = float(raw['scale_x'])
+            if abs(sx) > 1e-12:
+                scale_x = sx
+
+        if raw.get('world_height') is not None and h_px > 0.0:
+            wh = float(raw['world_height'])
+            if wh > 0.0:
+                scale_y = wh / h_px
+        elif raw.get('scale_y') is not None:
+            sy = float(raw['scale_y'])
+            if abs(sy) > 1e-12:
+                scale_y = sy
+
+        transform = CoordinateTransform.from_linear(
+            scale_x=scale_x,
+            scale_y=scale_y,
+            offset_x=-eff_origin[0] * scale_x,
+            offset_y=-eff_origin[1] * scale_y,
+        )
+        bounds = WorldBounds.from_image_transform(img_size, transform)
+
+        return RegionDescriptor(
+            region_id=resolved_rid,
+            name=resolved_name,
+            base_map_path=str(map_img_path).replace('\\', '/'),
+            image_size=img_size,
+            bounds=bounds,
+            transform=transform,
+            minimap_scale=float(raw.get('minimap_scale', 1.0)),
+            calibrated=calibrated,
+            metadata={
+                'source': 'region_manifest_adapter' if is_modern_manifest else 'legacy_manifest_adapter',
+                'manifest_file': mpath.name,
+                'subregions': subregions,
+                'origin_px': [float(eff_origin[0]), float(eff_origin[1])],
+                'scale_xy': [float(scale_x), float(scale_y)],
+            },
+        )
+
+    @classmethod
     def from_legacy_manifest(
         cls,
         manifest_path: str | Path,
@@ -244,54 +373,13 @@ class RegionRegistry:
         origin_px: Tuple[float, float] = LEGACY_STAR_SEA_ORIGIN_PX,
         world_per_px: float = 1.0,
     ) -> RegionDescriptor:
-        """只读适配历史 routes/_manifest.json，生成标准 RegionDescriptor（严禁耦合固定路线节点）。"""
-        mpath = Path(manifest_path)
-        if not mpath.is_file():
-            raise FileNotFoundError(f'历史清单文件不存在: {mpath}')
-
-        raw = json.loads(mpath.read_text(encoding='utf-8'))
-        if not isinstance(raw, dict):
-            raise ValueError(f'无效清单格式: {mpath}')
-
-        # 仅提取子区域名称与标定状态汇总，严禁读取或绑定任何固定路线航点列表
-        subregions = sorted({
-            str(entry['region']).strip()
-            for entry in raw.values()
-            if isinstance(entry, dict) and entry.get('region')
-        })
-        all_calibrated = bool(raw) and all(
-            isinstance(entry, dict) and entry.get('status') == 'calibrated'
-            for entry in raw.values()
-        )
-
-        map_img_path = mpath.parent / '_map-frame.png'
-        img_size = LEGACY_STAR_SEA_SIZE
-        if map_img_path.is_file():
-            img = cv2.imread(str(map_img_path))
-            if img is not None:
-                img_size = (int(img.shape[1]), int(img.shape[0]))
-
-        transform = CoordinateTransform.from_origin_offset(
+        """只读适配历史 routes/_manifest.json 与现代区域清单，生成标准 RegionDescriptor（严禁耦合固定路线节点）。"""
+        return cls.from_region_manifest(
+            manifest_path=manifest_path,
+            region_id=region_id,
+            name=name,
             origin_px=origin_px,
             world_per_px=world_per_px,
-        )
-        bounds = WorldBounds.from_image_transform(img_size, transform)
-
-        return RegionDescriptor(
-            region_id=str(region_id),
-            name=str(name),
-            base_map_path=str(map_img_path).replace('\\', '/'),
-            image_size=img_size,
-            bounds=bounds,
-            transform=transform,
-            minimap_scale=1.0,
-            calibrated=all_calibrated,
-            metadata={
-                'source': 'legacy_manifest_adapter',
-                'manifest_file': mpath.name,
-                'subregions': subregions,
-                'origin_px': [float(origin_px[0]), float(origin_px[1])],
-            },
         )
 
 

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Collection, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -251,7 +251,8 @@ class CollectibleDetector:
                     continue
 
                 area_score = min(1.0, area / 220.0)
-                v_score = min(1.0, (v_peak - prof.min_v_peak + 40.0) / 115.0)
+                v_denom = max(1.0, 255.0 - float(prof.min_v_peak))
+                v_score = max(0.0, min(1.0, float(v_peak - prof.min_v_peak) / v_denom))
                 conf = float(min(1.0, 0.45 * area_score + 0.55 * v_score))
                 if conf > best_conf:
                     best_conf = conf
@@ -267,6 +268,7 @@ class CollectibleDetector:
         self,
         frame_bgr: np.ndarray,
         target_material: Optional[str] = None,
+        target_materials: Optional[Collection[str]] = None,
     ) -> CollectibleDetection:
         """检测单帧画面中的目标采集物与 F 键交互提示。"""
         t0 = time.perf_counter()
@@ -286,7 +288,17 @@ class CollectibleDetector:
 
         prompt_vis, prompt_score = self._detect_interact_prompt(hsv)
 
-        if target_material is not None and target_material in self._profiles:
+        if target_materials is not None:
+            allowed = {str(m) for m in target_materials if m}
+            if target_material is not None:
+                profiles = (
+                    [self._profiles[target_material]]
+                    if (target_material in self._profiles and target_material in allowed)
+                    else []
+                )
+            else:
+                profiles = [p for name, p in self._profiles.items() if name in allowed]
+        elif target_material is not None and target_material in self._profiles:
             profiles = [self._profiles[target_material]]
         else:
             profiles = list(self._profiles.values())

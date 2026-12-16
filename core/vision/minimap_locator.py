@@ -15,7 +15,7 @@ from dataclasses import dataclass
 import math
 from pathlib import Path
 import time
-from typing import Optional, Tuple, Union
+from typing import Any, Optional, Tuple, Union
 
 import cv2
 import numpy as np
@@ -42,10 +42,19 @@ class MapCoordinateTransform:
     origin_px: Tuple[float, float] = (537.0, 373.0)
     world_per_px: float = 1.0
     layer: int = 0
+    world_per_px_y: Optional[float] = None
+
+    @property
+    def scale_x(self) -> float:
+        return float(self.world_per_px)
+
+    @property
+    def scale_y(self) -> float:
+        return float(self.world_per_px if self.world_per_px_y is None else self.world_per_px_y)
 
     def pixel_to_world(self, px: float, py: float) -> WorldCoord:
-        wx = (float(px) - self.origin_px[0]) * self.world_per_px
-        wy = (float(py) - self.origin_px[1]) * self.world_per_px
+        wx = (float(px) - self.origin_px[0]) * self.scale_x
+        wy = (float(py) - self.origin_px[1]) * self.scale_y
         return WorldCoord(
             region_id=self.region_id,
             x=round(wx, 3),
@@ -55,10 +64,29 @@ class MapCoordinateTransform:
         )
 
     def world_to_pixel(self, coord: WorldCoord) -> Tuple[float, float]:
-        inv = 1.0 / max(1e-9, self.world_per_px)
-        px = float(coord.x) * inv + self.origin_px[0]
-        py = float(coord.y) * inv + self.origin_px[1]
+        sx = self.scale_x
+        sy = self.scale_y
+        inv_x = 1.0 / (sx if abs(sx) > 1e-9 else 1e-9)
+        inv_y = 1.0 / (sy if abs(sy) > 1e-9 else 1e-9)
+        px = float(coord.x) * inv_x + self.origin_px[0]
+        py = float(coord.y) * inv_y + self.origin_px[1]
         return px, py
+
+    @classmethod
+    def from_region(cls, region: Any, layer: int = 0) -> 'MapCoordinateTransform':
+        """由 RegionDescriptor（及其 CoordinateTransform）精确派生 MapCoordinateTransform。"""
+        tf = region.transform
+        M = tf.m_px_to_world
+        ox, oy = tf.world_to_pixel(WorldCoord(region_id=str(region.region_id), x=0.0, y=0.0))
+        sx = float(M[0, 0])
+        sy = float(M[1, 1])
+        return cls(
+            region_id=str(region.region_id),
+            origin_px=(float(ox), float(oy)),
+            world_per_px=sx,
+            layer=int(layer),
+            world_per_px_y=None if abs(sy - sx) <= 1e-12 else sy,
+        )
 
 
 @dataclass(frozen=True)
@@ -168,7 +196,15 @@ class MinimapLocator:
         motion_estimator: Optional[MinimapMotionEstimator] = None,
     ) -> None:
         if isinstance(region_map, (str, Path)):
-            img = cv2.imread(str(region_map))
+            map_path = Path(region_map)
+            img = None
+            if map_path.is_file() and map_path.stat().st_size > 0:
+                try:
+                    buf = np.fromfile(str(map_path), dtype=np.uint8)
+                    if buf.size > 0:
+                        img = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+                except (OSError, cv2.error):
+                    img = None
             if img is None:
                 raise FileNotFoundError(f'无法读取区域底图: {region_map}')
             self.map_bgr = img
@@ -200,6 +236,7 @@ class MinimapLocator:
         self._total_frames: int = 0
         self._tracking_frames: int = 0
         self._resync_frames: int = 0
+        self._last_locate_ran_global_resync: bool = False
 
     def reset(self) -> None:
         """清空全部跟踪与滤波状态（跨区域或重开任务时调用）。"""
@@ -208,6 +245,7 @@ class MinimapLocator:
         self._locked_scale = 1.0
         self._consecutive_misses = 0
         self._frames_since_resync = 999
+        self._last_locate_ran_global_resync = False
 
     def set_prior_pixel(self, px: float, py: float, timestamp_monotonic: float = 0.0) -> None:
         """手动注入已知像素先验（例如刚完成传送点锚定后调用）。"""
@@ -218,6 +256,11 @@ class MinimapLocator:
     def locked_scale(self) -> float:
         """当前多尺度跟踪锁定的模板缩放倍率（1.0 表示原比例）。"""
         return float(self._locked_scale)
+
+    @property
+    def last_locate_ran_global_resync(self) -> bool:
+        """最近一次 locate() 调用是否已执行过全局 _global_resync()。"""
+        return bool(self._last_locate_ran_global_resync)
 
     @property
     def stats(self) -> dict:
@@ -412,6 +455,7 @@ class MinimapLocator:
         cfg = self.config
         self._total_frames += 1
         self._frames_since_resync += 1
+        self._last_locate_ran_global_resync = False
 
         # 1. 遮挡拦截：直接拒绝更新滤波器，防止飞点
         if patch.is_occluded or int(cv2.countNonZero(patch.terrain_mask)) < 64:
@@ -524,6 +568,7 @@ class MinimapLocator:
         )
         if need_resync:
             self._frames_since_resync = 0
+            self._last_locate_ran_global_resync = True
             gx, gy, gscore, ir = self._global_resync(patch)
             if gx is not None and gscore >= cfg.resync_min_verify_score:
                 self._filter.reset(gx, gy, ts)

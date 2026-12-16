@@ -193,9 +193,10 @@ class _DryRunKinematicSim:
         self._sprint_speed = sprint_speed
 
     def advance(self, dt_sec: float) -> None:
+        # 匹配实机 UE5 鼠标右正物理约定：dx > 0 视角顺时针右转（heading_deg 减小），dx < 0 逆时针左转（heading_deg 增大）
         dx = self._bus.consume_mouse_dx()
         if dx != 0:
-            self.heading_deg = _wrap_deg(self.heading_deg + dx / self._pixels_per_deg)
+            self.heading_deg = _wrap_deg(self.heading_deg - dx / self._pixels_per_deg)
         pressed = self._keyboard.tracker.pressed_keys
         speed = self._sprint_speed if 'SHIFT' in pressed else self._walk_speed
         rad = math.radians(self.heading_deg)
@@ -411,23 +412,30 @@ class AutonomousCollectorApp:
     def active_input_backend(self) -> str:
         return self._active_input_backend
 
-    def _create_live_input_drivers(self) -> Tuple[Any, Any, str]:
+    def _create_live_input_drivers(
+        self,
+        *,
+        pixels_per_deg: Optional[float] = None,
+        max_step_pixels: Optional[int] = None,
+    ) -> Tuple[Any, Any, str]:
         """根据配置构造实机输入后端驱动（支持 scancode / dev_compat / hwnd_msg / xinput / serial_hid）。"""
         backend = str(self._config.input_backend or 'scancode').strip().lower()
         if backend not in SUPPORTED_INPUT_BACKENDS:
             raise ValueError(
                 f'不支持的 input_backend={backend!r}，可选值：{SUPPORTED_INPUT_BACKENDS}'
             )
+        ppd = float(self._pixels_per_deg if pixels_per_deg is None else pixels_per_deg)
+        max_step = int(max_step_pixels) if (max_step_pixels is not None and int(max_step_pixels) > 0) else 180
         if backend == 'dev_compat':
             return (
                 Win32KeyboardDriver(register_atexit=True, mode='dev_compat'),
-                Win32MouseDriver(pixels_per_deg=6.0),
+                Win32MouseDriver(pixels_per_deg=ppd, max_step_pixels=max_step),
                 'dev_compat',
             )
         if backend == 'hwnd_msg':
             return (
                 HwndMessageKeyboardDriver(hwnd=0, register_atexit=True),
-                Win32MouseDriver(pixels_per_deg=6.0),
+                Win32MouseDriver(pixels_per_deg=ppd, max_step_pixels=max_step),
                 'hwnd_msg',
             )
         if backend == 'xinput':
@@ -437,7 +445,7 @@ class AutonomousCollectorApp:
             # 环境未安装 vgamepad / ViGEmBus 时优雅降级为 dev_compat，不崩溃
             return (
                 Win32KeyboardDriver(register_atexit=True, mode='dev_compat'),
-                Win32MouseDriver(pixels_per_deg=6.0),
+                Win32MouseDriver(pixels_per_deg=ppd, max_step_pixels=max_step),
                 'dev_compat(fallback_from_xinput)',
             )
         if backend == 'serial_hid':
@@ -446,12 +454,12 @@ class AutonomousCollectorApp:
             self._serial_transport = transport
             return (
                 SerialHIDKeyboardDriver(transport=transport, register_atexit=True),
-                SerialHIDMouseDriver(transport=transport, pixels_per_deg=6.0),
+                SerialHIDMouseDriver(transport=transport, pixels_per_deg=ppd, max_step_pixels=max_step),
                 f'serial_hid({port})',
             )
         return (
             Win32KeyboardDriver(register_atexit=True, mode='scancode'),
-            Win32MouseDriver(pixels_per_deg=6.0),
+            Win32MouseDriver(pixels_per_deg=ppd, max_step_pixels=max_step),
             'scancode',
         )
 
@@ -474,13 +482,24 @@ class AutonomousCollectorApp:
         if not manifest_path.is_file():
             return False
         stations_path = rdir / '_stations.json'
-        region = RegionRegistry.from_legacy_manifest(manifest_path, region_id=rid)
+        region = RegionRegistry.from_region_manifest(manifest_path, region_id=rid)
         registry.register_region(region, set_active=set_active)
         if stations_path.is_file():
             waypoint_graphs[rid] = WaypointGraph.from_legacy_stations(stations_path, region=region)
         else:
             waypoint_graphs[rid] = WaypointGraph()
         return True
+
+    def _is_valid_live_region(self, reg: RegionDescriptor) -> bool:
+        if not reg.base_map_path:
+            return False
+        base_dir = Path(reg.base_map_path).parent
+        maps_root = Path(self._config.maps_root) if self._config.maps_root is not None else base_dir.parent
+        try:
+            resolve_region_dir(reg.region_id, maps_root, base_dir, simulation=False)
+            return True
+        except (ValueError, OSError):
+            return False
 
     def _pick_best_region(
         self,
@@ -489,25 +508,32 @@ class AutonomousCollectorApp:
         preferred_materials: Optional[Tuple[str, ...]] = None,
     ) -> str:
         all_nodes = rm.query_nodes(region_id=None)
-        registered_ids = {r.region_id for r in registry.list_regions()}
+        regions = registry.list_regions()
+        registered_ids = {r.region_id for r in regions}
+        eligible_ids = registered_ids
+        if not self._config.dry_run:
+            # 实机自动选区时剔除重复占位底图（如沿用星海样图的 wishfield），仅在真实可用区域中择优
+            valid_live_ids = {r.region_id for r in regions if self._is_valid_live_region(r)}
+            if valid_live_ids:
+                eligible_ids = valid_live_ids
         mats = {m for m in (preferred_materials or ()) if m}
         counts: Dict[str, int] = {}
         for n in all_nodes:
-            if n.region_id not in registered_ids:
+            if n.region_id not in eligible_ids:
                 continue
             if mats and n.material_type not in mats:
                 continue
             counts[n.region_id] = counts.get(n.region_id, 0) + 1
         if not counts and mats:
             for n in all_nodes:
-                if n.region_id in registered_ids:
+                if n.region_id in eligible_ids:
                     counts[n.region_id] = counts.get(n.region_id, 0) + 1
         if counts:
             # 按节点数降序、区域名升序确定性选择
             return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
-        if self._config.region_id and self._config.region_id in registered_ids:
+        if self._config.region_id and self._config.region_id in eligible_ids:
             return self._config.region_id
-        return registry.list_regions()[0].region_id
+        return sorted(eligible_ids)[0]
 
     def _load_region_and_seeds(self, rm: ResourceManager) -> Tuple[RegionRegistry, Dict[str, TerrainMap], Dict[str, WaypointGraph]]:
         map_dir = Path(self._config.map_dir)
@@ -651,7 +677,8 @@ class AutonomousCollectorApp:
             return
         self._closed = False
 
-        # 1. 安全急停与键鼠驱动
+        # 1. 先加载导航控制标定参数，再初始化安全急停与键鼠驱动（确保 pixels_per_deg / max_steer_dx 同步透传至实机鼠标驱动）
+        nav_params: Optional[Dict[str, Any]] = None
         if self._config.dry_run:
             self._safety_guard = SafetyGuard(
                 emergency_vks=(VK_F12, VK_END),
@@ -670,6 +697,14 @@ class AutonomousCollectorApp:
                 sleep_fn=lambda _: None,
             )
         else:
+            nav_params = (
+                load_pid_damping_params(self._config.nav_params_path)
+                if self._config.nav_params_path is not None
+                else load_pid_damping_params(Path('configs/v34_nav_params.json'))
+            )
+            self._pixels_per_deg = float(nav_params['pixels_per_deg'])
+            raw_max_dx = float(nav_params['max_steer_dx'])
+            max_step_px = max(1, int(round(raw_max_dx))) if raw_max_dx > 0.0 else 180
             self._safety_guard = SafetyGuard(emergency_vks=(VK_F12, VK_END))
             if self._config.assist_mode:
                 # 纯只读领航模式：强制注入空操作 SendInput，物理级杜绝任何键鼠注入
@@ -681,11 +716,15 @@ class AutonomousCollectorApp:
                 )
                 self._mouse = Win32MouseDriver(
                     send_input_fn=_noop_send,
-                    pixels_per_deg=6.0,
+                    pixels_per_deg=self._pixels_per_deg,
+                    max_step_pixels=max_step_px,
                     sleep_fn=lambda _: None,
                 )
             else:
-                self._keyboard, self._mouse, self._active_input_backend = self._create_live_input_drivers()
+                self._keyboard, self._mouse, self._active_input_backend = self._create_live_input_drivers(
+                    pixels_per_deg=self._pixels_per_deg,
+                    max_step_pixels=max_step_px,
+                )
             if self._config.enable_hotkey_monitor:
                 self._safety_guard.start_monitoring()
 
@@ -720,23 +759,20 @@ class AutonomousCollectorApp:
                     intermediate_arrival_radius=3.5,
                     final_arrival_radius=3.0,
                     off_route_threshold_world=12.0,
+                    yaw_output_sign=-1.0,
                 ),
                 pid_config=PIDConfig(kp=0.8, ki=0.02, kd=0.05, deadband_deg=1.5, max_output_deg=35.0),
             )
             recovery = UnstuckRecoveryController(RecoveryConfig())
         else:
-            nav_params = (
-                load_pid_damping_params(self._config.nav_params_path)
-                if self._config.nav_params_path is not None
-                else load_pid_damping_params(Path('configs/v34_nav_params.json'))
-            )
-            self._pixels_per_deg = float(nav_params['pixels_per_deg'])
+            assert nav_params is not None
             follower = PathFollower(
                 config=FollowerConfig(
                     intermediate_arrival_radius=3.5,
                     final_arrival_radius=3.0,
                     off_route_threshold_world=12.0,
                     turn_in_place_threshold_deg=float(nav_params['turn_in_place_threshold_deg']),
+                    yaw_output_sign=-1.0,
                 ),
                 pid_config=PIDConfig(
                     kp=0.8,
@@ -753,6 +789,7 @@ class AutonomousCollectorApp:
                 RecoveryConfig(
                     stall_window_sec=float(nav_params['stuck_window_sec']),
                     min_progress_world=float(nav_params['stuck_min_displacement_world']),
+                    recovery_progress_world=float(nav_params['stuck_min_displacement_world']),
                     staged_3tier_mode=True,
                     tier1_jump_observe_sec=float(nav_params['tier1_jump_observe_sec']),
                     tier2_backoff_sec=float(nav_params['tier2_backoff_sec']),
@@ -767,13 +804,24 @@ class AutonomousCollectorApp:
             self._trace_file_path = tdir / f'trace_{ts_tag}.jsonl'
             self._trace_fp = self._trace_file_path.open('x', encoding='utf-8', newline='\n', buffering=1)
             self._trace_bytes_written = 0
+        nav_cfg = (
+            NavControllerConfig(map_check_cooldown_sec=15.0, max_map_opens_per_task=5)
+            if self._config.dry_run
+            else NavControllerConfig(
+                map_check_cooldown_sec=15.0,
+                max_map_opens_per_task=0,
+                auto_confirm_teleport=False,
+                enable_map_check_tap=False,
+                enable_teleport_map_tap=False,
+            )
+        )
         self._nav_controller = RealtimeNavigationController(
             planner=self._planner,
             follower=follower,
             recovery=recovery,
             executor=self._executor,
             db=self._db,
-            config=NavControllerConfig(map_check_cooldown_sec=15.0, max_map_opens_per_task=5),
+            config=nav_cfg,
         )
 
         # 4. P5-01 采集物检测与交互执行器（优先加载 configs/collectible_profiles.json 及其 interaction_mode）
@@ -885,10 +933,7 @@ class AutonomousCollectorApp:
 
         return VisionPipeline(
             region_map=map_img,
-            transform=MapCoordinateTransform(
-                region_id=region_id,
-                origin_px=(-float(active_reg.bounds.min_x), -float(active_reg.bounds.min_y)),
-            ),
+            transform=MapCoordinateTransform.from_region(active_reg),
             minimap_config=mm_cfg,
             locator_config=loc_cfg,
         )
@@ -1109,6 +1154,7 @@ class AutonomousCollectorApp:
         target_counts: Dict[str, int],
         allowed_regions: Optional[Set[str]] = None,
         now_ts: Optional[float] = None,
+        allow_teleport: Optional[bool] = None,
     ) -> TaskTelemetrySnapshot:
         """启动多材料动态采集任务。"""
         if not self._config.dry_run and not self._config.assist_mode and target_counts.get('starlight_pursuit', 0) > 0:
@@ -1121,9 +1167,11 @@ class AutonomousCollectorApp:
             )
             self._write_telemetry(snap)
             return snap
+        effective_allow_teleport = False if allow_teleport is None else bool(allow_teleport)
         goal = CollectionGoal(
             target_counts={str(k): int(v) for k, v in target_counts.items() if int(v) > 0},
             allowed_regions=set(allowed_regions) if allowed_regions else None,
+            allow_teleport=effective_allow_teleport,
         )
         self._engine.start(goal=goal, now_ts=ts)
         snap = self._engine._snapshot(ts)

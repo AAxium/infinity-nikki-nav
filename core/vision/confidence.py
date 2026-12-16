@@ -282,6 +282,8 @@ class LocalizationRecoveryFSM:
         heading: Optional[HeadingEstimate] = None,
         innovation_px: Optional[float] = None,
         timestamp_monotonic: Optional[float] = None,
+        *,
+        count_retry: bool = True,
     ) -> LocalizationDecision:
         """根据当前帧定位观测推进恢复状态机并返回结构化决策。"""
         ts = (
@@ -348,6 +350,14 @@ class LocalizationRecoveryFSM:
             if level == ConfidenceLevel.HIGH:
                 return self._build_decision(
                     level, score, pose, ACTION_HALT_AND_RESAMPLE, 'confirming_resync_recovery', ts
+                )
+            if not count_retry:
+                if level == ConfidenceLevel.MEDIUM:
+                    return self._build_decision(
+                        level, score, pose, ACTION_HALT_AND_RESAMPLE, 'confirming_resync_recovery_medium', ts
+                    )
+                return self._build_decision(
+                    level, score, pose, ACTION_HALT_AND_RESAMPLE, f'resync_retry_unconfirmed:{eval_reason}', ts
                 )
             self._resync_attempts += 1
             if self._resync_attempts > cfg.feature_resync_max_attempts:

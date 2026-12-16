@@ -43,6 +43,8 @@ class NavControllerConfig:
     max_map_opens_per_task: int = 8
     map_key: str = 'M'
     auto_confirm_teleport: bool = True
+    enable_map_check_tap: bool = True
+    enable_teleport_map_tap: bool = True
 
 
 @dataclass
@@ -179,9 +181,10 @@ class RealtimeNavigationController:
                     reason=guard_reason,
                 )
 
-            # 低置信度停车期间，仅在收到 REQUEST_SINGLE_MAP_CHECK 且通过冷却/上限校验时单次按 M
+            # 低置信度停车期间，仅在显式允许且通过冷却/上限校验时单次按 M
             if (
-                decision is not None
+                self._config.enable_map_check_tap
+                and decision is not None
                 and decision.recommended_action == 'REQUEST_SINGLE_MAP_CHECK'
                 and self._can_open_map(ts, is_foreground=is_foreground)
             ):
@@ -281,7 +284,7 @@ class RealtimeNavigationController:
             self._executor.keyboard.release_all()
             self._recovery.reset()
             opened = False
-            if self._can_open_map(ts, is_foreground=is_foreground):
+            if self._config.enable_teleport_map_tap and self._can_open_map(ts, is_foreground=is_foreground):
                 self._trigger_controlled_map_open(ts)
                 opened = True
             if self._config.auto_confirm_teleport:
@@ -296,7 +299,7 @@ class RealtimeNavigationController:
                 reason=f_res.command.reason,
             )
 
-        # 偏航超限 -> 立即触发 P3 OFF_ROUTE 路径重算（PATH_ONLY）并刷新跟随航线
+        # 偏航超限 -> 触发 P3 OFF_ROUTE 路径重算（PATH_ONLY）；冷却拦截时绝不刷新 _last_replan_ts 或重置跟随器
         if f_res.status == 'OFF_ROUTE':
             off_res = self._planner.plan_next(
                 pose.coord,
@@ -307,7 +310,18 @@ class RealtimeNavigationController:
                 now_ts=ts,
                 last_replan_ts=self._last_replan_ts,
             )
-            if off_res.has_plan and off_res.selected_target is not None and off_res.planned_path is not None:
+            if not off_res.replan_decision.should_replan:
+                # 冷却期内保持当前航线与冷却计时器，等待冷却到期后再重规划
+                pass
+            elif (
+                off_res.has_plan
+                and off_res.selected_target is not None
+                and off_res.planned_path is not None
+                and (
+                    self._current_path is None
+                    or off_res.planned_path.plan_id != self._current_path.plan_id
+                )
+            ):
                 self._current_target = off_res.selected_target
                 self._current_path = off_res.planned_path
                 self._follower.set_path(self._current_path, teleport_completed=True)
@@ -316,7 +330,7 @@ class RealtimeNavigationController:
                 self._last_replan_ts = ts
                 replan_triggered = True
                 f_res = self._follower.step(pose, decision=decision, dt_sec=dt_sec)
-            else:
+            elif not off_res.has_plan or off_res.selected_target is None or off_res.planned_path is None:
                 self._executor.keyboard.release_all()
                 return NavigationTickResult(
                     status='NO_PLAN',
@@ -346,19 +360,20 @@ class RealtimeNavigationController:
         if rec_out.tier == UnstuckTier.TIER4_BLOCKED_ESCALATE and rec_out.obstacle_to_register is not None:
             self._telemetry.unstuck_count += 1
             replan_trig = ReplanTrigger.PATH_BLOCKED
+            unavail_reason = 'target_unavailable'
             if rec_out.request_target_reselect and self._current_target is not None:
                 # 对卡死目标施加临时冷却，通知规划器执行 FULL_TARGET_RESELECT 避开死磕障碍
-                try:
-                    self._planner.resource_manager.mark_collected(
-                        self._current_target.node.node_id,
-                        actual_yield=0,
-                        respawn_seconds=float(self._recovery.config.tier3_target_cooldown_sec),
+                rm = self._planner.resource_manager
+                target_id = self._current_target.node_id
+                if rm is not None and rm.get_node(target_id) is not None:
+                    rm.mark_unavailable(
+                        target_id,
+                        reason='stuck_stage3_temp_cooldown',
                         now_ts=ts,
-                        notes='stuck_stage3_temp_cooldown',
+                        retry_after_sec=float(self._recovery.config.tier3_target_cooldown_sec),
                     )
-                except Exception:
-                    pass
                 replan_trig = ReplanTrigger.TARGET_UNAVAILABLE
+                unavail_reason = 'stuck_stage3_temp_cooldown'
             blk_res = self._planner.plan_next(
                 pose.coord,
                 goal,
@@ -366,6 +381,7 @@ class RealtimeNavigationController:
                 current_path=self._current_path,
                 trigger=replan_trig,
                 new_obstacle=rec_out.obstacle_to_register,
+                unavailable_reason=unavail_reason,
                 now_ts=ts,
                 last_replan_ts=self._last_replan_ts,
             )

@@ -1,11 +1,16 @@
 """独立导航桌面入口。Tk 仅在主线程运行，导航线程负责释放资源。"""
+from dataclasses import dataclass
+import json
 import os
+import sqlite3
 import sys
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
+from typing import Mapping, Sequence
 
 from core.app import AppRuntimeConfig, AutonomousCollectorApp
+from core.mapping.region import resolve_region_dir
 from core.task import TaskState
 from start_nav import format_heartbeat_line, parse_goal_spec
 
@@ -13,7 +18,229 @@ MODES = ('朝夕心愿', '星光追寻', '自动采集')
 DEMO = '离线模拟'
 
 
-def run_session(goal, mode, trace, stop, messages):
+@dataclass(frozen=True)
+class LivePreflightResult:
+    """实机采集启动前自检结果（严格只读，绝不静默创建空数据库）。"""
+
+    ok: bool
+    region_id: str | None = None
+    map_dir: Path | None = None
+    source: str = ''
+    total_nodes: int = 0
+    region_nodes: int = 0
+    matching_material_nodes: int = 0
+    message: str = ''
+
+
+def _inspect_live_nodes(
+    db_path: Path,
+    learned_world_json: Path | None,
+) -> tuple[str, dict[str, int], dict[str, dict[str, int]], str]:
+    """只读检查 nav.db 与 learned_world.json 中的可用资源点，严禁创建空数据库文件。"""
+    region_totals: dict[str, int] = {}
+    region_materials: dict[str, dict[str, int]] = {}
+
+    if db_path.is_file() and db_path.stat().st_size > 0:
+        conn = None
+        try:
+            conn = sqlite3.connect(f'{db_path.resolve().as_uri()}?mode=ro', uri=True)
+            has_table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='resource_nodes'"
+            ).fetchone()
+            if has_table:
+                rows = conn.execute(
+                    'SELECT region_id, material_type, COUNT(*) '
+                    'FROM resource_nodes GROUP BY region_id, material_type'
+                ).fetchall()
+                for rid_raw, mat_raw, count in rows:
+                    cnt = int(count)
+                    if cnt <= 0:
+                        continue
+                    rid = str(rid_raw or '').strip()
+                    mat = str(mat_raw or '').strip()
+                    region_totals[rid] = region_totals.get(rid, 0) + cnt
+                    mat_counts = region_materials.setdefault(rid, {})
+                    mat_counts[mat] = mat_counts.get(mat, 0) + cnt
+        except sqlite3.Error as exc:
+            return (
+                '',
+                {},
+                {},
+                f'实机资源库无法读取（{db_path}：{exc}），已中止启动。请检查数据库或切换“设置”使用离线模拟。',
+            )
+        finally:
+            if conn is not None:
+                conn.close()
+        if sum(region_totals.values()) > 0:
+            return 'db', region_totals, region_materials, ''
+
+    if learned_world_json is not None and learned_world_json.is_file():
+        try:
+            raw = json.loads(learned_world_json.read_text(encoding='utf-8'))
+        except (OSError, ValueError, TypeError) as exc:
+            return (
+                '',
+                {},
+                {},
+                f'学习数据文件无法读取（{learned_world_json}：{exc}），已中止启动。请重新学习或切换“设置”使用离线模拟。',
+            )
+        items = raw.get('resources') if isinstance(raw, dict) else None
+        fallback_rid = str(raw.get('region_id') or '').strip() if isinstance(raw, dict) else ''
+        if isinstance(items, list):
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                node_id = str(item.get('node_id') or '').strip()
+                mat = str(item.get('material_type') or '').strip()
+                if not node_id or not mat:
+                    continue
+                rid = str(item.get('region_id') or fallback_rid).strip()
+                region_totals[rid] = region_totals.get(rid, 0) + 1
+                mat_counts = region_materials.setdefault(rid, {})
+                mat_counts[mat] = mat_counts.get(mat, 0) + 1
+        if sum(region_totals.values()) > 0:
+            return 'learned_world_json', region_totals, region_materials, ''
+
+    has_any_file = db_path.is_file() or (learned_world_json is not None and learned_world_json.is_file())
+    if not has_any_file:
+        return (
+            '',
+            {},
+            {},
+            '未检测到实机资源库（缺少 data/nav.db 与 data/learned_world.json）。'
+            '请先同步或学习采集点，或点击右上角“设置”使用离线模拟。',
+        )
+    return (
+        '',
+        {},
+        {},
+        '实机资源库暂无采集点（0 个节点），无法启动实机采集。'
+        '请先导入或学习采集点，或点击右上角“设置”使用离线模拟。',
+    )
+
+
+def preflight_live_collection(
+    targets: Mapping[str, int] | Sequence[str] | None = None,
+    *,
+    db_path: Path = Path('data/nav.db'),
+    learned_world_json: Path | None = Path('data/learned_world.json'),
+    maps_root: Path = Path('maps'),
+    region_id: str | None = None,
+) -> LivePreflightResult:
+    """实机自动采集前自检：校验资源点与非占位底图并自动选择最佳有效区域。"""
+    if isinstance(targets, Mapping):
+        preferred = tuple(str(k).strip() for k in targets.keys() if str(k).strip())
+    elif targets:
+        preferred = tuple(str(k).strip() for k in targets if str(k).strip())
+    else:
+        preferred = ()
+
+    db_file = Path(db_path)
+    learned_file = Path(learned_world_json) if learned_world_json is not None else None
+    source, region_totals, region_materials, error_msg = _inspect_live_nodes(db_file, learned_file)
+    if error_msg:
+        return LivePreflightResult(ok=False, message=error_msg)
+
+    total_nodes = sum(region_totals.values())
+    maps_dir = Path(maps_root)
+    if not maps_dir.is_dir():
+        return LivePreflightResult(
+            ok=False,
+            source=source,
+            total_nodes=total_nodes,
+            message=f'未找到区域底图目录（{maps_dir}），无法启动实机采集。请先准备底图或切换离线模拟。',
+        )
+
+    def _material_hits(rid: str) -> int:
+        if not preferred:
+            return region_totals.get(rid, 0)
+        mat_map = region_materials.get(rid, {})
+        return sum(mat_map.get(mat, 0) for mat in preferred)
+
+    def _build_ok_message(rid: str, reg_nodes: int, mat_nodes: int) -> str:
+        msg = f'实机自检通过：区域 {rid}（本区 {reg_nodes} 个采集点，库内共 {total_nodes} 个）'
+        if preferred and mat_nodes == 0:
+            msg += f'；提示：当前库内尚无 {", ".join(preferred)} 点位'
+        return msg
+
+    if region_id and region_id != 'auto':
+        try:
+            resolved_dir = resolve_region_dir(region_id, maps_dir, simulation=False)
+        except (ValueError, OSError) as exc:
+            return LivePreflightResult(
+                ok=False,
+                source=source,
+                total_nodes=total_nodes,
+                message=f'实机区域自检未通过：{exc}。请先准备有效非占位底图或切换离线模拟。',
+            )
+        reg_nodes = region_totals.get(region_id, 0)
+        mat_nodes = _material_hits(region_id)
+        return LivePreflightResult(
+            ok=True,
+            region_id=region_id,
+            map_dir=resolved_dir,
+            source=source,
+            total_nodes=total_nodes,
+            region_nodes=reg_nodes,
+            matching_material_nodes=mat_nodes,
+            message=_build_ok_message(region_id, reg_nodes, mat_nodes),
+        )
+
+    ranked_candidates = sorted(
+        (rid for rid, cnt in region_totals.items() if rid and cnt > 0),
+        key=lambda rid: (-_material_hits(rid), -region_totals.get(rid, 0), rid),
+    )
+    rejected: list[tuple[str, str]] = []
+    for candidate in ranked_candidates:
+        try:
+            resolved_dir = resolve_region_dir(candidate, maps_dir, maps_dir / candidate, simulation=False)
+        except (ValueError, OSError) as exc:
+            rejected.append((candidate, str(exc)))
+            continue
+        reg_nodes = region_totals.get(candidate, 0)
+        mat_nodes = _material_hits(candidate)
+        return LivePreflightResult(
+            ok=True,
+            region_id=candidate,
+            map_dir=resolved_dir,
+            source=source,
+            total_nodes=total_nodes,
+            region_nodes=reg_nodes,
+            matching_material_nodes=mat_nodes,
+            message=_build_ok_message(candidate, reg_nodes, mat_nodes),
+        )
+
+    detail = '；'.join(f'{rid}：{reason}' for rid, reason in rejected[:3])
+    if detail:
+        msg = (
+            f'实机自检未通过：资源库中的区域均无可用非占位底图（{detail}）。'
+            '请同步有效区域底图，或点击右上角“设置”使用离线模拟。'
+        )
+    else:
+        msg = (
+            '实机自检未通过：未找到带有效区域标识的采集点。'
+            '请先同步或学习区域数据，或点击右上角“设置”使用离线模拟。'
+        )
+    return LivePreflightResult(
+        ok=False,
+        source=source,
+        total_nodes=total_nodes,
+        message=msg,
+    )
+
+
+def run_session(
+    goal,
+    mode,
+    trace,
+    stop,
+    messages,
+    *,
+    db_path: Path = Path('data/nav.db'),
+    learned_world_json: Path | None = Path('data/learned_world.json'),
+    maps_root: Path = Path('maps'),
+    region_id: str | None = None,
+):
     """运行一次任务。关闭窗口和点击停止都走引擎的受控停止流程。"""
     try:
         if mode not in (DEMO, MODES[2]):
@@ -22,15 +249,48 @@ def run_session(goal, mode, trace, stop, messages):
         dry = mode == DEMO
         if not dry and sys.platform != 'win32':
             raise RuntimeError('实机模式需要 Windows')
-        config = AppRuntimeConfig(
-            dry_run=dry,
-            db_path=Path(':memory:') if dry else Path('data/nav.db'),
-            learned_world_json=Path('examples/offline_world.json') if dry else Path('data/learned_world.json'),
-            auto_select_region=True, preferred_materials=tuple(targets),
-            enable_hotkey_monitor=not dry, trace_movement=trace,
-            telemetry_path=None if dry else Path('cache/nav_runtime_telemetry.json'),
-            control_inbox_path=None,
-        )
+        if dry:
+            config = AppRuntimeConfig(
+                dry_run=True,
+                db_path=Path(':memory:'),
+                learned_world_json=Path('examples/offline_world.json'),
+                auto_select_region=True,
+                preferred_materials=tuple(targets),
+                enable_hotkey_monitor=False,
+                trace_movement=trace,
+                telemetry_path=None,
+                control_inbox_path=None,
+            )
+        else:
+            live_db = Path(db_path)
+            live_learned = Path(learned_world_json) if learned_world_json is not None else None
+            live_maps = Path(maps_root)
+            preflight = preflight_live_collection(
+                targets,
+                db_path=live_db,
+                learned_world_json=live_learned,
+                maps_root=live_maps,
+                region_id=region_id,
+            )
+            if not preflight.ok:
+                messages.put(preflight.message)
+                return
+            messages.put(preflight.message)
+            assert preflight.region_id is not None and preflight.map_dir is not None
+            config = AppRuntimeConfig(
+                dry_run=False,
+                db_path=live_db,
+                map_dir=preflight.map_dir,
+                maps_root=live_maps,
+                learned_world_json=live_learned if (live_learned is not None and live_learned.is_file()) else None,
+                region_id=preflight.region_id,
+                auto_select_region=False,
+                preferred_materials=tuple(targets),
+                enable_hotkey_monitor=True,
+                trace_movement=trace,
+                telemetry_path=Path('cache/nav_runtime_telemetry.json'),
+                control_inbox_path=None,
+            )
         with AutonomousCollectorApp(config) as app:
             if not app.has_game_window():
                 raise RuntimeError('未找到游戏窗口，请登录并保持游戏在前台')
@@ -139,6 +399,7 @@ def main():
     def launch():
         if panel.running or (not panel.settings and panel.mode.get() != 2):
             return
+        preflight = None
         if not panel.settings:
             try:
                 targets = parse_goal_spec(panel.goal.get())
@@ -152,11 +413,19 @@ def main():
                 panel.choose(1)
                 status.set('请选“执行标定路线”，按追寻卡和拾取结果完成单条路线。')
                 return
+            preflight = preflight_live_collection(targets)
+            if not preflight.ok:
+                status.set(preflight.message)
+                return
         mode = DEMO if panel.settings else MODES[2]
         goal = 'starlight_pursuit=2' if panel.settings else panel.goal.get()
         stop.clear()
         panel.set_running(True)
-        status.set('正在加载地图和采集点…')
+        status.set(
+            '正在加载地图和采集点…'
+            if panel.settings or preflight is None
+            else f'{preflight.message}\n正在加载地图和采集点…'
+        )
         Thread(target=run_session, args=(goal, mode, panel.trace.get(), stop, messages)).start()
         poll()
 

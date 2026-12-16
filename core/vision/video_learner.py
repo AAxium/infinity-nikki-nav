@@ -223,6 +223,7 @@ class OpenWorldVideoLearner:
         self._step_counter: int = 0
         self._last_probe_all_step: int = -10**9
         self._resync_probe_count: int = 0
+        self._single_region_lost_cooldown: bool = False
         self._coarse_maps: Dict[str, Tuple[np.ndarray, float]] = self._build_coarse_region_maps()
 
     @property
@@ -302,6 +303,40 @@ class OpenWorldVideoLearner:
         return [rid for _, rid in scored[:top_k]]
 
     @staticmethod
+    def _reset_pipeline_recovery(vp: Any, *, reset_locator: bool = False) -> None:
+        """隔离/重置单个区域管线的恢复状态机（可选同步重置整条定位管线），防止探测或过场锁死 CRITICAL_LOST。"""
+        if reset_locator:
+            reset_vp = getattr(vp, 'reset', None)
+            if callable(reset_vp):
+                reset_vp()
+                return
+        fsm = getattr(vp, 'recovery_fsm', None)
+        reset_fsm = getattr(fsm, 'reset', None)
+        if callable(reset_fsm):
+            reset_fsm()
+        if reset_locator:
+            loc = getattr(vp, 'locator', None)
+            reset_loc = getattr(loc, 'reset', None)
+            if callable(reset_loc):
+                reset_loc()
+
+    def _build_region_terrains_export(self) -> Dict[str, Dict[str, Any]]:
+        """导出各区域紧凑 ROAD 通行走廊坐标，供 visualize_learned_world.py 真实道路审计使用。"""
+        out: Dict[str, Dict[str, Any]] = {}
+        for rid, tmap in sorted(self._region_terrains.items()):
+            ys, xs = np.where(tmap.terrain_grid == int(TerrainType.ROAD))
+            road_cells: List[List[float]] = []
+            for gy, gx in zip(ys.tolist(), xs.tolist()):
+                wc = tmap.grid_to_world(int(gx), int(gy))
+                road_cells.append([round(float(wc.x), 3), round(float(wc.y), 3)])
+            if road_cells:
+                out[str(rid)] = {
+                    'cell_size_world': float(tmap.cell_size_world),
+                    'road_cells': road_cells,
+                }
+        return out
+
+    @staticmethod
     def _make_throttled_lost(ts_sec: float) -> Tuple[PoseEstimate, LocalizationDecision]:
         pose = PoseEstimate(
             coord=None,
@@ -341,15 +376,50 @@ class OpenWorldVideoLearner:
             is_foreground=True,
         )
 
-        # 单区域直通
+        # 单区域直通（含 CRITICAL_LOST 冷却后自动复位，防止过场/菜单永久锁死）
         if len(self._region_pipelines) <= 1:
             vp = self._region_pipelines[self._active_region_id]
+            fsm = getattr(vp, 'recovery_fsm', None)
+            is_critical = getattr(fsm, 'state', None) == RecoveryState.CRITICAL_LOST
+            interval = max(1, int(self._config.lost_resync_interval))
+            if self._single_region_lost_cooldown or is_critical:
+                if not self._single_region_lost_cooldown:
+                    self._single_region_lost_cooldown = True
+                    self._last_probe_all_step = self._step_counter - interval
+                if (self._step_counter - self._last_probe_all_step) < interval:
+                    self._consecutive_lost += 1
+                    pose_lost, dec_lost = self._make_throttled_lost(ts_sec)
+                    return pose_lost, dec_lost, self._active_region_id
+                self._last_probe_all_step = self._step_counter
+                self._resync_probe_count += 1
+                self._reset_pipeline_recovery(vp, reset_locator=True)
+
             res = vp.process_frame(pkt)
+            trusted = (
+                res.pose.coord is not None
+                and res.pose.confidence_level in (ConfidenceLevel.HIGH, ConfidenceLevel.MEDIUM)
+                and res.decision.is_pose_trusted
+            )
+            if trusted:
+                self._single_region_lost_cooldown = False
+                self._consecutive_lost = 0
+            else:
+                self._consecutive_lost += 1
+                if res.decision.recovery_state == RecoveryState.CRITICAL_LOST:
+                    self._single_region_lost_cooldown = True
+                    self._last_probe_all_step = self._step_counter
             return res.pose, res.decision, self._active_region_id
 
-        # 多区域模式：已锁定时优先仅跟踪当前活动区域；失锁达阈值后再跨区重同步
-        need_probe_all = (not self._has_locked_once) or (
-            self._consecutive_lost >= max(1, int(self._config.region_switch_lost_frames))
+        # 多区域模式：已锁定时优先仅跟踪当前活动区域；失锁达阈值或进入 CRITICAL_LOST 后跨区重同步
+        active_vp_curr = self._region_pipelines[self._active_region_id]
+        active_is_critical = (
+            getattr(getattr(active_vp_curr, 'recovery_fsm', None), 'state', None)
+            == RecoveryState.CRITICAL_LOST
+        )
+        need_probe_all = (
+            (not self._has_locked_once)
+            or (self._consecutive_lost >= max(1, int(self._config.region_switch_lost_frames)))
+            or active_is_critical
         )
         if not need_probe_all:
             active_vp = self._region_pipelines[self._active_region_id]
@@ -380,6 +450,7 @@ class OpenWorldVideoLearner:
         checked: Set[str] = set()
         if self._has_locked_once and self._active_region_id in self._region_pipelines:
             sticky_vp = self._region_pipelines[self._active_region_id]
+            self._reset_pipeline_recovery(sticky_vp, reset_locator=True)
             sticky_res = sticky_vp.process_frame(pkt)
             checked.add(self._active_region_id)
             sticky_trusted = (
@@ -390,26 +461,37 @@ class OpenWorldVideoLearner:
             if sticky_trusted:
                 self._consecutive_lost = 0
                 return sticky_res.pose, sticky_res.decision, self._active_region_id
+            self._reset_pipeline_recovery(sticky_vp, reset_locator=False)
 
         candidate_rids = self._rank_regions_coarse(norm_res.frame_bgr)
         best_rid = self._active_region_id
         best_res = None
         best_score = -1.0
+        probed_rids: List[str] = []
         for rid in candidate_rids:
             if rid in checked:
                 continue
             vp = self._region_pipelines[rid]
+            self._reset_pipeline_recovery(vp, reset_locator=True)
             cand_res = vp.process_frame(pkt)
+            probed_rids.append(rid)
             cand_trusted = (
                 cand_res.pose.coord is not None
                 and cand_res.pose.confidence_level in (ConfidenceLevel.HIGH, ConfidenceLevel.MEDIUM)
                 and cand_res.decision.is_pose_trusted
             )
+            if not cand_trusted:
+                self._reset_pipeline_recovery(vp, reset_locator=False)
             cand_score = float(cand_res.pose.score) if cand_trusted else -1.0
             if best_res is None or cand_score > best_score:
                 best_score = cand_score
                 best_res = cand_res
                 best_rid = rid
+
+        # 未被选中的候选区域清空恢复状态机，避免残留非匹配探测导致后续锁死 CRITICAL_LOST
+        for rid in probed_rids:
+            if rid != best_rid or best_score < 0.0:
+                self._reset_pipeline_recovery(self._region_pipelines[rid], reset_locator=False)
 
         if best_res is None:
             pose_lost, dec_lost = self._make_throttled_lost(ts_sec)
@@ -537,7 +619,7 @@ class OpenWorldVideoLearner:
                 last_trusted_pose = pose
 
             # 3D 主画面采集物与 F 交互提示检测 + 无 F 提示触碰吸收检测（严禁解析大地图标记）
-            det = self._detector.detect(frame_bgr)
+            det = self._detector.detect(frame_bgr, target_materials=allowed_mats or None)
             pickup_sig = pickup_tracker.update(det, fallback_material=fallback_mat)
             contact_sig = contact_tracker.update(det, target_materials=allowed_mats or None)
 
@@ -673,6 +755,7 @@ class OpenWorldVideoLearner:
                 'regions_detected': sorted(regions_detected) or [self._config.region_id],
                 'video_source': video_source,
                 'learned_road_cells': len(learned_cells),
+                'region_terrains': self._build_region_terrains_export(),
                 'resources': [
                     {
                         'node_id': n.node_id,
@@ -757,6 +840,7 @@ class OpenWorldVideoLearner:
         self._consecutive_lost = 0
         self._has_locked_once = False
         self._last_probe_all_step = -10**9
+        self._single_region_lost_cooldown = False
         for vp in self._region_pipelines.values():
             reset_fn = getattr(vp, 'reset', None)
             if callable(reset_fn):
@@ -834,8 +918,10 @@ class OpenWorldVideoLearner:
             export_payload = {
                 'schema_version': 'learned_world_v1',
                 'region_id': self._config.region_id,
+                'regions_detected': all_regions_detected or [self._config.region_id],
                 'video_sources': [str(p) for p in resolved_paths],
                 'learned_road_cells': cumulative_road_cells,
+                'region_terrains': self._build_region_terrains_export(),
                 'resources': [
                     {
                         'node_id': n.node_id,

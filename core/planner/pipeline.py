@@ -107,6 +107,10 @@ class DynamicPlanner:
     def target_selector(self) -> TargetSelector:
         return self._target_selector
 
+    @property
+    def resource_manager(self) -> Optional[ResourceManager]:
+        return self._resource_manager
+
     def get_pathfinder(self, region_id: str) -> Optional[TerrainPathfinder]:
         return self._pathfinders.get(region_id)
 
@@ -132,6 +136,8 @@ class DynamicPlanner:
         ts = float(time.time() if now_ts is None else now_ts)
         region_id = player_coord.region_id
         active_tmap = self._terrain_maps.get(region_id)
+        if active_tmap is None and new_obstacle is not None:
+            active_tmap = self._terrain_maps.get(new_obstacle.region_id)
 
         # 1. 目标配额全部达标直接返回
         if goal.is_completed():
@@ -185,15 +191,15 @@ class DynamicPlanner:
                 reason='initial_plan',
             )
 
-        # 3. PATH_ONLY 作用域（例如 OFF_ROUTE）：锁定原目标仅重算 L2 路径
+        # 3. PATH_ONLY 作用域（例如 OFF_ROUTE）：锁定原目标仅重算 L2 步行路径（禁止触发未实现传送导致原地脱轨）
         if decision.replan_scope == 'PATH_ONLY' and current_target is not None:
             pf = self.get_pathfinder(current_target.coord.region_id)
             if pf is not None:
                 path_res = pf.plan_path(
                     player_coord,
                     current_target.coord,
-                    allow_teleport=goal.allow_teleport,
-                    preferred_teleport_id=current_target.via_teleport_id,
+                    allow_teleport=False,
+                    preferred_teleport_id=None,
                     now_monotonic=ts,
                 )
                 if path_res.reachable:

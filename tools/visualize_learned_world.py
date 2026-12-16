@@ -37,6 +37,8 @@ if str(REPO_ROOT) not in sys.path:
 
 from core.contracts import WorldCoord  # noqa: E402
 from core.mapping.coords import CoordinateTransform  # noqa: E402
+from core.mapping.region import RegionRegistry  # noqa: E402
+from core.mapping.terrain import TerrainType  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -77,31 +79,20 @@ def load_region_manifest_and_image(
     maps_root: Path,
     region_id: str,
 ) -> Tuple[CoordinateTransform, np.ndarray, Dict[str, Any]]:
-    """加载区域底图与 _manifest.json，并构造精确 CoordinateTransform。"""
+    """加载区域底图与 _manifest.json，并通过统一 RegionRegistry.from_region_manifest 构造精确 CoordinateTransform。"""
     reg_dir = Path(maps_root) / str(region_id)
     manifest_path = reg_dir / '_manifest.json'
-    img_path = reg_dir / '_map-frame.png'
-    if not manifest_path.is_file() or not img_path.is_file():
-        raise FileNotFoundError(f'区域 {region_id!r} 缺少 _manifest.json 或 _map-frame.png: {reg_dir}')
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f'区域 {region_id!r} 缺少 _manifest.json: {reg_dir}')
     manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    if not isinstance(manifest, dict):
+        raise ValueError(f'区域 {region_id!r} 清单格式无效: {manifest_path}')
+    img_path = reg_dir / str(manifest.get('file') or '_map-frame.png')
+    if not img_path.is_file():
+        raise FileNotFoundError(f'区域 {region_id!r} 缺少底图文件: {img_path}')
     img_bgr = _read_bgr_image(img_path)
-    h, w = img_bgr.shape[:2]
-    origin_raw = manifest.get('origin')
-    if isinstance(origin_raw, (list, tuple)) and len(origin_raw) >= 2:
-        ox, oy = float(origin_raw[0]), float(origin_raw[1])
-    else:
-        ox, oy = w * 0.5, h * 0.5
-    world_w = float(manifest.get('world_width') or w)
-    world_h = float(manifest.get('world_height') or h)
-    scale_x = world_w / float(w) if w > 0 else 1.0
-    scale_y = world_h / float(h) if h > 0 else 1.0
-    transform = CoordinateTransform.from_linear(
-        scale_x=scale_x,
-        scale_y=scale_y,
-        offset_x=-ox * scale_x,
-        offset_y=-oy * scale_y,
-    )
-    return transform, img_bgr, manifest
+    reg = RegionRegistry.from_region_manifest(manifest_path, region_id=region_id)
+    return reg.transform, img_bgr, manifest
 
 
 def load_nodes_from_db_or_json(
@@ -169,7 +160,7 @@ def load_nodes_from_db_or_json(
 
 
 def _extract_road_points_from_terrain_dict(data: Dict[str, Any]) -> List[Tuple[float, float]]:
-    """从 TerrainMap.to_dict() JSON 中提取全部 ROAD 栅格中心的世界坐标。"""
+    """从 TerrainMap.to_dict() 或紧凑 road_cells JSON 中提取全部 ROAD 栅格中心的世界坐标。"""
     pts: List[Tuple[float, float]] = []
     # 兼容直接传入 road_cells: [[x, y], ...]
     raw_road = data.get('road_cells')
@@ -180,19 +171,32 @@ def _extract_road_points_from_terrain_dict(data: Dict[str, Any]) -> List[Tuple[f
         if pts:
             return pts
 
-    # 兼容 TerrainMap.to_dict() 结构
-    grid = data.get('grid')
-    bounds = data.get('bounds') or {}
+    # 兼容 TerrainMap.to_dict() 标准结构（terrain_grid + region.bounds）与旧结构（grid + bounds）
+    grid = data.get('terrain_grid')
+    if grid is None:
+        grid = data.get('grid')
+    region_obj = data.get('region')
+    bounds = (
+        region_obj.get('bounds')
+        if isinstance(region_obj, dict) and isinstance(region_obj.get('bounds'), dict)
+        else None
+    )
+    if bounds is None:
+        bounds = data.get('bounds') if isinstance(data.get('bounds'), dict) else {}
     cell_size = float(data.get('cell_size_world', 10.0))
     min_x = float(bounds.get('min_x', 0.0))
     min_y = float(bounds.get('min_y', 0.0))
+    road_val = int(TerrainType.ROAD)  # 0 (FLAT_GRASS == 1)
     if isinstance(grid, list):
         for r_idx, row in enumerate(grid):
             if not isinstance(row, list):
                 continue
             for c_idx, val in enumerate(row):
-                # TerrainType.ROAD 的枚举值通常为 1 或 'ROAD'
-                if val == 1 or str(val).upper() == 'ROAD':
+                is_road = (
+                    (isinstance(val, (int, np.integer)) and not isinstance(val, bool) and int(val) == road_val)
+                    or (isinstance(val, str) and val.strip().upper() == 'ROAD')
+                )
+                if is_road:
                     wx = min_x + (c_idx + 0.5) * cell_size
                     wy = min_y + (r_idx + 0.5) * cell_size
                     pts.append((wx, wy))
@@ -224,6 +228,9 @@ def load_road_cells_for_region(
                 rt = raw.get('region_terrains')
                 if isinstance(rt, dict) and isinstance(rt.get(region_id), dict):
                     return _extract_road_points_from_terrain_dict(rt[region_id])
+                rrc = raw.get('region_road_cells')
+                if isinstance(rrc, dict) and isinstance(rrc.get(region_id), list):
+                    return _extract_road_points_from_terrain_dict({'road_cells': rrc[region_id]})
         except Exception:
             pass
     return []
@@ -542,13 +549,19 @@ def apply_safe_prune(
                     'observations': int(meta.get('observations', 1) or 1),
                 }
             )
-        payload = {
+        payload: Dict[str, Any] = {
             'schema_version': existing_meta.get('schema_version', 'learned_world_v1'),
             'region_id': existing_meta.get('region_id', ''),
             'video_sources': existing_meta.get('video_sources', []),
             'learned_road_cells': existing_meta.get('learned_road_cells', 0),
             'resources': resources_out,
         }
+        if 'regions_detected' in existing_meta:
+            payload['regions_detected'] = existing_meta['regions_detected']
+        if 'region_terrains' in existing_meta:
+            payload['region_terrains'] = existing_meta['region_terrains']
+        if 'region_road_cells' in existing_meta:
+            payload['region_road_cells'] = existing_meta['region_road_cells']
         exp_path.parent.mkdir(parents=True, exist_ok=True)
         exp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
         exported_json = str(exp_path)

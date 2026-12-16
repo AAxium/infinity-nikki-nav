@@ -160,7 +160,7 @@ def run_learn_from_video_cli(argv: Optional[List[str]] = None) -> int:
         except (ValueError, OSError) as exc:
             parser.error(str(exc))
         mpath = rdir / '_manifest.json'
-        reg = RegionRegistry.from_legacy_manifest(mpath, region_id=rid)
+        reg = RegionRegistry.from_region_manifest(mpath, region_id=rid)
         mimg = cv2.imdecode(np.fromfile(reg.base_map_path, dtype=np.uint8), cv2.IMREAD_COLOR)
         if mimg is None:
             parser.error(f'无法加载区域 {rid} 的底图')
@@ -169,10 +169,7 @@ def run_learn_from_video_cli(argv: Optional[List[str]] = None) -> int:
         )
         vp = VisionPipeline(
             region_map=mimg,
-            transform=MapCoordinateTransform(
-                region_id=rid,
-                origin_px=(-float(reg.bounds.min_x), -float(reg.bounds.min_y)),
-            ),
+            transform=MapCoordinateTransform.from_region(reg),
             minimap_config=mm_cfg,
             locator_config=loc_cfg,
         )

@@ -280,8 +280,15 @@ class UnstuckRecoveryController:
             )
 
         # 介入期间：一旦检测到已脱离卡死锚点产生有效位移，立即退出干预交还控制权
+        # 在 3 级脱困 Stage-2 后退 (S) 子阶段抑制早退，避免后退离开墙体即误判脱困而跳过侧移绕障
+        in_stage2_backoff = (
+            self._config.staged_3tier_mode
+            and self._active_tier == UnstuckTier.TIER2_STRAFE
+            and self._tier_elapsed_sec < self._config.tier2_backoff_sec
+        )
         if (
-            self._stuck_anchor is not None
+            not in_stage2_backoff
+            and self._stuck_anchor is not None
             and pose.coord.region_id == self._stuck_anchor.region_id
             and world_distance(pose.coord, self._stuck_anchor) >= self._config.recovery_progress_world
         ):
@@ -292,6 +299,7 @@ class UnstuckRecoveryController:
                 reason='unstuck_progress_restored',
             )
 
+        prev_elapsed = self._tier_elapsed_sec
         self._tier_elapsed_sec += max(0.0, float(dt_sec))
         if self._config.staged_3tier_mode:
             stage1_dur = float(self._config.tier1_jump_observe_sec)
@@ -302,22 +310,26 @@ class UnstuckRecoveryController:
                 self._strafe_sign = -self._strafe_sign
                 self._tier_first_step = True
                 self._attempts_count += 1
-            elif self._active_tier == UnstuckTier.TIER2_STRAFE and self._tier_elapsed_sec >= stage2_dur:
-                obstacle = self._build_ahead_obstacle(pose, now_ts)
-                self.reset()
-                return RecoveryStepOutput(
-                    is_intervening=True,
-                    tier=UnstuckTier.TIER4_BLOCKED_ESCALATE,
-                    override_command=ControlCommand(
-                        move_vec=(0.0, 0.0),
-                        yaw_delta_deg=0.0,
-                        sprint=False,
-                        reason='unstuck_stage3_reselect_target',
-                    ),
-                    obstacle_to_register=obstacle,
-                    request_target_reselect=True,
-                    reason='stage3_blocked_escalate_full_reselect',
-                )
+            elif self._active_tier == UnstuckTier.TIER2_STRAFE:
+                if prev_elapsed < self._config.tier2_backoff_sec <= self._tier_elapsed_sec:
+                    # 后退子阶段结束切入侧移子阶段时重设锚点，避免沿用后退距离在侧移首帧早退
+                    self._stuck_anchor = pose.coord
+                if self._tier_elapsed_sec >= stage2_dur:
+                    obstacle = self._build_ahead_obstacle(pose, now_ts)
+                    self.reset()
+                    return RecoveryStepOutput(
+                        is_intervening=True,
+                        tier=UnstuckTier.TIER4_BLOCKED_ESCALATE,
+                        override_command=ControlCommand(
+                            move_vec=(0.0, 0.0),
+                            yaw_delta_deg=0.0,
+                            sprint=False,
+                            reason='unstuck_stage3_reselect_target',
+                        ),
+                        obstacle_to_register=obstacle,
+                        request_target_reselect=True,
+                        reason='stage3_blocked_escalate_full_reselect',
+                    )
         elif self._tier_elapsed_sec >= self._config.tier_attempt_duration_sec:
             self._tier_elapsed_sec = 0.0
             if self._active_tier == UnstuckTier.TIER1_JUMP:

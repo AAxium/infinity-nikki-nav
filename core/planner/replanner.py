@@ -157,6 +157,15 @@ class DynamicReplanner:
         cur_target = context.current_target
         cur_target_id = cur_target.node_id if cur_target is not None else None
 
+        # 只要携带新动态障碍（无论 PATH_BLOCKED 还是 Stage-3 TARGET_UNAVAILABLE），统一注册至地形与 DB
+        registered_obs_id: Optional[str] = None
+        if new_obstacle is not None:
+            registered_obs_id = new_obstacle.obstacle_id
+            if terrain_map is not None and new_obstacle.region_id == terrain_map.region_id:
+                terrain_map.add_dynamic_obstacle(new_obstacle)
+            if self._db is not None:
+                self._db.upsert_obstacle_hotspot(new_obstacle)
+
         # 1. TARGET_COLLECTED
         if trigger == ReplanTrigger.TARGET_COLLECTED:
             return ReplanDecision(
@@ -170,20 +179,24 @@ class DynamicReplanner:
         # 2. TARGET_UNAVAILABLE（联动 ResourceManager 即时屏蔽失效点位）
         if trigger == ReplanTrigger.TARGET_UNAVAILABLE:
             if self._resource_manager is not None and cur_target_id is not None:
-                if self._resource_manager.get_node(cur_target_id) is not None:
+                existing = self._resource_manager.get_node(cur_target_id)
+                if existing is not None and existing.status == ResourceStatus.AVAILABLE:
                     self._resource_manager.mark_unavailable(
                         cur_target_id,
                         reason=unavailable_reason,
                         now_ts=now_ts,
                         retry_after_sec=self._config.unavailable_retry_after_sec,
                     )
+            details: Dict[str, Any] = {'unavailable_reason': unavailable_reason}
+            if registered_obs_id is not None:
+                details['obstacle_id'] = registered_obs_id
             return ReplanDecision(
                 should_replan=True,
                 replan_scope='FULL_RESELECT',
                 trigger=ReplanTrigger.TARGET_UNAVAILABLE,
                 reason=f'target_unavailable:{unavailable_reason}',
                 excluded_node_id=cur_target_id,
-                details={'unavailable_reason': unavailable_reason},
+                details=details,
             )
 
         # 3. REGION_CHANGED
@@ -265,22 +278,15 @@ class DynamicReplanner:
                 details={'discovered_node_id': discovered_node.node_id},
             )
 
-        # 6. PATH_BLOCKED（更新 TerrainMap 与 DB 障碍热区，施加临时受阻降权）
+        # 6. PATH_BLOCKED（已统一注册动态障碍，施加临时受阻降权并触发重规划）
         if trigger == ReplanTrigger.PATH_BLOCKED:
-            obs_id: Optional[str] = None
-            if new_obstacle is not None:
-                obs_id = new_obstacle.obstacle_id
-                if terrain_map is not None and new_obstacle.region_id == terrain_map.region_id:
-                    terrain_map.add_dynamic_obstacle(new_obstacle)
-                if self._db is not None:
-                    self._db.upsert_obstacle_hotspot(new_obstacle)
             return ReplanDecision(
                 should_replan=True,
                 replan_scope='FULL_RESELECT',
                 trigger=ReplanTrigger.PATH_BLOCKED,
                 reason='path_blocked_by_obstacle',
                 penalized_node_id=cur_target_id,
-                details={'obstacle_id': obs_id},
+                details={'obstacle_id': registered_obs_id},
             )
 
         # 7. OFF_ROUTE（显式触发或被动几何巡检）

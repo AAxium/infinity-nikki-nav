@@ -28,6 +28,7 @@ from core.contracts import (
     ConfidenceLevel,
     FramePacket,
     PoseEstimate,
+    RecoveryState,
     VisionFrameResult,
 )
 from core.vision.confidence import (
@@ -114,32 +115,63 @@ class VisionPipeline:
         # 2. 角色朝向角与连续帧角速度估计
         heading = self.heading_estimator.estimate(patch, timestamp_monotonic=ts)
 
-        # 3. 连续帧小地图位置估计（Tracking / Re-sync + 仿射校验 + 2D 滤波）
-        pose = self.locator.locate(patch, heading=heading, timestamp_monotonic=ts)
-        innovation_px = self._compute_innovation_px(pose, ts)
+        # 3-5. 当状态机已锁存 CRITICAL_LOST 时直接短路，避免每帧白跑 _global_resync()
+        if self.recovery_fsm.state == RecoveryState.CRITICAL_LOST:
+            pose = PoseEstimate(
+                coord=None,
+                heading_deg=heading.heading_deg if heading is not None else None,
+                confidence_level=ConfidenceLevel.LOST,
+                score=0.0,
+                motion_consistent=False,
+                source='minimap_locator',
+                timestamp_monotonic=ts,
+                reason='critical_lost_latched',
+                raw_match_score=0.0,
+                affine_inlier_ratio=0.0,
+                tracking_mode='lost',
+                velocity_px_s=(0.0, 0.0),
+                locate_ms=0.0,
+            )
+            decision = self.recovery_fsm.step(
+                pose=pose,
+                patch=patch,
+                heading=heading,
+                innovation_px=None,
+                timestamp_monotonic=ts,
+            )
+        else:
+            # 3. 连续帧小地图位置估计（Tracking / Re-sync + 仿射校验 + 2D 滤波）
+            pose = self.locator.locate(patch, heading=heading, timestamp_monotonic=ts)
+            innovation_px = self._compute_innovation_px(pose, ts)
 
-        # 4. 多因子 4 级定位置信度与递进恢复状态机
-        decision = self.recovery_fsm.step(
-            pose=pose,
-            patch=patch,
-            heading=heading,
-            innovation_px=innovation_px,
-            timestamp_monotonic=ts,
-        )
+            # 4. 多因子 4 级定位置信度与递进恢复状态机
+            decision = self.recovery_fsm.step(
+                pose=pose,
+                patch=patch,
+                heading=heading,
+                innovation_px=innovation_px,
+                timestamp_monotonic=ts,
+            )
 
-        # 5. 闭环响应该帧的 TRIGGER_FEATURE_RESYNC 指令（仅在非遮挡帧执行全局重同步）
-        if decision.recommended_action == ACTION_TRIGGER_FEATURE_RESYNC and not patch.is_occluded:
-            self.locator.reset()
-            resync_pose = self.locator.locate(patch, heading=heading, timestamp_monotonic=ts)
-            if resync_pose.coord is not None and resync_pose.tracking_mode == 'resync':
-                pose = resync_pose
-                decision = self.recovery_fsm.step(
-                    pose=pose,
-                    patch=patch,
-                    heading=heading,
-                    innovation_px=None,
-                    timestamp_monotonic=ts,
-                )
+            # 5. 闭环响应该帧的 TRIGGER_FEATURE_RESYNC 指令（仅在非遮挡且本帧尚未执行过全局重同步时触发）
+            already_resynced = bool(getattr(self.locator, 'last_locate_ran_global_resync', False))
+            if (
+                decision.recommended_action == ACTION_TRIGGER_FEATURE_RESYNC
+                and not patch.is_occluded
+                and not already_resynced
+            ):
+                self.locator.reset()
+                resync_pose = self.locator.locate(patch, heading=heading, timestamp_monotonic=ts)
+                if resync_pose.coord is not None and resync_pose.tracking_mode == 'resync':
+                    pose = resync_pose
+                    decision = self.recovery_fsm.step(
+                        pose=pose,
+                        patch=patch,
+                        heading=heading,
+                        innovation_px=None,
+                        timestamp_monotonic=ts,
+                        count_retry=False,
+                    )
 
         # 6. 强安全约束：LOST 或不可信时绝不向下游暴露伪造坐标
         if decision.confidence_level == ConfidenceLevel.LOST or not decision.is_pose_trusted:

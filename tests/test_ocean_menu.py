@@ -10,14 +10,35 @@ from start_gui import MODES
 
 
 class OceanMenuTest(unittest.TestCase):
-    def setUp(self):
+    @classmethod
+    def setUpClass(cls):
         try:
-            self.root = tk.Tk()
+            cls.root = tk.Tk()
         except tk.TclError as exc:
-            self.skipTest(str(exc))
-        self.addCleanup(self.root.destroy)
+            raise unittest.SkipTest(str(exc))
+        try:
+            cls.root.attributes('-alpha', 0.0)
+        except tk.TclError:
+            pass
+        cls.root.geometry('920x590')
+        theme(cls.root)
+        cls.root.update()
+
+    @classmethod
+    def tearDownClass(cls):
+        root = getattr(cls, 'root', None)
+        if root is not None:
+            try:
+                root.destroy()
+            except tk.TclError:
+                pass
+            cls.root = None
+
+    def setUp(self):
+        self.root = type(self).root
+        self.root.animated = True
         self.root.geometry('920x590')
-        theme(self.root)
+        self.root.update()
         self.tabs = ttk.Notebook(self.root)
         self.tabs.pack(fill='both', expand=True)
         self.nav = Navigation(self.tabs, MODES)
@@ -25,6 +46,20 @@ class OceanMenuTest(unittest.TestCase):
         self.tabs.add(self.nav)
         self.tabs.add(self.daily)
         self.root.update()
+
+    def tearDown(self):
+        for page in (getattr(self, 'nav', None), getattr(self, 'daily', None)):
+            if page is not None:
+                try:
+                    page.on_hide()
+                except tk.TclError:
+                    pass
+        for child in list(self.root.winfo_children()):
+            try:
+                child.destroy()
+            except tk.TclError:
+                pass
+        self.root.update_idletasks()
 
     def test_glass_cache_and_motion(self):
         nav = self.nav
@@ -124,7 +159,7 @@ class OceanMenuTest(unittest.TestCase):
         nav.goal.focus_force()
         nav.switch(1)
         self.root.update()
-        self.assertIs(self.root.focus_get(), daily)
+        self.assertIs(self.root.focus_lastfor(), daily)
         self.assertFalse(daily.animated)
         self.assertIsNone(daily.water.job)
         self.assertIsNone(daily.transition)

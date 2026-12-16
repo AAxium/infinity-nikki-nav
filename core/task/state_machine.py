@@ -96,6 +96,7 @@ ALLOWED_TRANSITIONS: Dict[TaskState, Set[TaskState]] = {
     },
     TaskState.RECOVERING_STUCK: {
         TaskState.NAVIGATING,
+        TaskState.APPROACHING_COLLECTIBLE,
         TaskState.REPLANNING,
         TaskState.RECOVERING_LOCALIZATION,
         TaskState.ABORTED_SAFE,

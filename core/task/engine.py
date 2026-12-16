@@ -544,9 +544,12 @@ class CollectionTaskEngine:
             elif nav_res.status == 'UNSTUCK_INTERVENING':
                 self._fsm.transition_to(TaskState.RECOVERING_STUCK, nav_res.reason, ts)
             elif nav_res.status == 'REPLANNED':
+                prev_tid = self._active_target.node_id if self._active_target is not None else None
                 if nav_res.active_target is not None and nav_res.active_path is not None:
                     self._active_target = nav_res.active_target
                     self._active_path = nav_res.active_path
+                    if nav_res.active_target.node_id != prev_tid:
+                        self._target_started_at = ts
                 self._fsm.transition_to(TaskState.REPLANNING, nav_res.reason, ts)
             elif nav_res.status in ('HALTED_LOW_CONFIDENCE', 'MAP_CHECK_TRIGGERED'):
                 self._recovery_count += 1
@@ -556,14 +559,27 @@ class CollectionTaskEngine:
             return self._snapshot(ts)
 
         if state == TaskState.RECOVERING_STUCK:
+            if (ts - self._target_started_at) >= self._config.max_target_duration_sec:
+                if not self._config.assist_mode:
+                    self._executor.keyboard.release_all()
+                self._nav._recovery.reset()
+                self._pending_trigger = ReplanTrigger.TARGET_UNAVAILABLE
+                self._fsm.transition_to(TaskState.REPLANNING, 'single_target_timeout_in_recovery', ts)
+                return self._snapshot(ts)
+
             nav_res = self._nav.step(pose, decision, self._goal, is_foreground=is_foreground, dt_sec=dt_sec, now_ts=ts)
             self._last_nav_result = nav_res
-            if nav_res.status == 'NAVIGATING':
+            if nav_res.status == 'ARRIVED':
+                self._fsm.transition_to(TaskState.APPROACHING_COLLECTIBLE, 'arrived_during_stuck_recovery', ts)
+            elif nav_res.status == 'NAVIGATING':
                 self._fsm.transition_to(TaskState.NAVIGATING, 'unstuck_recovered', ts)
             elif nav_res.status == 'REPLANNED':
+                prev_tid = self._active_target.node_id if self._active_target is not None else None
                 if nav_res.active_target is not None and nav_res.active_path is not None:
                     self._active_target = nav_res.active_target
                     self._active_path = nav_res.active_path
+                    if nav_res.active_target.node_id != prev_tid:
+                        self._target_started_at = ts
                 self._fsm.transition_to(TaskState.REPLANNING, nav_res.reason, ts)
             elif nav_res.status in ('HALTED_LOW_CONFIDENCE', 'MAP_CHECK_TRIGGERED'):
                 self._recovery_count += 1

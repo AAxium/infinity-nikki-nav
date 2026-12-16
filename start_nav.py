@@ -245,19 +245,49 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not dry_run and not args.assist_mode and 'starlight_pursuit' in preferred_mats:
         parser.error('请使用 start_flow.py 的 pursuit 标定配置启动星光追寻')
     explicit_region = str(args.region or '').strip()
-    try:
-        map_dir = resolve_region_dir(explicit_region or 'wishfield', Path(args.maps_root or 'maps'),
-                                     Path(args.map_dir) if args.map_dir else None,
-                                     simulation=args.dry_run and not (args.learn_video or args.videos or args.video_dir))
-    except (ValueError, OSError) as exc:
-        parser.error(str(exc))
+    maps_root_path = Path(args.maps_root or 'maps')
+    is_sim_resolve = bool(args.dry_run and not (args.learn_video or args.videos or args.video_dir))
+    if explicit_region or args.map_dir or is_sim_resolve:
+        try:
+            map_dir = resolve_region_dir(
+                explicit_region or 'wishfield',
+                maps_root_path,
+                Path(args.map_dir) if args.map_dir else None,
+                simulation=is_sim_resolve,
+            )
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
+        initial_region_id = explicit_region or 'wishfield'
+    else:
+        # 未显式指定 --region / --map-dir 的实机或录像模式：跳过占位 wishfield 预校验，
+        # 优先选取 maps_root 下首个有效实机底图目录，由 AutonomousCollectorApp 自动择优最终区域
+        valid_live_dir: Optional[Path] = None
+        valid_live_rid: str = ''
+        if maps_root_path.is_dir():
+            for child in sorted(maps_root_path.iterdir(), key=lambda p: p.name):
+                if not child.is_dir() or child.name == 'raw':
+                    continue
+                if not ((child / '_manifest.json').is_file() and (child / '_map-frame.png').is_file()):
+                    continue
+                try:
+                    valid_live_dir = resolve_region_dir(child.name, maps_root_path, simulation=False)
+                    valid_live_rid = child.name
+                    break
+                except (ValueError, OSError):
+                    continue
+        if valid_live_dir is None:
+            parser.error(
+                f'底图目录 {maps_root_path} 中未找到可用于实机的有效区域底图，请准备独立底图或显式指定 --region'
+            )
+        map_dir = valid_live_dir
+        initial_region_id = valid_live_rid
     cfg = AppRuntimeConfig(
         db_path=db_path,
         map_dir=map_dir,
         maps_root=Path(args.maps_root) if args.maps_root else None,
         profiles_path=Path(args.profiles) if args.profiles else None,
         learned_world_json=learned_json,
-        region_id=explicit_region or 'wishfield',
+        region_id=initial_region_id,
         auto_select_region=(not explicit_region),
         preferred_materials=preferred_mats,
         telemetry_path=telemetry_path,
@@ -325,7 +355,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print('未检测到运行中的无限暖暖游戏窗口，已安全退出（未发送任何键鼠输入）。')
             return 0
 
-        app.start_collection(target_counts=target_counts, now_ts=0.0)
+        app.start_collection(target_counts=target_counts, now_ts=0.0, allow_teleport=False)
         max_ticks = int(args.max_ticks) if int(args.max_ticks) > 0 else (200 if dry_run else 1000000)
         dt = max(0.01, float(args.dt))
         last_snap = app.engine._snapshot(0.0)
