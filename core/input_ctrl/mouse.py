@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import ctypes
+import sys
 import time
 from typing import Callable, Optional, Tuple
 
 from core.contracts import NORM_HEIGHT, NORM_WIDTH
 from core.input_ctrl.keyboard import (
+    ERROR_ACCESS_DENIED,
     INPUT,
     INPUT_MOUSE,
     MOUSEEVENTF_ABSOLUTE,
@@ -18,6 +20,8 @@ from core.input_ctrl.keyboard import (
     MOUSEEVENTF_VIRTUALDESK,
     MOUSEINPUT,
     SendInputFn,
+    UIPIAccessDeniedError,
+    _default_last_error,
     default_send_input,
 )
 
@@ -47,6 +51,8 @@ class Win32MouseDriver:
         max_step_pixels: int = 180,
         virtual_screen_fn: Optional[Callable[[], Tuple[int, int, int, int]]] = None,
         sleep_fn: Callable[[float], None] = time.sleep,
+        last_error_fn: Optional[Callable[[], int]] = None,
+        raise_on_uipi: bool = False,
     ) -> None:
         if float(pixels_per_deg) <= 0.0:
             raise ValueError(f'pixels_per_deg 必须大于 0: {pixels_per_deg}')
@@ -57,6 +63,12 @@ class Win32MouseDriver:
         self._max_step_pixels: int = int(max_step_pixels)
         self._virtual_screen_fn = virtual_screen_fn or default_virtual_screen_metrics
         self._sleep = sleep_fn
+        self._last_error_fn: Callable[[], int] = last_error_fn or _default_last_error
+        self._raise_on_uipi: bool = bool(raise_on_uipi)
+        self._failed_dispatch_count: int = 0
+        self._uipi_error_count: int = 0
+        self._uipi_blocked: bool = False
+        self._last_dispatch_error: Optional[str] = None
 
     @property
     def pixels_per_deg(self) -> float:
@@ -66,10 +78,52 @@ class Win32MouseDriver:
     def max_step_pixels(self) -> int:
         return self._max_step_pixels
 
+    @property
+    def failed_dispatch_count(self) -> int:
+        return self._failed_dispatch_count
+
+    @property
+    def uipi_error_count(self) -> int:
+        return self._uipi_error_count
+
+    @property
+    def uipi_blocked(self) -> bool:
+        return self._uipi_blocked
+
+    @property
+    def last_dispatch_error(self) -> Optional[str]:
+        return self._last_dispatch_error
+
+    def _record_dispatch_failure(self, flags: int) -> None:
+        self._failed_dispatch_count += 1
+        err_code = 0
+        try:
+            err_code = int(self._last_error_fn())
+        except Exception:
+            err_code = 0
+        if err_code == ERROR_ACCESS_DENIED:
+            first_uipi = not self._uipi_blocked
+            self._uipi_blocked = True
+            self._uipi_error_count += 1
+            msg = (
+                f'Win32 鼠标 SendInput 被 UIPI 拦截 (ERROR_ACCESS_DENIED=5, flags={flags})：'
+                '请使用管理员权限运行脚本。'
+            )
+            self._last_dispatch_error = msg
+            if first_uipi:
+                print(f'[UIPI警告] {msg}', file=sys.stderr)
+            if self._raise_on_uipi:
+                raise UIPIAccessDeniedError(msg)
+        else:
+            self._last_dispatch_error = f'Win32 鼠标 SendInput 返回 0 (last_error={err_code}, flags={flags})'
+
     def _dispatch(self, mi: MOUSEINPUT) -> int:
         inp = INPUT(type=INPUT_MOUSE, mi=mi)
         arr = (INPUT * 1)(inp)
-        return int(self._send_input(1, ctypes.byref(arr), ctypes.sizeof(INPUT)))
+        sent = int(self._send_input(1, ctypes.byref(arr), ctypes.sizeof(INPUT)))
+        if sent <= 0:
+            self._record_dispatch_failure(int(mi.dwFlags))
+        return sent
 
     def move_relative(self, dx: int, dy: int = 0) -> int:
         """发送相对鼠标位移（用于第三人称相机平滑转向）。"""
@@ -92,7 +146,8 @@ class Win32MouseDriver:
         raw_dx = int(round(float(yaw_delta_deg) * ppd))
         clamped_dx = max(-limit, min(limit, raw_dx))
         if clamped_dx != 0:
-            self.move_relative(clamped_dx, 0)
+            if self.move_relative(clamped_dx, 0) <= 0:
+                return 0
         return clamped_dx
 
     @staticmethod

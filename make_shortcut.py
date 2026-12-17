@@ -1,11 +1,12 @@
-"""在桌面/开始菜单创建「星海控制台」快捷方式（指向 start_console_app.py）。
+"""在桌面/开始菜单创建「星海控制台」快捷方式（指向 start_gui.py）。
 
 跑法：
-    .venv-runtime\\Scripts\\python.exe make_shortcut.py            # 桌面
-    .venv-runtime\\Scripts\\python.exe make_shortcut.py --start-menu
-    .venv-runtime\\Scripts\\python.exe make_shortcut.py --remove
+    .venv\\Scripts\\python.exe make_shortcut.py                # 桌面
+    .venv\\Scripts\\python.exe make_shortcut.py --start-menu   # 桌面 + 开始菜单
+    .venv\\Scripts\\python.exe make_shortcut.py --run-as-admin # 以管理员权限运行（规避 UIPI）
+    .venv\\Scripts\\python.exe make_shortcut.py --remove
 
-快捷方式目标用 .venv-runtime 的 pythonw.exe（无控制台窗口），参数是 start_console_app.py。
+快捷方式目标用虚拟环境的 pythonw.exe（无控制台窗口），参数是 start_gui.py。
 图标优先用 assets/star-console.ico，没有就用 pythonw 自带图标。
 """
 import argparse
@@ -15,6 +16,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 NAME = '星海控制台'
+TARGET_SCRIPT = 'start_gui.py'
+_LNK_HEADER_SIZE = 0x4C
+_LNK_RUNAS_BYTE_OFFSET = 0x15
+_LNK_RUNAS_FLAG_BIT = 0x20
+
+
+def enable_lnk_run_as_admin(lnk_path: Path) -> None:
+    """按 MS-SHLLINK 规范置位快捷方式头的 SLDF_RUNAS_USER 位（byte 0x15 |= 0x20）。"""
+    raw = bytearray(Path(lnk_path).read_bytes())
+    if len(raw) < _LNK_HEADER_SIZE or raw[0] != _LNK_HEADER_SIZE:
+        raise ValueError(f'无效的 Windows .lnk 快捷方式文件: {lnk_path}')
+    raw[_LNK_RUNAS_BYTE_OFFSET] |= _LNK_RUNAS_FLAG_BIT
+    Path(lnk_path).write_bytes(bytes(raw))
 
 
 def pythonw():
@@ -43,9 +57,9 @@ def icon():
     return None
 
 
-def create(targets):
+def create(targets, *, run_as_admin: bool = False):
     interp = pythonw()
-    script = ROOT / 'start_console_app.py'
+    script = ROOT / TARGET_SCRIPT
     ico = icon()
     made = []
     for folder in targets:
@@ -57,7 +71,7 @@ def create(targets):
             f'$s.TargetPath = "{interp}";',
             f'$s.Arguments = \'"{script}"\';',
             f'$s.WorkingDirectory = "{ROOT}";',
-            f'$s.Description = "{NAME} · 无限暖暖自动化只读面板";',
+            f'$s.Description = "{NAME} · 无限暖暖独立动态采集与日常桌面面板";',
             '$s.WindowStyle = 1;',
         ]
         if ico:
@@ -67,6 +81,8 @@ def create(targets):
                                 capture_output=True, text=True)
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or '创建快捷方式失败')
+        if run_as_admin:
+            enable_lnk_run_as_admin(link)
         made.append(link)
     return made
 
@@ -81,11 +97,12 @@ def remove(targets):
     return removed
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=f'创建 {NAME} 快捷方式')
     parser.add_argument('--start-menu', action='store_true', help='同时创建开始菜单项')
+    parser.add_argument('--run-as-admin', action='store_true', help='配置快捷方式以管理员权限启动（避免游戏提权导致 UIPI 拦截）')
     parser.add_argument('--remove', action='store_true', help='删除已创建的快捷方式')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     home = Path.home()
     desktop = home / 'Desktop'
@@ -101,9 +118,10 @@ def main():
             print(f'已删除 {path}')
         return 0
 
-    for path in create(targets):
+    for path in create(targets, run_as_admin=bool(args.run_as_admin)):
         print(f'已创建 {path}')
-    print(f'目标：{pythonw()} "{ROOT / "start_console_app.py"}"')
+    admin_tag = ' [以管理员运行]' if args.run_as_admin else ''
+    print(f'目标：{pythonw()} "{ROOT / TARGET_SCRIPT}"{admin_tag}')
     return 0
 
 

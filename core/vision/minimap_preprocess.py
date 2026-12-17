@@ -46,6 +46,14 @@ class MinimapPreprocessor:
         self.config = config or MinimapConfig()
         self._annular_cache: Dict[Tuple[int, float, float], np.ndarray] = {}
         self._cached_circle: Optional[Tuple[float, float, int]] = None
+        self._pending_circle: Optional[Tuple[float, float, int]] = None
+        self._pending_hits: int = 0
+
+    def reset(self) -> None:
+        """清空自动定心圆缓存与候选一致性计数（跨视频或重置流水线时调用）。"""
+        self._cached_circle = None
+        self._pending_circle = None
+        self._pending_hits = 0
 
     def _get_annular_mask(self, radius: int, outer_ratio: float, inner_ratio: float) -> np.ndarray:
         key = (int(radius), round(float(outer_ratio), 4), round(float(inner_ratio), 4))
@@ -118,12 +126,63 @@ class MinimapPreprocessor:
             return cx0, cy0
         return cx0 + float(best_dx), cy0 + float(best_dy)
 
+    @staticmethod
+    def _validate_circle_candidate(
+        gray: np.ndarray,
+        edges: np.ndarray,
+        local_cx: float,
+        local_cy: float,
+        det_r: int,
+        cfg: MinimapConfig,
+    ) -> float:
+        """校验候选圆环的完整性（不严重越界、内部具备地形纹理、外圈存在圆环边缘响应），无效返回 -1.0。"""
+        gh, gw = gray.shape[:2]
+        if (
+            local_cx < det_r * 0.75
+            or local_cy < det_r * 0.75
+            or (local_cx + det_r * 0.75) > gw
+            or (local_cy + det_r * 0.75) > gh
+        ):
+            return -1.0
+
+        # 1. 内部环形地形纹理校验：过滤纯色/低对比度过场图标或空白圆环
+        x0 = max(0, int(round(local_cx - det_r)))
+        y0 = max(0, int(round(local_cy - det_r)))
+        x1 = min(gw, int(round(local_cx + det_r)))
+        y1 = min(gh, int(round(local_cy + det_r)))
+        sub = gray[y0:y1, x0:x1]
+        if sub.size == 0:
+            return -1.0
+        yy, xx = np.ogrid[y0:y1, x0:x1]
+        dist2 = (xx - local_cx) ** 2 + (yy - local_cy) ** 2
+        inner_ring = (dist2 >= (det_r * 0.25) ** 2) & (dist2 <= (det_r * 0.80) ** 2)
+        if int(np.count_nonzero(inner_ring)) < 32:
+            return -1.0
+        ring_std = float(sub[inner_ring].std())
+        if ring_std < float(cfg.low_contrast_std_thresh):
+            return -1.0
+
+        # 2. 外圆周 36 方向边缘覆盖度校验（容忍 ±2 px 半径误差）
+        angles = np.linspace(0.0, 2.0 * np.pi, 36, endpoint=False)
+        cos_a = np.cos(angles)
+        sin_a = np.sin(angles)
+        hits = np.zeros(36, dtype=bool)
+        for dr in (-2, -1, 0, 1, 2):
+            rr = max(4.0, float(det_r + dr))
+            xs = np.clip(np.round(local_cx + cos_a * rr).astype(np.int32), 0, gw - 1)
+            ys = np.clip(np.round(local_cy + sin_a * rr).astype(np.int32), 0, gh - 1)
+            hits |= edges[ys, xs] > 0
+        edge_cov = float(np.mean(hits))
+        if edge_cov < 0.25:
+            return -1.0
+        return edge_cov * 100.0 + min(30.0, ring_std)
+
     def _detect_minimap_circle(
         self,
         norm_bgr: np.ndarray,
         cfg: MinimapConfig,
     ) -> Tuple[float, float, int]:
-        """在左上角预期区域内通过圆环梯度/HoughCircles 自适应检测小地图圆心与半径。"""
+        """在左上角预期区域内通过圆环梯度/HoughCircles 自适应检测小地图圆心与半径（带候选校验与一致性重锁定）。"""
         h, w = norm_bgr.shape[:2]
         x0, y0, x1, y1 = cfg.auto_detect_roi
         rx0, ry0 = max(0, int(x0)), max(0, int(y0))
@@ -143,21 +202,83 @@ class MinimapPreprocessor:
             minRadius=int(cfg.auto_min_radius_px),
             maxRadius=int(cfg.auto_max_radius_px),
         )
+        best_cand: Optional[Tuple[float, float, int]] = None
         if circles is not None and len(circles[0]) > 0:
-            c = circles[0][0]
-            det_cx = float(c[0]) + rx0
-            det_cy = float(c[1]) + ry0
-            det_r = max(16, int(round(float(c[2]))))
+            edges = cv2.Canny(blur, 50, 140)
+            best_score = -1.0
+            for c in circles[0][:5]:
+                local_cx = float(c[0])
+                local_cy = float(c[1])
+                det_r = max(16, int(round(float(c[2]))))
+                score = self._validate_circle_candidate(gray, edges, local_cx, local_cy, det_r, cfg)
+                if score > best_score:
+                    best_score = score
+                    best_cand = (local_cx + rx0, local_cy + ry0, det_r)
+
+        if best_cand is not None:
+            det_cx, det_cy, det_r = best_cand
             if self._cached_circle is None:
-                self._cached_circle = (det_cx, det_cy, det_r)
-            else:
-                prev_cx, prev_cy, prev_r = self._cached_circle
-                if abs(det_cx - prev_cx) <= 18.0 and abs(det_cy - prev_cy) <= 18.0:
-                    self._cached_circle = (
-                        0.75 * prev_cx + 0.25 * det_cx,
-                        0.75 * prev_cy + 0.25 * det_cy,
-                        int(round(0.75 * prev_r + 0.25 * det_r)),
+                # 首次命中立即可用（兼容单帧调用），但需连续 2 帧一致才锁定至 _cached_circle
+                if (
+                    self._pending_circle is not None
+                    and abs(det_cx - self._pending_circle[0]) <= 10.0
+                    and abs(det_cy - self._pending_circle[1]) <= 10.0
+                    and abs(det_r - self._pending_circle[2]) <= 5
+                ):
+                    self._pending_hits += 1
+                    pcx, pcy, pr = self._pending_circle
+                    merged = (
+                        0.5 * (pcx + det_cx),
+                        0.5 * (pcy + det_cy),
+                        int(round(0.5 * (pr + det_r))),
                     )
+                    self._pending_circle = merged
+                    if self._pending_hits >= 2:
+                        self._cached_circle = merged
+                        self._pending_circle = None
+                        self._pending_hits = 0
+                        return self._cached_circle
+                    return merged
+                self._pending_circle = best_cand
+                self._pending_hits = 1
+                return best_cand
+
+            prev_cx, prev_cy, prev_r = self._cached_circle
+            if (
+                abs(det_cx - prev_cx) <= 18.0
+                and abs(det_cy - prev_cy) <= 18.0
+                and abs(det_r - prev_r) <= 8
+            ):
+                self._cached_circle = (
+                    0.75 * prev_cx + 0.25 * det_cx,
+                    0.75 * prev_cy + 0.25 * det_cy,
+                    int(round(0.75 * prev_r + 0.25 * det_r)),
+                )
+                self._pending_circle = None
+                self._pending_hits = 0
+                return self._cached_circle
+
+            # 新位置连续 3 帧稳定出现时允许重新锁定，避免早期误检圆环永久毒化
+            if (
+                self._pending_circle is not None
+                and abs(det_cx - self._pending_circle[0]) <= 10.0
+                and abs(det_cy - self._pending_circle[1]) <= 10.0
+                and abs(det_r - self._pending_circle[2]) <= 5
+            ):
+                self._pending_hits += 1
+                pcx, pcy, pr = self._pending_circle
+                self._pending_circle = (
+                    0.5 * (pcx + det_cx),
+                    0.5 * (pcy + det_cy),
+                    int(round(0.5 * (pr + det_r))),
+                )
+                if self._pending_hits >= 3:
+                    self._cached_circle = self._pending_circle
+                    self._pending_circle = None
+                    self._pending_hits = 0
+            else:
+                self._pending_circle = best_cand
+                self._pending_hits = 1
             return self._cached_circle
 
         if self._cached_circle is not None:
@@ -190,7 +311,10 @@ class MinimapPreprocessor:
             if arr.shape[0] == NORM_HEIGHT:
                 norm_bgr = arr
             elif arr.shape[1] != NORM_WIDTH or arr.shape[0] != NORM_HEIGHT:
-                norm_bgr = cv2.resize(arr, (NORM_WIDTH, NORM_HEIGHT), interpolation=cv2.INTER_AREA)
+                scale = NORM_HEIGHT / float(arr.shape[0])
+                target_w = max(16, int(round(arr.shape[1] * scale)))
+                interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+                norm_bgr = cv2.resize(arr, (target_w, NORM_HEIGHT), interpolation=interp)
             else:
                 norm_bgr = arr
 

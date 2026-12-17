@@ -9,13 +9,15 @@ from PIL import Image, ImageDraw, ImageFont
 
 def _glyph(mask):
     x, y, w, h = cv2.boundingRect(mask)
+    if w <= 0 or h <= 0:
+        return np.zeros((30, 32), np.float32)
     width = max(1, min(30, round(30 * w / h)))
     out = np.zeros((30, 32), np.float32)
     left = (32 - width) // 2
-    out[:, left : left + width] = cv2.resize(
-        mask[y : y + h, x : x + w], (width, 30), interpolation=cv2.INTER_AREA
-    )
-    return out / 255
+    crop = mask[y : y + h, x : x + w]
+    interp = cv2.INTER_LINEAR if (h < 30 or w < width) else cv2.INTER_AREA
+    out[:, left : left + width] = cv2.resize(crop, (width, 30), interpolation=interp)
+    return out / 255.0
 
 
 @lru_cache(maxsize=1)
@@ -47,42 +49,74 @@ def _bank():
     return np.array(bank)
 
 
-def read_digits(bgr):
-    """返回十进制字符串或 None。限留有空白边缘的单行整数，保留前导零。"""
-    if bgr.size == 0 or min(bgr.shape[:2]) < 8:
-        return None
-    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-    if np.ptp(gray) < 45:
-        return None
-    _, mask = cv2.threshold(gray, 0, 255, cv2.THRESH_OTSU)
+@lru_cache(maxsize=1)
+def _bank_energy():
+    bank = _bank()
+    return (bank**2).sum(axis=(2, 3))
+
+
+def _read_mask(mask, bank, bank_energy):
     if np.median(np.concatenate((mask[0], mask[-1], mask[:, 0], mask[:, -1]))) > 0:
         mask = 255 - mask
-    n, _, stats, _ = cv2.connectedComponentsWithStats(mask)
-    if not 1 < n <= 10:
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    comps = []
+    for comp_id in range(1, n):
+        x, y, w, h, area = stats[comp_id].tolist()
+        if area <= 2:
+            continue
+        comps.append((x, y, w, h, comp_id))
+    if not 1 <= len(comps) <= 9:
         return None
-    height = max(stats[1:, 3])
+    height = max(c[3] for c in comps)
+    comps.sort(key=lambda c: c[0])
     result = ""
     end = 0
-    for x, y, w, h, _ in sorted(stats[1:].tolist()):
+    for x, y, w, h, comp_id in comps:
         if (
             x <= end
             or y == 0
             or x + w >= mask.shape[1]
             or y + h >= mask.shape[0]
-            or h < max(10, height * 0.75)
+            or h < max(7, height * 0.75)
             or not 0.12 < w / h < 1.05
         ):
             return None
         end = x + w
-        glyph = _glyph(mask[y : y + h, x:end])
-        bank = _bank()
+        comp_mask = np.where(labels[y : y + h, x:end] == comp_id, np.uint8(255), np.uint8(0))
+        glyph = _glyph(comp_mask)
         scores = (
-            2
+            2.0
             * (bank * glyph).sum(axis=(2, 3))
-            / ((bank**2).sum(axis=(2, 3)) + (glyph**2).sum())
+            / (bank_energy + float((glyph**2).sum()))
         ).max(axis=1)
         best, second = scores.argsort()[-2:][::-1]
         if scores[best] < 0.76 or scores[best] - scores[second] < 0.045:
             return None
         result += str(best)
     return result
+
+
+def read_digits(bgr):
+    """返回十进制字符串或 None。限留有空白边缘的单行整数，保留前导零。"""
+    arr = np.asarray(bgr)
+    if arr.size == 0 or arr.ndim not in (2, 3) or min(arr.shape[:2]) < 8:
+        return None
+    if arr.ndim == 2:
+        gray = arr
+    elif arr.shape[2] == 1:
+        gray = arr[:, :, 0]
+    elif arr.shape[2] == 4:
+        gray = cv2.cvtColor(arr, cv2.COLOR_BGRA2GRAY)
+    else:
+        gray = cv2.cvtColor(arr, cv2.COLOR_BGR2GRAY)
+    if np.ptp(gray) < 45:
+        return None
+    bank = _bank()
+    bank_energy = _bank_energy()
+    _, otsu_mask = cv2.threshold(gray, 0, 255, cv2.THRESH_OTSU)
+    res = _read_mask(otsu_mask, bank, bank_energy)
+    if res is not None:
+        return res
+    mid = (int(gray.min()) + int(gray.max())) // 2
+    _, mid_mask = cv2.threshold(gray, mid, 255, cv2.THRESH_BINARY)
+    return _read_mask(mid_mask, bank, bank_energy)

@@ -12,12 +12,13 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 from datetime import datetime
 import json
 from pathlib import Path
 import sys
 import time
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent
 if str(REPO_ROOT) not in sys.path:
@@ -32,6 +33,38 @@ from core.vision import (  # noqa: E402
     VideoLearningConfig,
     discover_videos_in_dir,
 )
+
+
+def is_windows_admin() -> bool:
+    """检查当前进程在 Windows 上是否以管理员权限运行（非 Windows 返回 True）。"""
+    if sys.platform != 'win32':
+        return True
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def check_live_admin_preflight(
+    *,
+    dry_run: bool,
+    probe_live: bool,
+    assist_mode: bool,
+    platform: Optional[str] = None,
+    is_admin_fn: Optional[Callable[[], bool]] = None,
+) -> Optional[str]:
+    """实机键鼠输入启动前检测非管理员权限并返回 UIPI 风险提示（无需提权场景返回 None）。"""
+    eff_platform = sys.platform if platform is None else platform
+    if dry_run or probe_live or assist_mode or eff_platform != 'win32':
+        return None
+    checker = is_admin_fn or is_windows_admin
+    if checker():
+        return None
+    return (
+        '[权限提示] 当前终端未以管理员权限运行。若《无限暖暖》游戏以管理员权限启动，'
+        'Windows UIPI 会静默拦截 SendInput 键鼠输入；建议使用管理员终端运行，'
+        '或通过 make_shortcut.py --run-as-admin 创建提权快捷方式。'
+    )
 
 
 def format_heartbeat_line(snap: TaskTelemetrySnapshot, now_str: Optional[str] = None) -> str:
@@ -301,6 +334,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         enable_hotkey_monitor=(not dry_run and not probe_live),
     )
 
+    admin_warn = check_live_admin_preflight(
+        dry_run=dry_run,
+        probe_live=probe_live,
+        assist_mode=bool(args.assist_mode),
+    )
+    if admin_warn:
+        print(admin_warn, file=sys.stderr, flush=True)
+
     with AutonomousCollectorApp(cfg) as app:
         if args.focus_game and not dry_run:
             app.focus_game_window()
@@ -355,13 +396,19 @@ def main(argv: Optional[List[str]] = None) -> int:
             print('未检测到运行中的无限暖暖游戏窗口，已安全退出（未发送任何键鼠输入）。')
             return 0
 
-        app.start_collection(target_counts=target_counts, now_ts=0.0, allow_teleport=False)
+        start_ts = 0.0 if dry_run else None
+        try:
+            app.start_collection(target_counts=target_counts, now_ts=start_ts, allow_teleport=False)
+        except ValueError as exc:
+            print(f'启动前预检失败：{exc}', file=sys.stderr, flush=True)
+            return 2
         max_ticks = int(args.max_ticks) if int(args.max_ticks) > 0 else (200 if dry_run else 1000000)
         dt = max(0.01, float(args.dt))
-        last_snap = app.engine._snapshot(0.0)
+        last_snap = app.engine._snapshot(0.0 if dry_run else time.time())
         last_hb_wall = time.monotonic() - 1.0
 
         for _ in range(max_ticks):
+            tick_start = time.monotonic()
             last_snap = app.tick(dt_sec=dt)
             now_wall = time.monotonic()
             if not dry_run and (now_wall - last_hb_wall) >= 1.0:
@@ -370,7 +417,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             if last_snap.state in (TaskState.COMPLETED, TaskState.ABORTED_SAFE):
                 break
             if not dry_run:
-                time.sleep(dt)
+                remaining = max(0.0, dt - (time.monotonic() - tick_start))
+                if remaining > 0.0:
+                    app.safety_guard.estop_event.wait(remaining)
 
         summary = snapshot_to_dict(
             last_snap,

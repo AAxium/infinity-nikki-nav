@@ -31,6 +31,7 @@ from core.vision.camera_motion import (
     AffineMotionConfig,
     AffineMotionResult,
     MinimapMotionEstimator,
+    decompose_partial_affine,
 )
 
 
@@ -99,6 +100,7 @@ class LocatorConfig:
     resync_min_inliers: int = 8
     resync_min_inlier_ratio: float = 0.25
     resync_min_verify_score: float = 0.55
+    resync_max_rotation_deg: float = 10.0
     resync_coarse_scale: float = 0.5      # 特征稀疏时的 0.5x 粗搜兜底尺度
     multiscale_enabled: bool = False      # 可选：全局重同步时启用多尺度模板匹配（适配不同小地图缩放倍率）
     multiscale_factors: Tuple[float, ...] = (0.55, 0.70, 0.85, 1.0, 1.15, 1.35)
@@ -369,16 +371,34 @@ class MinimapLocator:
                     if M is not None and inliers is not None:
                         n_in = int(np.count_nonzero(inliers))
                         ir = float(n_in) / max(1, len(good))
-                        if n_in >= cfg.resync_min_inliers and ir >= cfg.resync_min_inlier_ratio:
+                        aff_scale, aff_rot_deg = decompose_partial_affine(M)
+                        if cfg.multiscale_enabled and cfg.multiscale_factors:
+                            min_s = max(0.10, float(min(cfg.multiscale_factors)) * 0.75)
+                            max_s = float(max(cfg.multiscale_factors)) * 1.25
+                        else:
+                            min_s, max_s = 0.85, 1.15
+                        scale_ok = min_s <= aff_scale <= max_s
+                        rot_ok = abs(aff_rot_deg) <= float(cfg.resync_max_rotation_deg)
+                        if (
+                            n_in >= cfg.resync_min_inliers
+                            and ir >= cfg.resync_min_inlier_ratio
+                            and scale_ok
+                            and rot_ok
+                        ):
                             r = patch.radius_px
                             c = np.array([r - 0.5, r - 0.5, 1.0], dtype=np.float64)
                             mapped = M @ c
+                            verify_scale = 1.0 if abs(aff_scale - 1.0) <= 0.04 else float(aff_scale)
                             vx, vy, vscore = self._local_template_match(
-                                patch, float(mapped[0]), float(mapped[1]), search_radius=8, scale=1.0
+                                patch,
+                                float(mapped[0]),
+                                float(mapped[1]),
+                                search_radius=8,
+                                scale=verify_scale,
                             )
                             if vx is not None and vscore >= cfg.resync_min_verify_score:
                                 best_x, best_y, best_score, inlier_ratio = vx, vy, vscore, ir
-                                self._locked_scale = 1.0
+                                self._locked_scale = verify_scale
 
         # B2. 特征稀疏时的 0.5x 粗搜索 + 全分辨率精配准兜底
         if best_x is None:
@@ -408,32 +428,89 @@ class MinimapLocator:
                 except cv2.error:
                     pass
 
-        # B3. 可选多尺度模板匹配兜底（适配不同小地图缩放倍率，带最小模板尺寸门禁防退化，并锁定尺度供连续 Tracking 复用）
+        # B3. 可选多尺度模板匹配兜底：0.5× 粗金字塔初筛 Top-2 峰值 + 全分辨率掩膜局部精配准
         # 当 B1/B2 未命中或仅得到低于 high_conf_score 的弱命中时，允许 B3 多尺度择优覆盖
         if cfg.multiscale_enabled and (best_x is None or best_score < cfg.high_conf_score):
             ms_best_v = -1.0
             ms_best_xy: Optional[Tuple[float, float]] = None
             ms_best_scale: float = 1.0
             ph, pw = patch.crop_gray.shape[:2]
+            sc = max(0.25, min(0.75, float(cfg.resync_coarse_scale)))
+            if self._map_coarse is None:
+                cw = max(16, int(round(self.map_w * sc)))
+                ch = max(16, int(round(self.map_h * sc)))
+                self._map_coarse = cv2.resize(self.map_gray, (cw, ch), interpolation=cv2.INTER_AREA)
+
+            # 取内接地形方框并将非地形像素（玩家箭头/UI/圆角）填充为地形均值，使粗扫 FFT 忽略干扰
+            margin = int(round(min(pw, ph) * 0.16))
+            if (pw - 2 * margin) >= 16 and (ph - 2 * margin) >= 16:
+                clean_gray = patch.crop_gray[margin:ph - margin, margin:pw - margin].copy()
+                clean_mask = patch.terrain_mask[margin:ph - margin, margin:pw - margin]
+            else:
+                clean_gray = patch.crop_gray.copy()
+                clean_mask = patch.terrain_mask
+            valid_px = clean_mask > 0
+            if np.any(valid_px):
+                clean_gray[~valid_px] = int(round(float(clean_gray[valid_px].mean())))
+            ih, iw = clean_gray.shape[:2]
+
             for factor in cfg.multiscale_factors:
-                tw = int(round(pw * float(factor)))
-                th = int(round(ph * float(factor)))
+                f = float(factor)
+                tw = int(round(pw * f))
+                th = int(round(ph * f))
                 if tw < cfg.min_multiscale_tpl_px or th < cfg.min_multiscale_tpl_px:
                     continue
                 if tw >= self.map_w - 2 or th >= self.map_h - 2:
                     continue
+
+                ctw = int(round(iw * f * sc))
+                cth = int(round(ih * f * sc))
+                use_coarse = (
+                    ctw >= 12
+                    and cth >= 12
+                    and ctw < self._map_coarse.shape[1] - 2
+                    and cth < self._map_coarse.shape[0] - 2
+                )
+                if use_coarse:
+                    search_img = self._map_coarse
+                    t_w, t_h, s_eff = ctw, cth, sc
+                else:
+                    ftw = max(10, int(round(iw * f)))
+                    fth = max(10, int(round(ih * f)))
+                    if ftw >= self.map_w - 2 or fth >= self.map_h - 2:
+                        continue
+                    search_img = self.map_gray
+                    t_w, t_h, s_eff = ftw, fth, 1.0
+
                 try:
-                    tpl_s = cv2.resize(patch.crop_gray, (tw, th), interpolation=cv2.INTER_AREA)
-                    msk_s = cv2.resize(patch.terrain_mask, (tw, th), interpolation=cv2.INTER_NEAREST)
-                    res_s = cv2.matchTemplate(self.map_gray, tpl_s, cv2.TM_CCOEFF_NORMED, mask=msk_s)
+                    tpl_s = cv2.resize(clean_gray, (t_w, t_h), interpolation=cv2.INTER_AREA)
+                    res_s = cv2.matchTemplate(search_img, tpl_s, cv2.TM_CCOEFF_NORMED)
                     res_s = np.nan_to_num(res_s, nan=-1.0, posinf=-1.0, neginf=-1.0)
-                    _mv, max_v, _ml, max_loc = cv2.minMaxLoc(res_s)
-                    if np.isfinite(max_v) and float(max_v) > ms_best_v:
-                        ms_best_v = float(max_v)
-                        ms_best_xy = (float(max_loc[0]) + tw / 2.0, float(max_loc[1]) + th / 2.0)
-                        ms_best_scale = float(factor)
                 except cv2.error:
                     continue
+
+                work = res_s.copy()
+                supp_r = max(6, t_w // 2)
+                n_peaks = 4 if t_w <= 18 else 2
+                for _ in range(n_peaks):
+                    _mv, max_v, _ml, max_loc = cv2.minMaxLoc(work)
+                    if not np.isfinite(max_v) or float(max_v) < 0.25:
+                        break
+                    cand_x = (float(max_loc[0]) + t_w / 2.0) / s_eff
+                    cand_y = (float(max_loc[1]) + t_h / 2.0) / s_eff
+                    vx, vy, vscore = self._local_template_match(
+                        patch, cand_x, cand_y, search_radius=12, scale=f
+                    )
+                    if vx is not None and vscore > ms_best_v:
+                        ms_best_v = float(vscore)
+                        ms_best_xy = (float(vx), float(vy))
+                        ms_best_scale = f
+                    px0 = max(0, int(max_loc[0]) - supp_r)
+                    py0 = max(0, int(max_loc[1]) - supp_r)
+                    px1 = min(work.shape[1], int(max_loc[0]) + supp_r + 1)
+                    py1 = min(work.shape[0], int(max_loc[1]) + supp_r + 1)
+                    work[py0:py1, px0:px1] = -2.0
+
             if ms_best_xy is not None and ms_best_v >= cfg.resync_min_verify_score and ms_best_v > best_score:
                 best_x, best_y, best_score = ms_best_xy[0], ms_best_xy[1], ms_best_v
                 self._locked_scale = ms_best_scale
@@ -477,9 +554,13 @@ class MinimapLocator:
                 locate_ms=elapsed,
             )
 
-        # 2. 计算帧间小地图仿射运动（用于 Tracking 位移一致性门控）
+        # 2. 仅在具备阶段 A 局部跟踪资格时计算帧间小地图仿射光流（跳过冷启动与强制重同步的无效开销）
+        stage_a_eligible = (
+            self._filter.initialized
+            and self._consecutive_misses < cfg.max_consecutive_misses
+        )
         motion = AffineMotionResult(ok=False, degraded=True, reason='no_prev_frame')
-        if self._prev_patch is not None and not self._prev_patch.is_occluded:
+        if stage_a_eligible and self._prev_patch is not None and not self._prev_patch.is_occluded:
             motion = self.motion_estimator.estimate(
                 self._prev_patch.crop_gray,
                 patch.crop_gray,
@@ -488,7 +569,7 @@ class MinimapLocator:
             )
 
         # 3. 阶段 A：若存在有效滤波状态且未连续失锁超限，优先执行局部 ROI Tracking
-        if self._filter.initialized and self._consecutive_misses < cfg.max_consecutive_misses:
+        if stage_a_eligible:
             pred = self._filter.predict(ts)
             assert pred is not None
             pred_x, pred_y = pred

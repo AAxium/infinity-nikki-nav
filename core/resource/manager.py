@@ -19,6 +19,22 @@ from core.mapping.coords import world_distance
 from core.storage.db import NavDatabase
 
 
+def _source_priority(source: str) -> int:
+    """节点来源可信度分级，用于在融合发现点位时按更高可信来源升级 source。"""
+    norm = str(source or '').strip().lower()
+    if not norm:
+        return 0
+    if 'pickup' in norm or 'confirmed' in norm or 'collected' in norm:
+        return 4
+    if norm in ('manual', 'calibrated', 'verified'):
+        return 3
+    if 'vision' in norm or 'live' in norm:
+        return 2
+    if 'video' in norm or 'sighting' in norm:
+        return 1
+    return 1
+
+
 def _row_to_node(row: Dict[str, Any]) -> ResourceNode:
     meta = json.loads(row.get('metadata_json') or '{}')
     source = str(meta.get('source', 'manual'))
@@ -137,11 +153,22 @@ class ResourceManager:
             [ResourceStatus.normalize(s).value for s in statuses]
             if statuses is not None else None
         )
+        min_x = max_x = min_y = max_y = None
+        if center is not None and max_radius is not None:
+            r = float(max_radius)
+            min_x = float(center.x) - r
+            max_x = float(center.x) + r
+            min_y = float(center.y) - r
+            max_y = float(center.y) + r
         rows = self._db.query_resource_nodes(
             material_types=material_types,
             region_id=effective_region,
             statuses=norm_statuses,
             min_confidence=float(min_confidence),
+            min_x=min_x,
+            max_x=max_x,
+            min_y=min_y,
+            max_y=max_y,
         )
         nodes = [_row_to_node(r) for r in rows]
 
@@ -301,6 +328,10 @@ class ResourceManager:
             existing_rows = self._db.query_resource_nodes(
                 material_types=[material_type],
                 region_id=coord.region_id,
+                min_x=float(coord.x) - radius,
+                max_x=float(coord.x) + radius,
+                min_y=float(coord.y) - radius,
+                max_y=float(coord.y) + radius,
             )
             nearest_node: Optional[ResourceNode] = None
             nearest_dist: float = math.inf
@@ -314,8 +345,9 @@ class ResourceManager:
                     nearest_node = cand
 
             if nearest_node is not None:
+                prev_conf = float(nearest_node.confidence)
                 obs_count = int(nearest_node.metadata.get('observations', 1))
-                w_old = max(0.05, nearest_node.confidence * obs_count)
+                w_old = max(0.05, prev_conf * obs_count)
                 w_new = max(0.05, conf)
                 w_sum = w_old + w_new
                 fused_x = (nearest_node.coord.x * w_old + float(coord.x) * w_new) / w_sum
@@ -323,8 +355,20 @@ class ResourceManager:
                 fused_z = (nearest_node.z * w_old + float(z) * w_new) / w_sum
 
                 # 多次观测融合提升置信度（有上限 1.0）
-                base_conf = max(nearest_node.confidence, conf)
+                base_conf = max(prev_conf, conf)
                 fused_conf = min(1.0, base_conf + 0.1 * conf * (1.0 - base_conf))
+
+                incoming_source = str((metadata or {}).get('source') or source or '').strip()
+                prev_source = str(nearest_node.source or nearest_node.metadata.get('source') or '').strip()
+                in_prio = _source_priority(incoming_source)
+                prev_prio = _source_priority(prev_source)
+                chosen_source = prev_source
+                if incoming_source and (
+                    in_prio > prev_prio
+                    or (in_prio == prev_prio and conf > prev_conf)
+                    or not prev_source
+                ):
+                    chosen_source = incoming_source
 
                 nearest_node.coord = WorldCoord(
                     region_id=coord.region_id,
@@ -337,9 +381,12 @@ class ResourceManager:
                 nearest_node.confidence = fused_conf
                 nearest_node.est_qty = max(int(nearest_node.est_qty), int(expected_yield))
                 nearest_node.updated_at = ts
+                nearest_node.source = chosen_source
                 merged_meta = dict(nearest_node.metadata)
                 if metadata:
                     merged_meta.update(metadata)
+                if chosen_source:
+                    merged_meta['source'] = chosen_source
                 merged_meta['observations'] = obs_count + 1
                 merged_meta['last_merge_distance'] = nearest_dist
                 nearest_node.metadata = merged_meta

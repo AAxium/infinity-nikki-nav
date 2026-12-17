@@ -10,6 +10,7 @@ from __future__ import annotations
 import atexit
 import ctypes
 from ctypes import wintypes
+import sys
 import threading
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
@@ -17,6 +18,50 @@ import weakref
 
 from core.contracts import ControlCommand
 from core.safety import SafetyGuard
+
+ERROR_ACCESS_DENIED: int = 5
+
+
+class UIPIAccessDeniedError(PermissionError):
+    """Win32 输入被 UIPI（ERROR_ACCESS_DENIED=5）拦截，通常因游戏以管理员运行而脚本未提权。"""
+
+
+def _default_last_error() -> int:
+    try:
+        err = int(ctypes.get_last_error())
+        if err:
+            return err
+        if sys.platform == 'win32':
+            return int(ctypes.windll.kernel32.GetLastError())
+    except Exception:
+        pass
+    return 0
+
+
+def _register_weak_release(instance: Any) -> Callable[[], None]:
+    """注册弱引用 atexit 释放钩子，避免驱动实例被 atexit 强引用泄漏。"""
+    ref = weakref.ref(instance)
+
+    def _cleanup() -> None:
+        inst = ref()
+        if inst is not None:
+            try:
+                inst.release_all()
+            except Exception:
+                pass
+
+    atexit.register(_cleanup)
+    return _cleanup
+
+
+# 标准 Xbox 360 (XUSB) 手柄按键位掩码（零外部库常量定义，与 vgamepad.XUSB_BUTTON 对齐）
+XINPUT_BUTTON_MAP: Dict[str, int] = {
+    'SPACE': 0x1000,   # XUSB_GAMEPAD_A (跳跃)
+    'F': 0x4000,       # XUSB_GAMEPAD_X (交互/采集)
+    'M': 0x0020,       # XUSB_GAMEPAD_BACK (地图)
+    'SHIFT': 0x0200,   # XUSB_GAMEPAD_RIGHT_SHOULDER (冲刺/闪避)
+    'ESC': 0x2000,     # XUSB_GAMEPAD_B (取消/返回)
+}
 
 # 兼容 32/64 位 Windows 的 ULONG_PTR
 ULONG_PTR = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
@@ -90,9 +135,19 @@ class INPUT(ctypes.Structure):
 SendInputFn = Callable[[int, Any, int], int]
 
 
+_USER32_LAST_ERROR = None
+
+
 def default_send_input(n_inputs: int, p_inputs: Any, cb_size: int) -> int:
-    """默认 Win32 user32.SendInput 绑定（显式声明 64 位参数类型，防指针截断）。"""
-    fn = ctypes.windll.user32.SendInput
+    """默认 Win32 user32.SendInput 绑定（显式声明 64 位参数类型并使用 use_last_error 捕获 UIPI 错误码）。"""
+    global _USER32_LAST_ERROR
+    if sys.platform == 'win32':
+        if _USER32_LAST_ERROR is None:
+            _USER32_LAST_ERROR = ctypes.WinDLL('user32', use_last_error=True)
+        fn = _USER32_LAST_ERROR.SendInput
+        ctypes.set_last_error(0)
+    else:
+        fn = ctypes.windll.user32.SendInput
     fn.argtypes = (wintypes.UINT, ctypes.c_void_p, ctypes.c_int)
     fn.restype = wintypes.UINT
     return int(fn(int(n_inputs), p_inputs, int(cb_size)))
@@ -307,25 +362,25 @@ class Win32KeyboardDriver:
         register_atexit: bool = True,
         sleep_fn: Callable[[float], None] = time.sleep,
         mode: str = 'scancode',
+        abort_event: Optional[threading.Event] = None,
+        last_error_fn: Optional[Callable[[], int]] = None,
+        raise_on_uipi: bool = False,
     ) -> None:
         self._send_input: SendInputFn = send_input_fn or default_send_input
         self._mode: str = str(mode or 'scancode').strip().lower()
         self._tracker = KeyStateTracker()
         self._sleep = sleep_fn
+        self._abort_event: Optional[threading.Event] = abort_event
+        self._last_error_fn: Callable[[], int] = last_error_fn or _default_last_error
+        self._raise_on_uipi: bool = bool(raise_on_uipi)
+        self._failed_dispatch_count: int = 0
+        self._uipi_error_count: int = 0
+        self._uipi_blocked: bool = False
+        self._last_dispatch_error: Optional[str] = None
         self._lock = threading.RLock()
 
         if register_atexit:
-            ref = weakref.ref(self)
-
-            def _cleanup() -> None:
-                inst = ref()
-                if inst is not None:
-                    try:
-                        inst.release_all()
-                    except Exception:
-                        pass
-
-            atexit.register(_cleanup)
+            _register_weak_release(self)
 
     @property
     def tracker(self) -> KeyStateTracker:
@@ -334,6 +389,61 @@ class Win32KeyboardDriver:
     @property
     def pressed_keys(self) -> Set[str]:
         return self._tracker.pressed_keys
+
+    @property
+    def failed_dispatch_count(self) -> int:
+        return self._failed_dispatch_count
+
+    @property
+    def uipi_error_count(self) -> int:
+        return self._uipi_error_count
+
+    @property
+    def uipi_blocked(self) -> bool:
+        return self._uipi_blocked
+
+    @property
+    def last_dispatch_error(self) -> Optional[str]:
+        return self._last_dispatch_error
+
+    def set_abort_event(self, event: Optional[threading.Event]) -> None:
+        self._abort_event = event
+
+    def _wait_hold(self, hold_sec: float, abort_event: Optional[threading.Event] = None) -> None:
+        sec = float(hold_sec)
+        if sec <= 0.0:
+            return
+        ev = abort_event or self._abort_event
+        if ev is not None:
+            if self._sleep is time.sleep:
+                ev.wait(sec)
+                return
+            if ev.is_set():
+                return
+        self._sleep(sec)
+
+    def _record_dispatch_failure(self, op: str, key: str, *, allow_raise: bool = True) -> None:
+        self._failed_dispatch_count += 1
+        err_code = 0
+        try:
+            err_code = int(self._last_error_fn())
+        except Exception:
+            err_code = 0
+        if err_code == ERROR_ACCESS_DENIED:
+            first_uipi = not self._uipi_blocked
+            self._uipi_blocked = True
+            self._uipi_error_count += 1
+            msg = (
+                f'Win32 SendInput 被 UIPI 拦截 (ERROR_ACCESS_DENIED=5, op={op}, key={key})：'
+                '游戏可能以管理员权限运行，请使用管理员终端或 make_shortcut.py --run-as-admin 启动。'
+            )
+            self._last_dispatch_error = msg
+            if first_uipi:
+                print(f'[UIPI警告] {msg}', file=sys.stderr)
+            if allow_raise and self._raise_on_uipi:
+                raise UIPIAccessDeniedError(msg)
+        else:
+            self._last_dispatch_error = f'Win32 SendInput 返回 0 (last_error={err_code}, op={op}, key={key})'
 
     def _build_input(self, key: str, key_up: bool = False) -> INPUT:
         if self._mode == 'dev_compat':
@@ -349,7 +459,11 @@ class Win32KeyboardDriver:
         with self._lock:
             if not self._tracker.mark_down(norm):
                 return False
-            self._dispatch(self._build_input(norm, key_up=False))
+            sent = self._dispatch(self._build_input(norm, key_up=False))
+            if sent <= 0:
+                self._tracker.mark_up(norm)
+                self._record_dispatch_failure('key_down', norm, allow_raise=True)
+                return False
             return True
 
     def key_up(self, key: str) -> bool:
@@ -357,15 +471,23 @@ class Win32KeyboardDriver:
         with self._lock:
             if not self._tracker.mark_up(norm):
                 return False
-            self._dispatch(self._build_input(norm, key_up=True))
+            sent = self._dispatch(self._build_input(norm, key_up=True))
+            if sent <= 0:
+                self._record_dispatch_failure('key_up', norm, allow_raise=True)
+                return False
             return True
 
-    def tap_key(self, key: str, hold_sec: float = 0.05) -> None:
+    def tap_key(
+        self,
+        key: str,
+        hold_sec: float = 0.05,
+        abort_event: Optional[threading.Event] = None,
+    ) -> None:
         norm = normalize_key_name(key)
-        self.key_down(norm)
+        if not self.key_down(norm):
+            return
         try:
-            if hold_sec > 0.0:
-                self._sleep(float(hold_sec))
+            self._wait_hold(hold_sec, abort_event=abort_event)
         finally:
             self.key_up(norm)
 
@@ -387,7 +509,9 @@ class Win32KeyboardDriver:
         with self._lock:
             keys = self._tracker.pop_all()
             for k in keys:
-                self._dispatch(self._build_input(k, key_up=True))
+                sent = self._dispatch(self._build_input(k, key_up=True))
+                if sent <= 0:
+                    self._record_dispatch_failure('release_all', k, allow_raise=False)
             return keys
 
 
@@ -402,9 +526,14 @@ class XInputGamepadDriver:
         self,
         gamepad_obj: Optional[Any] = None,
         register_atexit: bool = False,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        abort_event: Optional[threading.Event] = None,
     ) -> None:
         self._tracker = KeyStateTracker()
         self._lock = threading.RLock()
+        self._sleep = sleep_fn
+        self._abort_event: Optional[threading.Event] = abort_event
+        self._right_stick_active: bool = False
         self._available = False
         self._unavailable_reason = ''
         self._pad = gamepad_obj
@@ -419,7 +548,23 @@ class XInputGamepadDriver:
                 self._available = False
                 self._unavailable_reason = f'vgamepad/ViGEmBus 不可用（可安装 vgamepad + ViGEmBus）: {exc}'
         if register_atexit:
-            atexit.register(self.release_all)
+            _register_weak_release(self)
+
+    def set_abort_event(self, event: Optional[threading.Event]) -> None:
+        self._abort_event = event
+
+    def _wait_hold(self, hold_sec: float, abort_event: Optional[threading.Event] = None) -> None:
+        sec = float(hold_sec)
+        if sec <= 0.0:
+            return
+        ev = abort_event or self._abort_event
+        if ev is not None:
+            if self._sleep is time.sleep:
+                ev.wait(sec)
+                return
+            if ev.is_set():
+                return
+        self._sleep(sec)
 
     @property
     def is_available(self) -> bool:
@@ -451,7 +596,13 @@ class XInputGamepadDriver:
         with self._lock:
             if not self._tracker.mark_down(norm):
                 return False
-            self._sync_left_stick()
+            if self._available and self._pad is not None:
+                btn = XINPUT_BUTTON_MAP.get(norm)
+                if btn is not None:
+                    self._pad.press_button(btn)
+                    self._pad.update()
+                else:
+                    self._sync_left_stick()
             return True
 
     def key_up(self, key: str) -> bool:
@@ -459,14 +610,28 @@ class XInputGamepadDriver:
         with self._lock:
             if not self._tracker.mark_up(norm):
                 return False
-            self._sync_left_stick()
+            if self._available and self._pad is not None:
+                btn = XINPUT_BUTTON_MAP.get(norm)
+                if btn is not None:
+                    self._pad.release_button(btn)
+                    self._pad.update()
+                else:
+                    self._sync_left_stick()
             return True
 
-    def tap_key(self, key: str, hold_sec: float = 0.05) -> None:
-        _ = hold_sec
+    def tap_key(
+        self,
+        key: str,
+        hold_sec: float = 0.05,
+        abort_event: Optional[threading.Event] = None,
+    ) -> None:
         norm = normalize_key_name(key)
-        self.key_down(norm)
-        self.key_up(norm)
+        if not self.key_down(norm):
+            return
+        try:
+            self._wait_hold(hold_sec, abort_event=abort_event)
+        finally:
+            self.key_up(norm)
 
     def set_movement_keys(self, desired_keys: Iterable[str]) -> Tuple[List[str], List[str]]:
         desired_norm = {normalize_key_name(k) for k in desired_keys}
@@ -476,31 +641,57 @@ class XInputGamepadDriver:
             to_press = sorted(desired_norm - current_move)
             for k in to_release:
                 self._tracker.mark_up(k)
+                btn = XINPUT_BUTTON_MAP.get(k)
+                if btn is not None and self._available and self._pad is not None:
+                    self._pad.release_button(btn)
             for k in to_press:
                 self._tracker.mark_down(k)
+                btn = XINPUT_BUTTON_MAP.get(k)
+                if btn is not None and self._available and self._pad is not None:
+                    self._pad.press_button(btn)
             self._sync_left_stick()
             return to_release, to_press
 
+    def stop_turn(self) -> None:
+        """当视角偏航增量为 0 时将右摇杆回中，防止相机持续自旋。"""
+        with self._lock:
+            if not self._available or self._pad is None:
+                self._right_stick_active = False
+                return
+            if self._right_stick_active:
+                self._pad.right_joystick_float(x_value_float=0.0, y_value_float=0.0)
+                self._pad.update()
+                self._right_stick_active = False
+
     def turn_yaw_deg(self, yaw_delta_deg: float, **_kwargs: Any) -> int:
-        if not self._available or self._pad is None:
-            return 0
-        rx = max(-1.0, min(1.0, float(yaw_delta_deg) / 45.0))
-        self._pad.right_joystick_float(x_value_float=rx, y_value_float=0.0)
-        self._pad.update()
-        return int(round(rx * 100))
+        with self._lock:
+            if not self._available or self._pad is None:
+                return 0
+            val = float(yaw_delta_deg)
+            if abs(val) <= 1e-4:
+                self.stop_turn()
+                return 0
+            rx = max(-1.0, min(1.0, val / 45.0))
+            self._pad.right_joystick_float(x_value_float=rx, y_value_float=0.0)
+            self._pad.update()
+            self._right_stick_active = True
+            return int(round(rx * 100))
 
     def move_relative(self, dx: int, dy: int = 0) -> int:
-        if not self._available or self._pad is None:
-            return 0
-        rx = max(-1.0, min(1.0, float(dx) / 180.0))
-        ry = max(-1.0, min(1.0, -float(dy) / 180.0))
-        self._pad.right_joystick_float(x_value_float=rx, y_value_float=ry)
-        self._pad.update()
-        return 1
+        with self._lock:
+            if not self._available or self._pad is None:
+                return 0
+            rx = max(-1.0, min(1.0, float(dx) / 180.0))
+            ry = max(-1.0, min(1.0, -float(dy) / 180.0))
+            self._pad.right_joystick_float(x_value_float=rx, y_value_float=ry)
+            self._pad.update()
+            self._right_stick_active = (abs(rx) > 1e-6 or abs(ry) > 1e-6)
+            return 1
 
     def release_all(self) -> List[str]:
         with self._lock:
             keys = self._tracker.pop_all()
+            self._right_stick_active = False
             if self._available and self._pad is not None:
                 self._pad.reset()
                 self._pad.update()
@@ -522,6 +713,21 @@ class SafeInputExecutor:
         self._mouse = mouse
         self._move_deadzone: float = float(move_deadzone)
 
+        # 自动将急停事件绑定到弱引用 release_all，并透传 estop_event 以支持可中断按键等待
+        kb_ref = weakref.ref(keyboard)
+
+        def _release_on_estop(_reason: str) -> None:
+            kb_inst = kb_ref()
+            if kb_inst is not None:
+                kb_inst.release_all()
+
+        self._estop_release_cb = _release_on_estop
+        if hasattr(safety_guard, 'add_on_estop'):
+            safety_guard.add_on_estop(self._estop_release_cb)
+        estop_ev = getattr(safety_guard, 'estop_event', None)
+        if hasattr(keyboard, 'set_abort_event') and isinstance(estop_ev, threading.Event):
+            keyboard.set_abort_event(estop_ev)
+
     @property
     def safety_guard(self) -> SafetyGuard:
         return self._safety_guard
@@ -540,11 +746,13 @@ class SafeInputExecutor:
         should_halt_movement: bool = False,
     ) -> Tuple[bool, str]:
         """强安全门控：急停/失焦/低置信度停车任一命中即毫秒级 release_all() 并阻断输入。"""
-        if self._safety_guard.is_stopped:
+        if self._safety_guard.is_stopped or self._safety_guard.poll_once() is True:
             self._keyboard.release_all()
             return False, f'estop:{self._safety_guard.stop_reason or "stopped"}'
         if not is_foreground or not self._safety_guard.is_action_allowed(is_foreground):
             self._keyboard.release_all()
+            if self._safety_guard.is_stopped:
+                return False, f'estop:{self._safety_guard.stop_reason or "stopped"}'
             return False, 'window_not_foreground'
         if should_halt_movement:
             self._keyboard.release_all()
@@ -583,8 +791,11 @@ class SafeInputExecutor:
 
         self._keyboard.set_movement_keys(desired)
 
-        if self._mouse is not None and abs(float(cmd.yaw_delta_deg)) > 1e-4:
-            self._mouse.turn_yaw_deg(float(cmd.yaw_delta_deg))
+        if self._mouse is not None:
+            if abs(float(cmd.yaw_delta_deg)) > 1e-4:
+                self._mouse.turn_yaw_deg(float(cmd.yaw_delta_deg))
+            elif hasattr(self._mouse, 'stop_turn'):
+                self._mouse.stop_turn()
 
         if cmd.jump:
             self._keyboard.tap_key('SPACE', hold_sec=0.04)

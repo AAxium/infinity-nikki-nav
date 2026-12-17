@@ -64,6 +64,7 @@ class CollectorConfig:
     unavailable_retry_after_sec: float = 300.0
     contact_materials: Tuple[str, ...] = ('starlight_pursuit',)
     contact_confirm_distance_world: float = 3.5
+    assist_contact_timeout_sec: float = 12.0
     simulated_pickups: bool = False
 
     def __post_init__(self) -> None:
@@ -73,6 +74,8 @@ class CollectorConfig:
             raise ValueError(f'max_interact_attempts 必须大于 0: {self.max_interact_attempts}')
         if float(self.interact_cooldown_sec) < 0.0:
             raise ValueError(f'interact_cooldown_sec 不能为负: {self.interact_cooldown_sec}')
+        if float(self.assist_contact_timeout_sec) <= 0.0:
+            raise ValueError(f'assist_contact_timeout_sec 必须大于 0: {self.assist_contact_timeout_sec}')
 
 
 @dataclass(frozen=True)
@@ -114,6 +117,7 @@ class CollectionInteractor:
             confirm_absent_frames=1,
         )
         self._contact_seen_frames: int = 0
+        self._contact_first_seen_ts: Optional[float] = None
         self._contact_view = None
         self._receipt_frames = 0
         self._awaiting_receipt = False
@@ -133,6 +137,7 @@ class CollectionInteractor:
         self._last_interact_ts = -1e9
         self._contact_tracker.reset()
         self._contact_seen_frames = 0
+        self._contact_first_seen_ts = None
         self._contact_view = None
         self._receipt_frames = 0
         self._awaiting_receipt = False
@@ -207,14 +212,8 @@ class CollectionInteractor:
             self.reset()
             self._active_node_id = node_id
 
-        # 静止交互：先确保移动按键完全释放，避免边走边按 F 走过头（assist_mode 下禁止任何键鼠调用）
-        if not assist_mode:
-            self._executor.keyboard.release_all()
-
-        det = self._detector.detect(frame_bgr, target_material=material_type)
-
-        # 1.5 触碰型采集模式（例如「星光的追寻」starlight_pursuit）或纯只读领航模式：
-        # 无需按 F 键，也无需等待 F 提示框；距离只用于限制核验范围，不作为拾取证据
+        # 1.5 先判定交互模式：按键模式需静止交互并先释放移动键；触碰模式在靠近吸收完成前严禁提前松键；
+        # assist_mode 下禁止任何键鼠调用
         mode = (
             'contact'
             if assist_mode
@@ -224,6 +223,10 @@ class CollectionInteractor:
                 else ('contact' if material_type in self._config.contact_materials else 'key')
             )
         )
+        if not assist_mode and mode != 'contact':
+            self._executor.keyboard.release_all()
+
+        det = self._detector.detect(frame_bgr, target_material=material_type)
         if mode != 'contact':
             if det.reason in ('black_screen', 'overexposed_screen'):
                 self.reset()
@@ -258,6 +261,8 @@ class CollectionInteractor:
             self._contact_view = view if valid else None
             signal = valid and self._contact_tracker.update(det, target_materials={material_type}).triggered
             if (valid and pickup_feedback_detected and self._contact_seen_frames) or (signal and not det.detected):
+                if not assist_mode:
+                    self._executor.keyboard.release_all()
                 self._safe_mark_collected(node_id, actual_yield=expected_yield, now_ts=ts)
                 self.reset()
                 return CollectionStepResult(
@@ -270,8 +275,20 @@ class CollectionInteractor:
                     message='contact_pickup_confirmed',
                 )
             if det.detected:
+                if self._contact_first_seen_ts is None:
+                    self._contact_first_seen_ts = ts
                 self._contact_seen_frames += 1
-                if self._contact_seen_frames >= max(12, self._config.presence_check_frames * 4):
+                if assist_mode:
+                    contact_timed_out = (ts - self._contact_first_seen_ts) >= float(
+                        self._config.assist_contact_timeout_sec
+                    )
+                else:
+                    contact_timed_out = self._contact_seen_frames >= max(
+                        12, self._config.presence_check_frames * 4
+                    )
+                if contact_timed_out:
+                    if not assist_mode:
+                        self._executor.keyboard.release_all()
                     self._safe_mark_unavailable(node_id, reason='CONTACT_UNCONFIRMED', now_ts=ts)
                     self.reset()
                     return CollectionStepResult(
@@ -290,6 +307,8 @@ class CollectionInteractor:
                 )
             self._absent_frames += 1
             if self._absent_frames >= self._config.presence_check_frames:
+                if not assist_mode:
+                    self._executor.keyboard.release_all()
                 self._safe_mark_unavailable(node_id, reason='VISUAL_DEPLETED', now_ts=ts)
                 self.reset()
                 return CollectionStepResult(

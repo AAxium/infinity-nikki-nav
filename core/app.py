@@ -141,6 +141,7 @@ class AppRuntimeConfig:
     trace_movement: bool = False
     trace_dir: Path = Path('cache/live_traces')
     trace_max_bytes: int = 8 * 1024 * 1024
+    require_pickup_receipt: bool = True
 
 
 class _DryRunInputBus:
@@ -353,6 +354,9 @@ class AutonomousCollectorApp:
         self._last_snapshot: Optional[TaskTelemetrySnapshot] = None
         self._window_found: bool = False
         self._sim_clock: float = 0.0
+        self._wall_time_fn = time.time
+        self._mono_time_fn = time.monotonic
+        self._last_live_tick_mono: Optional[float] = None
         self._trace_file_path: Optional[Path] = None
         self._trace_fp: Optional[Any] = None
         self._trace_bytes_written: int = 0
@@ -708,7 +712,7 @@ class AutonomousCollectorApp:
             self._safety_guard = SafetyGuard(emergency_vks=(VK_F12, VK_END))
             if self._config.assist_mode:
                 # 纯只读领航模式：强制注入空操作 SendInput，物理级杜绝任何键鼠注入
-                _noop_send = lambda _n, _p, _cb: 0  # noqa: E731
+                _noop_send = lambda _n, _p, _cb: int(_n)  # noqa: E731
                 self._keyboard = Win32KeyboardDriver(
                     send_input_fn=_noop_send,
                     register_atexit=False,
@@ -901,8 +905,37 @@ class AutonomousCollectorApp:
                 assist_mode=bool(self._config.assist_mode),
             ),
         )
+        self._last_live_tick_mono = None
         self._initialized = True
-        self._write_telemetry(self._engine._snapshot(self._sim_clock))
+        self._write_telemetry(self._engine._snapshot(self._resolve_clock_ts(None)))
+
+    def _resolve_clock_ts(self, now_ts: Optional[float]) -> float:
+        """dry_run 使用逻辑仿真时钟 _sim_clock；实机模式使用 Unix wall-clock（对齐 SQLite 冷却时间戳）。"""
+        if now_ts is not None:
+            ts = float(now_ts)
+            if self._config.dry_run:
+                self._sim_clock = ts
+            return ts
+        if self._config.dry_run:
+            return self._sim_clock
+        return float(self._wall_time_fn())
+
+    def find_uncalibrated_key_materials(self, target_counts: Dict[str, int]) -> List[str]:
+        """检查请求采集中缺少拾取回执（receipt）模板标定的按键交互材料列表。"""
+        self.initialize()
+        assert self._collector is not None and self._detector is not None
+        contact_set = set(self._collector.config.contact_materials)
+        receipts = getattr(self._detector, 'receipts', None) or {}
+        missing: List[str] = []
+        for mat, qty in target_counts.items():
+            if int(qty) <= 0:
+                continue
+            mat_name = str(mat)
+            if mat_name in contact_set:
+                continue
+            if mat_name not in receipts:
+                missing.append(mat_name)
+        return sorted(missing)
 
     def _build_vision_pipeline_for_region(self, region_id: str, *, simulation=False) -> VisionPipeline:
         """为指定区域构建与视频学习器参数对齐的 VisionPipeline（全景图/自适应模式自动启用低倍率多尺度）。"""
@@ -1160,7 +1193,22 @@ class AutonomousCollectorApp:
         if not self._config.dry_run and not self._config.assist_mode and target_counts.get('starlight_pursuit', 0) > 0:
             raise ValueError('星光追寻须通过 F2 的标定路线执行，不能按普通材料计数')
         self.initialize()
-        ts = self._sim_clock if now_ts is None else float(now_ts)
+        if (
+            not self._config.dry_run
+            and not self._config.assist_mode
+            and self._config.require_pickup_receipt
+        ):
+            missing_receipts = self.find_uncalibrated_key_materials(target_counts)
+            if missing_receipts:
+                mats_str = ', '.join(missing_receipts)
+                raise ValueError(
+                    f'实机按键采集缺少拾取回执模板（receipt）标定: {mats_str}。'
+                    '请先在 configs/collectible_profiles.json 中为对应材料配置 receipt 模板，'
+                    '或改用 --assist-mode / --dry-run 运行。'
+                )
+        ts = self._resolve_clock_ts(now_ts)
+        if not self._config.dry_run:
+            self._last_live_tick_mono = float(self._mono_time_fn())
         if self._safety_guard is not None and self._safety_guard.is_stopped:
             snap = self._engine._abort_safe(
                 f'estop:{self._safety_guard.stop_reason or "stopped"}', ts
@@ -1181,7 +1229,7 @@ class AutonomousCollectorApp:
     def request_stop(self, reason: str = 'USER_STOP', now_ts: Optional[float] = None) -> TaskTelemetrySnapshot:
         """受控停止当前采集任务并释放全部按键。"""
         self.initialize()
-        ts = self._sim_clock if now_ts is None else float(now_ts)
+        ts = self._resolve_clock_ts(now_ts)
         self._engine.stop(reason=reason, now_ts=ts)
         if self._executor is not None:
             self._executor.keyboard.release_all()
@@ -1196,7 +1244,7 @@ class AutonomousCollectorApp:
     ) -> TaskTelemetrySnapshot:
         """立即触发 SafetyGuard 物理级急停、释放全部按键并进入 ABORTED_SAFE。"""
         self.initialize()
-        ts = self._sim_clock if now_ts is None else float(now_ts)
+        ts = self._resolve_clock_ts(now_ts)
         assert self._safety_guard is not None
         assert self._executor is not None
         self._safety_guard.trigger_estop(reason=reason)
@@ -1360,12 +1408,23 @@ class AutonomousCollectorApp:
     ) -> TaskTelemetrySnapshot:
         """执行单步全链路闭环并原子刷新遥测 JSON 快照。"""
         self.initialize()
-        if now_ts is None:
-            self._sim_clock += max(0.0, float(dt_sec))
-            ts = self._sim_clock
+        if self._config.dry_run:
+            effective_dt = max(0.0, float(dt_sec))
+            if now_ts is None:
+                self._sim_clock += effective_dt
+                ts = self._sim_clock
+            else:
+                ts = float(now_ts)
+                self._sim_clock = ts
         else:
-            ts = float(now_ts)
-            self._sim_clock = ts
+            now_mono = float(self._mono_time_fn())
+            if self._last_live_tick_mono is None:
+                effective_dt = max(0.01, min(0.5, float(dt_sec)))
+            else:
+                measured_dt = now_mono - self._last_live_tick_mono
+                effective_dt = max(0.01, min(0.5, measured_dt))
+            self._last_live_tick_mono = now_mono
+            ts = float(self._wall_time_fn()) if now_ts is None else float(now_ts)
 
         # 1. 优先消费控制台下发指令（急停 / 停止 / 启动）
         self._consume_control_inbox(ts)
@@ -1420,9 +1479,9 @@ class AutonomousCollectorApp:
                 fg = True
 
         # 3. 驱动 17 状态采集任务引擎单步闭环
-        snap = self._engine.step(frame, is_foreground=bool(fg), dt_sec=float(dt_sec), now_ts=ts)
+        snap = self._engine.step(frame, is_foreground=bool(fg), dt_sec=float(effective_dt), now_ts=ts)
         if self._config.dry_run and self._dry_run_sim is not None:
-            self._dry_run_sim.advance(float(dt_sec))
+            self._dry_run_sim.advance(float(effective_dt))
         self._write_telemetry(snap)
         if self._config.trace_movement:
             self._record_movement_trace(snap, ts)

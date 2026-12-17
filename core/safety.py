@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 import threading
 import time
-from typing import Callable, Dict, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 # Windows 虚拟键码
 VK_F12: int = 0x7B
@@ -54,6 +54,9 @@ class SafetyGuard:
         self._signal_file: Path = Path(signal_file) if signal_file is not None else DEFAULT_ESTOP_SIGNAL_FILE
         self._watch_signal_file: bool = bool(watch_signal_file)
         self._on_estop = on_estop
+        self._on_estop_callbacks: List[Callable[[str], None]] = []
+        if on_estop is not None:
+            self._on_estop_callbacks.append(on_estop)
 
         self._lock = threading.Lock()
         self._estop_event = threading.Event()
@@ -90,22 +93,34 @@ class SafetyGuard:
         with self._lock:
             return self._trigger_count
 
+    def add_on_estop(self, callback: Callable[[str], None]) -> None:
+        """线程安全注册急停回调（支持多个监听方，例如 SafeInputExecutor 自动全键释放）。"""
+        with self._lock:
+            if callback not in self._on_estop_callbacks:
+                self._on_estop_callbacks.append(callback)
+
+    def remove_on_estop(self, callback: Callable[[str], None]) -> None:
+        """移除已注册的急停回调。"""
+        with self._lock:
+            self._on_estop_callbacks = [cb for cb in self._on_estop_callbacks if cb != callback]
+
     # ---------------- 急停触发与受控重置 ----------------
 
     def trigger_estop(self, reason: str = 'external_estop') -> bool:
         """触发全局急停。首次置位返回 True，已处于急停态时保持首次原因并返回 False。"""
-        callback = None
+        callbacks: List[Callable[[str], None]] = []
+        resolved_reason = str(reason or 'emergency_stop')
         with self._lock:
             already = self._estop_event.is_set()
             if not already:
-                self._stop_reason = str(reason or 'emergency_stop')
+                self._stop_reason = resolved_reason
                 self._triggered_at = datetime.now().isoformat(timespec='seconds')
                 self._trigger_count += 1
                 self._estop_event.set()
-                callback = self._on_estop
-        if callback is not None:
+                callbacks = list(self._on_estop_callbacks)
+        for callback in callbacks:
             try:
-                callback(self._stop_reason or reason)
+                callback(resolved_reason)
             except Exception:
                 pass
         return not already

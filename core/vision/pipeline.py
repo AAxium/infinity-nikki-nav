@@ -82,7 +82,10 @@ class VisionPipeline:
         self._last_trusted_ts: Optional[float] = None
 
     def reset(self) -> None:
-        """清空全部有状态子模块（朝向角速度、定位滤波器、置信度滞回与恢复状态机）。"""
+        """清空全部有状态子模块（小地图圆心缓存、朝向角速度、定位滤波器、置信度滞回与恢复状态机）。"""
+        reset_pre = getattr(self.preprocessor, 'reset', None)
+        if callable(reset_pre):
+            reset_pre()
         self.heading_estimator.reset()
         self.locator.reset()
         self.recovery_fsm.reset()

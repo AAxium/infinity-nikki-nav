@@ -12,7 +12,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 import json
 import math
@@ -357,20 +357,28 @@ class OpenWorldVideoLearner:
         )
         return pose, dec
 
-    def _localize(self, frame_bgr: np.ndarray, frame_idx: int, ts_sec: float) -> Tuple[PoseEstimate, LocalizationDecision, str]:
+    def _localize(
+        self,
+        frame_bgr: np.ndarray,
+        frame_idx: int,
+        ts_sec: float,
+        *,
+        norm_bgr: Optional[np.ndarray] = None,
+    ) -> Tuple[PoseEstimate, LocalizationDecision, str]:
         self._step_counter += 1
         if self._pose_provider is not None:
             pose, dec = self._pose_provider(frame_bgr, ts_sec)
             rid = pose.coord.region_id if pose.coord is not None else self._active_region_id
             return pose, dec, rid
 
-        norm_res = self._normalizer.normalize(frame_bgr)
+        if norm_bgr is None:
+            norm_bgr = self._normalizer.normalize(frame_bgr).frame_bgr
         h, w = frame_bgr.shape[:2]
         pkt = FramePacket(
             frame_id=frame_idx,
             timestamp_monotonic=float(ts_sec),
             raw_bgr=frame_bgr,
-            norm_bgr=norm_res.frame_bgr,
+            norm_bgr=norm_bgr,
             raw_size=(w, h),
             client_rect=(0, 0, w, h),
             is_foreground=True,
@@ -463,7 +471,7 @@ class OpenWorldVideoLearner:
                 return sticky_res.pose, sticky_res.decision, self._active_region_id
             self._reset_pipeline_recovery(sticky_vp, reset_locator=False)
 
-        candidate_rids = self._rank_regions_coarse(norm_res.frame_bgr)
+        candidate_rids = self._rank_regions_coarse(norm_bgr)
         best_rid = self._active_region_id
         best_res = None
         best_score = -1.0
@@ -605,7 +613,8 @@ class OpenWorldVideoLearner:
 
         for idx, (ts_sec, frame_bgr) in enumerate(frames, start=1):
             sampled += 1
-            pose, decision, active_rid = self._localize(frame_bgr, idx, ts_sec)
+            norm_bgr = self._normalizer.normalize(frame_bgr).frame_bgr
+            pose, decision, active_rid = self._localize(frame_bgr, idx, ts_sec, norm_bgr=norm_bgr)
             trusted = (
                 pose.coord is not None
                 and pose.confidence_level in (ConfidenceLevel.HIGH, ConfidenceLevel.MEDIUM)
@@ -618,8 +627,8 @@ class OpenWorldVideoLearner:
                 prev_coord = pose.coord
                 last_trusted_pose = pose
 
-            # 3D 主画面采集物与 F 交互提示检测 + 无 F 提示触碰吸收检测（严禁解析大地图标记）
-            det = self._detector.detect(frame_bgr, target_materials=allowed_mats or None)
+            # 3D 主画面采集物与 F 交互提示检测 + 无 F 提示触碰吸收检测（复用单次归一化帧，严禁解析大地图标记）
+            det = self._detector.detect(norm_bgr, target_materials=allowed_mats or None)
             pickup_sig = pickup_tracker.update(det, fallback_material=fallback_mat)
             contact_sig = contact_tracker.update(det, target_materials=allowed_mats or None)
 
@@ -813,28 +822,15 @@ class OpenWorldVideoLearner:
         if not cap.isOpened():
             raise RuntimeError(f'无法打开视频文件: {vpath}')
 
-        try:
-            native_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
-            if native_fps <= 0.0 or not math.isfinite(native_fps):
-                native_fps = 30.0
-            sample_fps = max(0.5, float(self._config.sample_fps))
-            stride = max(1, int(round(native_fps / sample_fps)))
-
-            total_frames = 0
-            sampled_list: List[Tuple[float, np.ndarray]] = []
-            while True:
-                if total_frames % stride == 0:
-                    ok, frame = cap.read()
-                    if not ok or frame is None:
-                        break
-                    ts_sec = total_frames / native_fps
-                    sampled_list.append((ts_sec, frame))
-                else:
-                    if not cap.grab():
-                        break
-                total_frames += 1
-        finally:
-            cap.release()
+        native_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+        if native_fps <= 0.0 or not math.isfinite(native_fps):
+            native_fps = 30.0
+        sample_fps = max(0.5, float(self._config.sample_fps))
+        stride = max(1, int(round(native_fps / sample_fps)))
+        raw_frame_count = int(round(float(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0)))
+        expected_sampled = (
+            (raw_frame_count + stride - 1) // stride if raw_frame_count > 0 else None
+        )
 
         # 每段新视频开始前重置跟踪/节流状态，避免前集失锁态拖累后续视频冷启动
         self._consecutive_lost = 0
@@ -846,15 +842,39 @@ class OpenWorldVideoLearner:
             if callable(reset_fn):
                 reset_fn()
 
-        return self.learn_from_frames(
-            sampled_list,
-            video_source=str(vpath),
-            total_video_frames=total_frames,
-            expected_sampled_frames=len(sampled_list),
-            progress_callback=progress_callback,
-            export_json_path=export_json_path,
-            terrain_json_path=terrain_json_path,
-        )
+        stream_stats = {'total_frames': 0}
+
+        def _stream_sampled_frames() -> Iterable[Tuple[float, np.ndarray]]:
+            frame_idx = 0
+            try:
+                while True:
+                    if frame_idx % stride == 0:
+                        ok, frame = cap.read()
+                        if not ok or frame is None:
+                            break
+                        yield (frame_idx / native_fps, frame)
+                    else:
+                        if not cap.grab():
+                            break
+                    frame_idx += 1
+            finally:
+                stream_stats['total_frames'] = frame_idx
+                cap.release()
+
+        try:
+            report = self.learn_from_frames(
+                _stream_sampled_frames(),
+                video_source=str(vpath),
+                total_video_frames=None,
+                expected_sampled_frames=expected_sampled,
+                progress_callback=progress_callback,
+                export_json_path=export_json_path,
+                terrain_json_path=terrain_json_path,
+            )
+        finally:
+            cap.release()
+
+        return replace(report, total_video_frames=int(stream_stats['total_frames']))
 
     def learn_from_videos(
         self,

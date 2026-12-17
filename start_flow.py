@@ -15,6 +15,7 @@ from core.input_ctrl import (
     Win32BitBltCapture,
     Win32KeyboardDriver,
     Win32MouseDriver,
+    WindowNotFoundError,
     enable_dpi_awareness,
 )
 from core.reference_frame import FULL_HD, check_client, load_source
@@ -69,7 +70,7 @@ class Live:
         self.capture = capture
         self.guard = guard
         self.executor = SafeInputExecutor(
-            guard, Win32KeyboardDriver(register_atexit=False), Win32MouseDriver()
+            guard, Win32KeyboardDriver(register_atexit=True), Win32MouseDriver()
         )
         self.window = capture.locator.locate()
         self.last_frame = 0
@@ -77,7 +78,14 @@ class Live:
     def check(self):
         if self.stop is not None and self.stop.is_set():
             self.guard.trigger_estop('USER_STOP')
-        current = self.capture.locator.locate()
+        if self.guard.is_stopped or self.guard.poll_once() is True:
+            self.executor.keyboard.release_all()
+            raise RuntimeError(f'窗口变化、失焦或急停：estop:{self.guard.stop_reason or "stopped"}')
+        try:
+            current = self.capture.locator.locate()
+        except WindowNotFoundError:
+            self.executor.keyboard.release_all()
+            raise
         same = (current.hwnd, current.pid, current.client_rect) == (
             self.window.hwnd,
             self.window.pid,

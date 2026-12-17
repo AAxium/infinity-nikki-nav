@@ -51,6 +51,11 @@ CREATE INDEX IF NOT EXISTS idx_resource_nodes_region
     ON resource_nodes (region_id);
 CREATE INDEX IF NOT EXISTS idx_resource_nodes_status
     ON resource_nodes (status);
+CREATE INDEX IF NOT EXISTS idx_resource_nodes_reg_mat_xy
+    ON resource_nodes (region_id, material_type, x, y);
+CREATE INDEX IF NOT EXISTS idx_resource_nodes_cooldown
+    ON resource_nodes (status, next_available_at)
+    WHERE status IN ('COLLECTED_COOLDOWN', 'UNAVAILABLE') AND next_available_at IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS collection_logs (
     log_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -105,6 +110,7 @@ class NavDatabase:
         timeout_s: float = 10.0,
     ) -> None:
         self._db_path_str: str = str(db_path)
+        self._timeout_s: float = max(0.0, float(timeout_s))
         self._is_memory: bool = self._db_path_str == ':memory:'
         if not self._is_memory:
             Path(self._db_path_str).parent.mkdir(parents=True, exist_ok=True)
@@ -112,7 +118,7 @@ class NavDatabase:
         self._lock = threading.RLock()
         self._conn: Optional[sqlite3.Connection] = sqlite3.connect(
             self._db_path_str,
-            timeout=float(timeout_s),
+            timeout=self._timeout_s,
             check_same_thread=False,
             isolation_level=None,  # 显式事务控制
         )
@@ -129,7 +135,8 @@ class NavDatabase:
         mode_row = conn.execute('PRAGMA journal_mode=WAL;').fetchone()
         conn.execute('PRAGMA synchronous=NORMAL;')
         conn.execute('PRAGMA foreign_keys=ON;')
-        conn.execute('PRAGMA busy_timeout=5000;')
+        busy_timeout_ms = max(0, int(round(self._timeout_s * 1000.0)))
+        conn.execute(f'PRAGMA busy_timeout={busy_timeout_ms};')
         return str(mode_row[0]).lower() if mode_row is not None else 'unknown'
 
     def _init_schema(self) -> None:
@@ -282,6 +289,10 @@ class NavDatabase:
         region_id: Optional[str] = None,
         statuses: Optional[Sequence[str]] = None,
         min_confidence: float = 0.0,
+        min_x: Optional[float] = None,
+        max_x: Optional[float] = None,
+        min_y: Optional[float] = None,
+        max_y: Optional[float] = None,
     ) -> List[Dict[str, Any]]:
         clauses: List[str] = ['confidence >= ?']
         params: List[Any] = [float(min_confidence)]
@@ -289,16 +300,32 @@ class NavDatabase:
         if region_id is not None:
             clauses.append('region_id = ?')
             params.append(str(region_id))
-        if material_types:
+        if material_types is not None:
             mats = [str(m) for m in material_types]
+            if not mats:
+                return []
             placeholders = ','.join('?' for _ in mats)
             clauses.append(f'material_type IN ({placeholders})')
             params.extend(mats)
-        if statuses:
+        if statuses is not None:
             st_list = [str(s).upper() for s in statuses]
+            if not st_list:
+                return []
             placeholders = ','.join('?' for _ in st_list)
             clauses.append(f'status IN ({placeholders})')
             params.extend(st_list)
+        if min_x is not None:
+            clauses.append('x >= ?')
+            params.append(float(min_x))
+        if max_x is not None:
+            clauses.append('x <= ?')
+            params.append(float(max_x))
+        if min_y is not None:
+            clauses.append('y >= ?')
+            params.append(float(min_y))
+        if max_y is not None:
+            clauses.append('y <= ?')
+            params.append(float(max_y))
 
         sql = f"SELECT * FROM resource_nodes WHERE {' AND '.join(clauses)} ORDER BY node_id ASC"
         with self._lock:
@@ -307,19 +334,34 @@ class NavDatabase:
 
     def refresh_expired_cooldowns(self, now_ts: float) -> int:
         """将已过刷新冷却期的 COLLECTED_COOLDOWN / UNAVAILABLE 点位自动恢复为 AVAILABLE。"""
-        sql = """
-        UPDATE resource_nodes
-        SET status = 'AVAILABLE',
-            next_available_at = NULL,
-            updated_at = ?
-        WHERE status IN ('COLLECTED_COOLDOWN', 'UNAVAILABLE')
-          AND next_available_at IS NOT NULL
-          AND next_available_at <= ?
-        """
         ts = float(now_ts)
-        with self.transaction() as conn:
-            cur = conn.execute(sql, (ts, ts))
-            return int(cur.rowcount)
+        with self._lock:
+            conn = self._require_conn()
+            has_expired = conn.execute(
+                """
+                SELECT 1
+                FROM resource_nodes
+                WHERE status IN ('COLLECTED_COOLDOWN', 'UNAVAILABLE')
+                  AND next_available_at IS NOT NULL
+                  AND next_available_at <= ?
+                LIMIT 1
+                """,
+                (ts,),
+            ).fetchone()
+            if has_expired is None:
+                return 0
+            sql = """
+            UPDATE resource_nodes
+            SET status = 'AVAILABLE',
+                next_available_at = NULL,
+                updated_at = ?
+            WHERE status IN ('COLLECTED_COOLDOWN', 'UNAVAILABLE')
+              AND next_available_at IS NOT NULL
+              AND next_available_at <= ?
+            """
+            with self.transaction() as tx_conn:
+                cur = tx_conn.execute(sql, (ts, ts))
+                return int(cur.rowcount)
 
     # ---------------- collection_logs ----------------
 

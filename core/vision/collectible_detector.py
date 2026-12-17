@@ -168,10 +168,26 @@ class CollectibleDetector:
             return True, 'overexposed_screen'
         return False, ''
 
-    def _detect_interact_prompt(self, hsv: np.ndarray) -> Tuple[bool, float]:
+    def _is_abnormal_bgr(self, norm_bgr: np.ndarray) -> Tuple[bool, str]:
+        """利用 V = max(B, G, R) 在步进采样上快速检测黑屏/过曝，避免全帧 BGR2HSV 转换。"""
+        v = norm_bgr[::2, ::2].max(axis=2)
+        mean_v = float(np.mean(v))
+        if mean_v <= self._config.dark_v_max:
+            return True, 'black_screen'
+        over_ratio = float(np.mean(v >= 245))
+        if mean_v >= self._config.overexposed_v_min or over_ratio >= self._config.overexposed_ratio_max:
+            return True, 'overexposed_screen'
+        return False, ''
+
+    def _detect_interact_prompt(
+        self,
+        hsv: np.ndarray,
+        origin: Tuple[int, int] = (0, 0),
+    ) -> Tuple[bool, float]:
         """检测屏幕中右侧 F 键拾取交互提示框（深色半透底 + 高亮白/金色键帽徽标）。"""
+        ox, oy = int(origin[0]), int(origin[1])
         x0, y0, x1, y1 = self._config.prompt_roi_norm
-        roi = hsv[y0:y1, x0:x1]
+        roi = hsv[max(0, y0 - oy):max(0, y1 - oy), max(0, x0 - ox):max(0, x1 - ox)]
         if roi.size == 0:
             return False, 0.0
 
@@ -215,9 +231,11 @@ class CollectibleDetector:
         self,
         hsv: np.ndarray,
         profiles: List[MaterialVisualProfile],
+        origin: Tuple[int, int] = (0, 0),
     ) -> Tuple[bool, Optional[str], float, Optional[Tuple[float, float]], Optional[Tuple[float, float, float, float]]]:
+        ox, oy = int(origin[0]), int(origin[1])
         x0, y0, x1, y1 = self._config.search_roi_norm
-        roi = hsv[y0:y1, x0:x1]
+        roi = hsv[max(0, y0 - oy):max(0, y1 - oy), max(0, x0 - ox):max(0, x1 - ox)]
         if roi.size == 0:
             return False, None, 0.0, None, None
 
@@ -273,9 +291,8 @@ class CollectibleDetector:
         """检测单帧画面中的目标采集物与 F 键交互提示。"""
         t0 = time.perf_counter()
         norm_bgr = self._normalize_frame(frame_bgr)
-        hsv = cv2.cvtColor(norm_bgr, cv2.COLOR_BGR2HSV)
 
-        abnormal, ab_reason = self._is_abnormal_screen(hsv)
+        abnormal, ab_reason = self._is_abnormal_bgr(norm_bgr)
         if abnormal:
             return CollectibleDetection(
                 detected=False,
@@ -286,7 +303,22 @@ class CollectibleDetector:
                 reason=ab_reason,
             )
 
-        prompt_vis, prompt_score = self._detect_interact_prompt(hsv)
+        # 仅对 search_roi_norm 与 prompt_roi_norm 的包围并集做 BGR->HSV 转换（减少 ~68% 像素开销）
+        nh, nw = norm_bgr.shape[:2]
+        sx0, sy0, sx1, sy1 = self._config.search_roi_norm
+        px0, py0, px1, py1 = self._config.prompt_roi_norm
+        ux0 = max(0, min(sx0, px0))
+        uy0 = max(0, min(sy0, py0))
+        ux1 = min(nw, max(sx1, px1))
+        uy1 = min(nh, max(sy1, py1))
+        if ux1 > ux0 and uy1 > uy0:
+            union_hsv = cv2.cvtColor(norm_bgr[uy0:uy1, ux0:ux1], cv2.COLOR_BGR2HSV)
+            roi_origin = (ux0, uy0)
+        else:
+            union_hsv = np.empty((0, 0, 3), dtype=np.uint8)
+            roi_origin = (0, 0)
+
+        prompt_vis, prompt_score = self._detect_interact_prompt(union_hsv, origin=roi_origin)
 
         if target_materials is not None:
             allowed = {str(m) for m in target_materials if m}
@@ -303,7 +335,9 @@ class CollectibleDetector:
         else:
             profiles = list(self._profiles.values())
 
-        mat_found, mat_type, mat_conf, center, bbox = self._detect_material_in_roi(hsv, profiles)
+        mat_found, mat_type, mat_conf, center, bbox = self._detect_material_in_roi(
+            union_hsv, profiles, origin=roi_origin
+        )
         final_conf = max(mat_conf, prompt_score if prompt_vis else 0.0)
         detected = mat_found or prompt_vis
         if not mat_found and prompt_vis:
