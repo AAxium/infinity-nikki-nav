@@ -1,5 +1,6 @@
 """任务主页的海报图层。纹理、侧影、套色、人物与前景分别由画布定位。"""
 
+from functools import lru_cache
 from pathlib import Path
 from time import perf_counter
 
@@ -12,13 +13,57 @@ ART = Path(__file__).resolve().parents[1] / 'assets' / 'portraits'
 LOOKS = (('wishes', 478, -35), ('starlight', 482, -69), ('collect', 463, -6))
 
 
+@lru_cache(maxsize=8)
+def _load_source_image(name):
+    """缓存原始 PNG 解码结果，避免切模式或缩放时反复磁盘解码 1.6MB 图像。"""
+    with Image.open(ART / (name + '.png')) as source:
+        return source.convert('RGBA')
+
+
+@lru_cache(maxsize=24)
+def _build_sprite_images(name, width, top, scale):
+    source = _load_source_image(name)
+    w = max(1, round(width * scale))
+    picture = source.resize((w, round(w * source.height / source.width)), Image.Resampling.LANCZOS)
+    # 限定立绘视口，避免竖向拉长窗口时衣摆从快捷键底栏下露出。
+    if name != 'profile':
+        picture = picture.crop((0, 0, w, round((664 - top) * scale)))
+    alpha = picture.getchannel('A')
+    if name == 'profile':
+        picture = picture.copy()
+        picture.putalpha(alpha.point(lambda a: round(a * 0.83)))
+        return (ImageOps.mirror(picture),)
+    shadow = Image.new('RGBA', picture.size, '#d82167')
+    shadow.putalpha(alpha)
+    return (shadow, picture)
+
+
+@lru_cache(maxsize=16)
+def _build_rig_texture(name, size):
+    source = _load_source_image(name)
+    width = min(source.width, round(size[0] * 1.35))
+    height = round(size[1] * width / size[0])
+    return source.resize(
+        (width, height),
+        Image.Resampling.LANCZOS,
+        box=(0, 0, source.width, source.width * size[1] / size[0]),
+    )
+
+
+@lru_cache(maxsize=12)
+def _get_puppet(name, size):
+    texture = _build_rig_texture(name, size)
+    return Puppet(name, texture, size)
+
+
 class Portrait:
-    """缓存当前缩放下的静态图像，只有当前人物持有动画缓冲区。"""
+    """缓存当前缩放下的静态图像与骨骼实例，只有当前人物持有动画缓冲区。"""
 
     def __init__(self, view):
         self.view = view
         self.scale = None
         self.cache = {}
+        self.rigs = {}
         self.rig = None
         self.live = None
         self.offsets = {}
@@ -49,24 +94,10 @@ class Portrait:
         if v.s != self.scale:
             self.scale = v.s
             self.cache.clear()
+            self.rigs.clear()
             self.rig = None
         if name not in self.cache:
-            with Image.open(ART / (name + '.png')) as source:
-                w = max(1, round(width * v.s))
-                picture = source.resize(
-                    (w, round(w * source.height / source.width)), Image.Resampling.LANCZOS
-                )
-            # 限定立绘视口，避免竖向拉长窗口时衣摆从快捷键底栏下露出。
-            if name != 'profile':
-                picture = picture.crop((0, 0, w, round((664 - top) * v.s)))
-            alpha = picture.getchannel('A')
-            if name == 'profile':
-                picture.putalpha(alpha.point(lambda a: round(a * 0.83)))
-                layers = (ImageOps.mirror(picture),)
-            else:
-                shadow = Image.new('RGBA', picture.size, '#d82167')
-                shadow.putalpha(alpha)
-                layers = (shadow, picture)
+            layers = _build_sprite_images(name, width, top, v.s)
             self.cache[name] = tuple(ImageTk.PhotoImage(layer, master=v) for layer in layers)
         return self.cache[name]
 
@@ -104,34 +135,27 @@ class Portrait:
         if not self.view.animated or self.view.running:
             self.rig = None
             return
-        if self.rig is None or self.rig.name != name:
-            with Image.open(ART / (name + '.png')) as source:
-                width = min(source.width, round(size[0] * 1.35))
-                height = round(size[1] * width / size[0])
-                texture = source.resize(
-                    (width, height),
-                    Image.Resampling.LANCZOS,
-                    box=(0, 0, source.width, source.width * size[1] / size[0]),
-                )
-            self.rig = Puppet(name, texture, size)
+        rig_key = (name, size)
+        rig = self.rigs.get(rig_key)
+        if rig is None:
+            rig = _get_puppet(name, size)
+            self.rigs[rig_key] = rig
+        self.rig = rig
         self.started = perf_counter()
         self.view.water.animate_art = self.animate
 
     def animate(self, now):
         # 快速切页时先完成菜单入场，再更新人物，避免争用主线程。
+        # offset-ink 保持静态套色，消除每帧第二次全尺寸 PhotoImage.paste 开销。
         t = now - self.started
-        if t < 0.44:
+        if t < 0.44 or self.rig is None:
             return
         frame = self.rig.render(t - 0.44)
-        shadow = Image.new('RGBA', frame.size, '#d82167')
-        shadow.putalpha(frame.getchannel('A'))
         if self.live is None:
-            self.live = tuple(ImageTk.PhotoImage(img, master=self.view) for img in (frame, shadow))
-            for tag, sprite in zip(('portrait', 'offset-ink'), self.live):
-                self.view.itemconfigure(tag, image=sprite)
+            self.live = ImageTk.PhotoImage(frame, master=self.view)
+            self.view.itemconfigure('portrait', image=self.live)
         else:
-            self.live[0].paste(frame)
-            self.live[1].paste(shadow)
+            self.live.paste(frame)
 
     def sweep(self, t):
         # 星光沿右上斜线掠过，光带的尾端加速追上前端。

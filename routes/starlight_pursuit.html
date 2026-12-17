@@ -55,6 +55,10 @@ select,input[type=search]{width:100%;background:white;border:1px solid #eeb4ca;b
 select{margin-top:16px}
 input[type=search]{margin:16px 0 10px;font-weight:400}
 #cues strong{display:block;padding:14px 0 10px;color:#8d2952;font-size:15px}
+.nodes{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:0 0 10px;font-size:13px;color:#8a4f00;font-weight:650}
+.badge{display:inline-block;font-size:12px;font-weight:700;padding:1px 7px;border-radius:999px;vertical-align:middle;margin-left:6px;line-height:1.45}
+.node-badge{background:#fff0d9;color:#8a4f00;border:1px solid #f0c980}
+.opt-badge{background:var(--blush);color:#a52457;border:1px solid #eeb4ca}
 .cue,.row{display:grid;grid-template-columns:50px 1fr;gap:8px;padding:12px 0;border-top:1px solid var(--line);align-items:start}
 .cue{font-size:15px}
 .cue b{color:#a6385c}
@@ -86,9 +90,12 @@ input:checked::after{content:"";width:8px;height:4px;margin-bottom:2px;border:so
 input:checked~label{color:#89657a;text-decoration:line-through}
 time,.cue a,#list span{font-weight:700;font-variant-numeric:tabular-nums}
 #list{display:grid;grid-template-columns:1fr 1fr;gap:0 40px}
-#list a{display:flex;gap:8px;align-items:baseline;padding:12px 0;border-bottom:1px solid var(--line);text-decoration:none}
+#list .catalog-row{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line)}
+#list .catalog-row a{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:6px 8px;align-items:baseline;padding:12px 0;border-bottom:0;text-decoration:none}
 #list small{margin-left:auto;white-space:nowrap}
-#list span{min-width:34px;color:#a72254}
+#list span:first-child{min-width:34px;color:#a72254}
+.preview-btn{flex-shrink:0;border:1px solid #eeb4ca;background:var(--blush);color:var(--berry);border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700;white-space:nowrap}
+.preview-btn:hover{background:#ffdbe8;color:#8f164b}
 footer{line-height:1.9}
 @media(min-width:951px) and (min-height:720px){
   #abilities{position:sticky;top:88px;max-height:calc(100vh - 104px);overflow:auto;scrollbar-width:thin;scrollbar-color:#f3c3d5 transparent}
@@ -117,8 +124,9 @@ footer{line-height:1.9}
   article h2{gap:9px}
   article h2 i{font-size:30px}
   .row{gap:6px;grid-template-columns:24px 44px 1fr}
-  #list a{font-size:15px;gap:4px}
+  #list .catalog-row a{font-size:15px;gap:4px}
   #list small{font-size:12px}
+  .preview-btn{padding:2px 8px;font-size:11px}
 }
 @media(prefers-reduced-motion:no-preference){
   :root{scroll-behavior:smooth}
@@ -129,7 +137,7 @@ footer{line-height:1.9}
   .glint:nth-child(even){animation-delay:-2s}
   .water{animation:float 8s ease-in-out infinite alternate}
   nav a::before,nav a::after,.row::before{transition:opacity .18s,transform .32s cubic-bezier(.12,.78,.22,1)}
-  .cue,details[open] p,article:target .row,#list a{animation:drift .36s cubic-bezier(.18,.77,.24,1) both}
+  .cue,details[open] p,article:target .row,#list .catalog-row{animation:drift .36s cubic-bezier(.18,.77,.24,1) both}
   .cue:nth-child(3),article:target .row:nth-child(4){animation-delay:.05s}
   .cue:nth-child(4),article:target .row:nth-child(n+5){animation-delay:.09s}
   input:checked{animation:pop .32s ease-out}
@@ -215,7 +223,7 @@ footer{line-height:1.9}
 <select id="area" aria-label="选择追寻区域"></select>
 <div id="cues" aria-live="polite"></div>
 <details><summary>查看 5 种能力、9 套服装和教学来源</summary>
-<p>按能力名称核对配置。下列套装在 <a href="https://wiki.biligame.com/wxnn/套装图鉴">BWIKI 套装图鉴</a> 中的获取途径均为“无限之心”。仍需检查解锁进度和能力节点。视频中的外观不代表必须获取某一件限定套装。</p>
+<p>按能力名称核对配置。下列套装在 <a href="https://wiki.biligame.com/wxnn/套装图鉴">BWIKI 套装图鉴</a> 中已分别标注获取途径（含主线“无限之心”基础套装及部分“限定共鸣”同能力套装）。仍需检查解锁进度和能力节点；视频中的外观不代表必须获取某一件限定套装。</p>
 <div id="wardrobe"></div>
 <p>延伸阅读　<a href="https://www.bilibili.com/video/BV1bZSjBHE7b/">美鸭梨 · 变大和黏黏爪</a>　<a href="https://www.bilibili.com/video/BV1xWU9BjEaD/">黏黏爪教学</a>　<a href="https://www.bilibili.com/video/BV13giyYrEaD/">滑翔获取</a></p>
 </details>
@@ -228,8 +236,8 @@ footer{line-height:1.9}
 </div>
 <section id="catalog">
 <div class="kicker" aria-hidden="true">ALL ROUTES</div>
-<h2>分区跟跑合集</h2><p>彤梨咚咚 · 按分 P 标题整理。时长指视频长度。输入地名、能力或套装名筛选。</p>
-<input id="search" type="search" aria-label="筛选分区" placeholder="试试 小石树田村、黏黏爪 或 迷你星芒">
+<h2>分区跟跑合集</h2><p>彤梨咚咚 · 按分区路线整理。时长指视频长度。支持空格多词输入地名、能力、节点或套装名筛选，也可点击“查看提示”切换左侧能力提示。</p>
+<input id="search" type="search" aria-label="筛选分区" placeholder="试试 小石树田村、黏黏爪拖拽 或 迷你星芒">
 <div id="list"></div></section>
 <footer>来源为彤梨咚咚的 <a href="https://www.bilibili.com/video/BV1YRkDzdEbM/">12 月 7 日攻略</a> 和
 <a href="https://www.bilibili.com/video/BV1mBDYBAELq/">分区合集</a>。三条路线的提示基于公开视频预览帧与字幕，时间为近似定位。勾选只记录手动跟跑进度，不代表实际拾取数。未做实机坐标标定。<br>
@@ -237,86 +245,139 @@ footer{line-height:1.9}
 </main>
 <script>
 const weekly=[
- ['village','蒂多尼村',119,'先推进主线解锁地图。留意弹床和屋顶之间的高度差。',[
+ ['village','蒂多尼村','蒂多尼村','先推进主线解锁地图。留意弹床和屋顶之间的高度差。',[
  [25,'这里不用匿影，直接跳上弹床，避免被边缘挡住。'],
  [35,'落地向右看，沿噗灵串前进，下一处转角再向右。'],
  [70,'上屋顶后向右看，跳过缺口，随后左转贴石壁前进。'],
  [90,'沿石壁到拐角右转。检查金色圆环附近的结晶，先尝试直接触碰。']]],
- ['crown','表达之冠',179,'需解锁地图。分清滑索互动和普通跳跃，留意屋顶与地面两层。',[
+ ['crown','表达之冠','表达之冠','需解锁地图。分清滑索互动和普通跳跃，留意屋顶与地面两层。',[
  [10,'在屋顶拾取结晶后点滑行，左转视角接下一段滑索。'],
  [26,'保持屋顶高度向前收集，再上滑索，避免过早跳到地面。'],
  [52,'到碎石旁先检查右侧噗灵怪，完成后回到碎石位置，再前往锚点。'],
  [83,'沿噗灵到叶片，借弹力上屋顶，拿到结晶后向左看。'],
  [108,'从屋顶跳下时开漂浮，落地后向左看。'],
  [129,'尽量落在下一片叶子中央，接近末段滑索时起跳，出现滑行提示后接索。']]],
- ['city','万相境 · 彩魇城',204,'多层路线，转弯和下落前先看清下层。也可用“彩靥城”检索。',[
+ ['city','万相境 · 彩魇城','万相境彩魇城','多层路线，转弯和下落前先看清下层。也可用“彩靥城”检索。',[
  [21,'顺石壁走到尽头再向左转。'],
  [52,'第二段沿噗灵向左下方走，到下一处转折继续向左。'],
  [113,'第一处云朵要走到尽头再往下跳，核对落点后开始第三段。'],
  [139,'跳上柱子，再转移到云朵，沿云面找下一段。'],
  [169,'走到第二片云的末端再下落，接近终点时向下看，检查低处遗漏。']]]
 ];
-const catalog=[
- ['纪念山地','心愿原野',153],['栖愿遗迹','花愿镇',168],['心愿洞窟','祈愿森林',259],
- ['花树高地','微风绿野',137],['花田民居','小石树田村',111],['落石谷','小石树田村',123],
- ['星空钓场','石树田无人区',137,'星光钓场'],['花焰群岛遗迹区','花焰群岛',159],['布灵村','无忧岛',178],
- ['菇菇聚落','伊赞之土',167],['蜗牛农场','伊赞之土',143],['迷雾森林','伊赞之土',161],
- ['万相境彩魇城','伊赞之土',204,'彩靥城'],['埋骨地','伊赞之土',219],
- ['乐佳朵街区','西西亚城',85],['蒂多尼村','西西亚城',119],['表达之冠','西西亚 · 茜尔梅斯',177]
-];
 const get=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clock=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
 const link=(p,t=0)=>'https://www.bilibili.com/video/BV1YRkDzdEbM/?p='+p+'&t='+t;
+const routeUrl=(route,t=0)=>t?route.url+(route.url.includes('?')?'&':'?')+'t='+t:route.url;
 // BEGIN KNOWLEDGE
 const knowledge={"abilities":{"漂浮":{"tip":"空中调整落点、减缓下落，检查高处结晶。","outfits":[{"name":"轻盈泡泡","source":"无限之心","url":"https://wiki.biligame.com/wxnn/套装轻盈泡泡"},{"name":"如雨坠，如花开","source":"限定共鸣","url":"https://wiki.biligame.com/wxnn/套装如雨坠，如花开"},{"name":"花漾梦萦","source":"限定共鸣","url":"https://wiki.biligame.com/wxnn/套装花漾梦萦"}]},"飞花滑翔":{"tip":"提前装备，按提示在风圈前展开。普通漂浮不能直接当作飞花。","outfits":[{"name":"飞花的追忆","source":"无限之心","url":"https://wiki.biligame.com/wxnn/套装飞花的追忆"},{"name":"绽响黎明前","source":"限定共鸣","url":"https://wiki.biligame.com/wxnn/套装绽响黎明前"}]},"变小":{"tip":"应对狭小洞口，先核对入口方向。","outfits":[{"name":"迷你星芒","source":"无限之心","url":"https://wiki.biligame.com/wxnn/套装迷你星芒"}]},"变大":{"tip":"够到高处结晶。特定蹦床需要主动解除变大。","outfits":[{"name":"森野茸裔","source":"无限之心","url":"https://wiki.biligame.com/wxnn/套装森野茸裔"}]},"黏黏爪":{"tip":"等待可锁定的瞄准点。需要拖拽时，还要核对无限之心节点。","outfits":[{"name":"掠影飞梭","source":"无限之心","url":"https://wiki.biligame.com/wxnn/套装掠影飞梭"},{"name":"隐于祷音","source":"限定共鸣","url":"https://wiki.biligame.com/wxnn/套装隐于祷音"}]}},"regions":{"心愿原野":["纪念山地","栖愿遗迹","心愿洞窟","花树高地","花田民居","落石谷","星空钓场","花焰群岛遗迹区","布灵村"],"伊赞之土":["菇菇聚落","蜗牛农场","迷雾森林","万相境彩魇城","埋骨地"],"西西亚":["乐佳朵街区","蒂多尼村","表达之冠"]},"routes":{"纪念山地":{"region":"心愿原野","area":"心愿原野","aliases":[],"url":"https://www.bilibili.com/video/BV1mBDYBAELq/?p=1","duration":153,"abilities":[],"nodes":[],"segments":[{"second":25,"action":"地形","note":"两个草堆内有结晶，靠近后检查草堆。","conditional":false},{"second":35,"action":"检查","note":"检查草堆后确认结晶是否出现。","conditional":false},{"second":85,"action":"织梦网","note":"起跳前看清落点。","conditional":false}]},"栖愿遗迹":{"region":"心愿原野","area":"花愿镇","aliases":[],"url":"https://www.bilibili.com/video/BV1mBDYBAELq/?p=2","duration":168,"abilities":[],"nodes":[],"segments":[{"second":42,"action":"地形","note":"台阶旁跳不上去时，把箱子向前推。","conditional":false},{"second":52,"action":"锚点","note":"接近锚点后稍等。","conditional":false},{"second":78,"action":"楼梯","note":"沿旋转楼梯上行。","conditional":false},{"second":129,"action":"恢复","note":"跌落后检查第三段锚点能否传送。","conditional":false}]},"心愿洞窟":{"region":"心愿原野","area":"祈愿森林","aliases":[],"url":"https://www.bilibili.com/video/BV1mBDYBAELq/?p=3","duration":259,"abilities":["漂浮","变小"],"nodes":[],"segments":[{"second":31,"action":"变大","note":"可选，方便控制收集范围。","conditional":true},{"second":118,"action":"漂浮","note":"向前方小船调整落点。","conditional":false},{"second":144,"action":"变小","note":"切换后再进小洞，出来时原路返回。","conditional":false},{"second":164,"action":"返回","note":"出洞后原路返回。","conditional":false},{"second":229,"action":"大炮","note":"确认发射方向再移动。","conditional":false}]},"花树高地":{"region":"心愿原野","area":"微风绿野","aliases":[],"url":"https://www.bilibili.com/video/BV1mBDYBAELq/?p=4","duration":137,"abilities":[],"nodes":[],"segments":[{"second":10,"action":"草堆","note":"检查第三段锚点前草堆。","conditional":false},{"second":83,"action":"载具","note":"第三段慢骑，留意路线上的噗灵。","conditional":false},{"second":129,"action":"恢复","note":"骑过终点时关闭后检查终点附近。","conditional":false}]},"花田民居":{"region":"心愿原野","area":"小石树田村","aliases":[],"url":"https://www.bilibili.com/video/BV1mBDYBAELq/?p=5","duration":111,"abilities":["飞花滑翔"],"nodes":[],"segments":[{"second":10,"action":"绕行","note":"提前观察湖心岛的绕行路线。","conditional":false},{"second":15,"action":"飞花滑翔","note":"先装备好飞花，留意湖心岛附近的风圈。","conditional":false},{"second":68,"action":"方向","note":"在湖心岛由左向右检查。","conditional":false}]},"落石谷":{"region":"心愿原野","area":"小石树田村","aliases":[],"url":"https://www.bilibili.com/video/BV1mBDYBAELq/?p=6","duration":123,"abilities":["飞花滑翔"],"nodes":[],"segments":[{"second":10,"action":"飞花滑翔","note":"出发前切好套装。","conditional":false},{"second":26,"action":"视角","note":"第二个锚点右转视角。","conditional":false},{"second":57,"action":"飞花滑翔","note":"先展开，再进入风圈。","conditional":false},{"second":83,"action":"织梦网","note":"回头寻找织梦网。","conditional":false}]},"星空钓场":{"region":"心愿原野","area":"石树田无人区","aliases":["星光钓场"],"url":"https://www.bilibili.com/video/BV1mBDYBAELq/?p=7","duration":137,"abilities":["飞花滑翔","漂浮"],"nodes":[],"segments":[{"second":37,"action":"飞花滑翔","note":"进风圈前开启，注意小船上的结晶。","conditional":false},{"second":52,"action":"小船","note":"确认船上结晶没有漏掉。","conditional":false},{"second":118,"action":"漂浮","note":"后段改用漂浮调整落点。","conditional":false}]},"花焰群岛遗迹区":{"region":"心愿原野","area":"花焰群岛","aliases":[],"url":"https://www.bilibili.com/video/BV1mBDYBAELq/?p=8","duration":159,"abilities":["飞花滑翔"],"nodes":[],"segments":[{"second":10,"action":"飞花滑翔","note":"建议提前装备。","conditional":false},{"second":26,"action":"风场","note":"这里先借风场升空，不用开飞花。","conditional":false},{"second":37,"action":"载具","note":"自行车路段控制方向。","conditional":false},{"second":93,"action":"飞花滑翔","note":"后段建议展开，看准落点。","conditional":false},{"second":149,"action":"视角","note":"第三个风场后回头。","conditional":false}]},"布灵村":{"region":"心愿原野","area":"无忧岛","aliases":[],"url":"https://www.bilibili.com/video/BV1mBDYBAELq/?p=9","duration":178,"abilities":["飞花滑翔"],"nodes":[],"segments":[{"second":31,"action":"木板","note":"过木板时防止掉落。","conditional":false},{"second":139,"action":"高处","note":"检查左侧风车顶部。","conditional":false},{"second":159,"action":"飞花滑翔","note":"靠近大喷泉风圈前展开。","conditional":false}]},"菇菇聚落":{"region":"伊赞之土","area":"伊赞之土","aliases":[],"url":"https://www.bilibili.com/video/BV1mBDYBAELq/?p=10","duration":167,"abilities":["变大","黏黏爪"],"nodes":["黏黏爪拖拽"],"segments":[{"second":5,"action":"变大","note":"先准备变大能力。","conditional":false},{"second":21,"action":"织梦网","note":"跳起后检查上方结晶。","conditional":false},{"second":52,"action":"漂浮","note":"飞过目标时可回调位置。","conditional":true},{"second":73,"action":"黏黏爪","note":"检查无限之心的拖拽节点。教程在 1:18 指出是第二个节点。","conditional":false},{"second":78,"action":"节点","note":"拖拽依赖黏黏爪第二个节点。","conditional":false},{"second":93,"action":"吊篮","note":"等吊篮下降再跳入。","conditional":false}]},"蜗牛农场":{"region":"伊赞之土","area":"伊赞之土","aliases":[],"url":"https://www.bilibili.com/video/BV1mBDYBAELq/?p=11","duration":143,"abilities":["黏黏爪","漂浮"],"nodes":[],"segments":[{"second":5,"action":"黏黏爪","note":"出发前切换，找叶片上方的黄色三角。","conditional":false},{"second":10,"action":"瞄准","note":"寻找叶片上方的黄色三角。","conditional":false},{"second":15,"action":"黏黏爪","note":"瞄准点出现后再放技能，空中再接下一点。没出现就先靠近。","conditional":false},{"second":37,"action":"靠近","note":"没有瞄准点时先靠近。","conditional":false},{"second":103,"action":"漂浮","note":"在空中三个结晶处放慢下落，确认收齐。","conditional":false},{"second":108,"action":"恢复","note":"船不动时下船后重新登船。","conditional":false}]},"迷雾森林":{"region":"伊赞之土","area":"伊赞之土","aliases":[],"url":"https://www.bilibili.com/video/BV1mBDYBAELq/?p=12","duration":161,"abilities":["变大"],"nodes":[],"segments":[{"second":10,"action":"转向","note":"从叶片起跳拿完结晶后右转。","conditional":false},{"second":73,"action":"变大","note":"站上平台再变大，拿最高的结晶。","conditional":false},{"second":118,"action":"变大","note":"在蹦床上保持变大，站稳后解除，借反弹升空。","conditional":false},{"second":123,"action":"解除","note":"解除变大，确认角色弹起。","conditional":false}]},"万相境彩魇城":{"region":"伊赞之土","area":"伊赞之土","aliases":["彩靥城"],"url":"https://www.bilibili.com/video/BV1mBDYBAELq/?p=13","duration":204,"abilities":[],"nodes":[],"segments":[{"second":21,"action":"方向","note":"沿石壁到尽头左转。","conditional":false},{"second":113,"action":"云朵","note":"走到云朵尽头再下落。","conditional":false},{"second":139,"action":"跳跃","note":"先跳柱子再上云朵，留意上下层。","conditional":false},{"second":169,"action":"落点","note":"第二片云走到尽头再下跳。","conditional":false}]},"埋骨地":{"region":"伊赞之土","area":"伊赞之土","aliases":[],"url":"https://www.bilibili.com/video/BV1mBDYBAELq/?p=14","duration":219,"abilities":[],"nodes":[],"segments":[{"second":47,"action":"蹦床","note":"沿蹦床前进。","conditional":false},{"second":78,"action":"地标","note":"检查骨焰花旁的结晶。","conditional":false},{"second":88,"action":"转向","note":"第二段锚点左转。","conditional":false},{"second":189,"action":"视角","note":"检查右侧石头旁的结晶。","conditional":false}]},"乐佳朵街区":{"region":"西西亚","area":"西西亚城","aliases":[],"url":"https://www.bilibili.com/video/BV1mBDYBAELq/?p=15","duration":85,"abilities":[],"nodes":[],"segments":[{"second":5,"action":"解锁","note":"核对主线进度和地图是否开放。","conditional":false},{"second":21,"action":"转向","note":"拿完结晶左转。","conditional":false},{"second":52,"action":"地形","note":"跳上黄线。","conditional":false},{"second":68,"action":"地形","note":"这里可以继续向前，无需附身球。","conditional":false}]},"蒂多尼村":{"region":"西西亚","area":"西西亚城","aliases":[],"url":"https://www.bilibili.com/video/BV1YRkDzdEbM/?p=1","duration":119,"abilities":[],"nodes":[],"segments":[{"second":25,"action":"匿影可省","note":"弹床会挡住直接匿影的路线，直接跳上弹床。","conditional":false},{"second":35,"action":"转向","note":"在弹床后向右看，沿噗灵前进。","conditional":false},{"second":70,"action":"屋顶","note":"上屋顶右转后再过缺口。","conditional":false}]},"表达之冠":{"region":"西西亚","area":"西西亚 · 茜尔梅斯","aliases":[],"url":"https://www.bilibili.com/video/BV1YRkDzdEbM/?p=2","duration":179,"abilities":["漂浮"],"nodes":[],"segments":[{"second":10,"action":"滑索","note":"出现滑行提示后互动，这段不用能力套。","conditional":false},{"second":21,"action":"互动","note":"左转视角，出现滑行提示再点击。","conditional":false},{"second":88,"action":"叶片","note":"借叶片弹到屋顶。","conditional":false},{"second":108,"action":"漂浮","note":"离开屋顶时用漂浮控制下落。","conditional":false},{"second":149,"action":"滑索","note":"跳到可互动距离，再点滑行。","conditional":false}]}}};
 // END KNOWLEDGE
+const routeEntries=Object.entries(knowledge.routes);
+const hasRoute=name=>Object.prototype.hasOwnProperty.call(knowledge.routes,name);
 const outfits=Object.fromEntries(Object.entries(knowledge.abilities).map(([key,a])=>[key,[a.outfits[0].name,a.tip]]));
-const cues=Object.fromEntries(catalog.map(([name],i)=>[i+1,knowledge.routes[name].segments.map(s=>[s.second,s.action,s.note])]));
+const key='nikki-pursuit-BV1YRkDzdEbM';
+const areaKey='nikki-pursuit-area-BV1YRkDzdEbM';
 function showCues(){
- const p=Number(get('area').value);
- const names=knowledge.routes[catalog[p-1][0]].abilities;
+ const name=get('area').value;
+ const route=knowledge.routes[name];
+ if(!route){get('cues').innerHTML='';return;}
+ const names=route.abilities||[];
  const intro=names.length?names.map(skill=>skill+' · '+outfits[skill][0]).join('　/　'):'这段示范以地形或场景互动为主';
- get('cues').innerHTML='<strong>'+intro+'</strong>'+cues[p].map(([t,skill,tip])=>{
-  const url=p>=16?link(p-15,t):'https://www.bilibili.com/video/BV1mBDYBAELq/?p='+p+'&t='+t;
-  return `<div class="cue"><a target="_blank" rel="noopener noreferrer" href="${url}">${clock(t)}</a><div><b>${skill}</b>　${tip}</div></div>`;
+ const nodes=(route.nodes&&route.nodes.length)
+  ?`<div class="nodes">前置节点：${route.nodes.map(n=>`<span class="badge node-badge">${esc(n)}</span>`).join('')}</div>`
+  :'';
+ get('cues').innerHTML='<strong>'+esc(intro)+'</strong>'+nodes+(route.segments||[]).map(seg=>{
+  const url=routeUrl(route,seg.second);
+  const opt=seg.conditional?'<span class="badge opt-badge">可选</span>':'';
+  return `<div class="cue"><a target="_blank" rel="noopener noreferrer" href="${esc(url)}">${clock(seg.second)}</a><div><b>${esc(seg.action)}</b>${opt}　${esc(seg.note)}</div></div>`;
  }).join('');
 }
+function selectArea(name,persist=true){
+ if(!hasRoute(name))return;
+ get('area').value=name;
+ if(persist){
+  try{localStorage.setItem(areaKey,name)}catch{}
+ }
+ showCues();
+}
 get('wardrobe').innerHTML=Object.entries(knowledge.abilities).map(([skill,a])=>
- `<p><b>${skill}</b> · ${a.tip}<br>${a.outfits.map(o=>`<a href="${o.url}">${o.name}</a>（${o.source}）`).join(' ')}</p>`).join('');
-catalog.forEach(([name],i)=>get('area').add(new Option(name,i+1)));
-get('area').value='16';
-get('area').onchange=showCues;
-showCues();
-weekly.forEach(([id,name,duration,tip,steps],i)=>{
+ `<p><b>${esc(skill)}</b> · ${esc(a.tip)}<br>${a.outfits.map(o=>`<a href="${esc(o.url)}">${esc(o.name)}</a>（${esc(o.source)}）`).join(' ')}</p>`).join('');
+routeEntries.forEach(([name])=>get('area').add(new Option(name,name)));
+let initialArea='蒂多尼村';
+try{
+ const savedArea=localStorage.getItem(areaKey);
+ if(savedArea&&hasRoute(savedArea))initialArea=savedArea;
+}catch{}
+selectArea(initialArea,false);
+get('area').onchange=()=>selectArea(get('area').value,true);
+weekly.forEach(([id,name,routeKey,tip,steps],i)=>{
  const p=i+1;
+ const duration=knowledge.routes[routeKey].duration;
  get('guide').insertAdjacentHTML('beforeend',`<article id="${id}"><div class="spread"><h2><i>0${p}</i>${name}</h2>
  <a href="${link(p)}">跟跑视频 · ${clock(duration)}</a></div><p>${tip}</p>`+
  steps.map(([t,hint])=>`<div class="row"><input type="checkbox" id="${id}-${t}"><a href="${link(p,t)}"><time>${clock(t)}</time></a><label for="${id}-${t}">${hint}</label></div>`).join('')+'</article>');
 });
 const boxes=[...document.querySelectorAll('input[type=checkbox]')];
-const key='nikki-pursuit-BV1YRkDzdEbM';
 let persistent=true;
 try{
- const saved=JSON.parse(localStorage.getItem(key)||'[]');
- boxes.forEach(box=>box.checked=saved.includes(box.id));
+ const raw=localStorage.getItem(key);
+ const saved=raw?JSON.parse(raw):[];
+ if(Array.isArray(saved)){
+  boxes.forEach(box=>box.checked=saved.includes(box.id));
+ }else{
+  persistent=false;
+ }
 }catch{persistent=false}
 function update(){
  const done=boxes.filter(box=>box.checked).map(box=>box.id);
  get('progress').max=boxes.length;
  get('progress').value=done.length;
- try{localStorage.setItem(key,JSON.stringify(done))}catch{persistent=false}
+ try{
+  localStorage.setItem(key,JSON.stringify(done));
+  persistent=true;
+ }catch{persistent=false}
  get('count').textContent='跟跑提示　'+done.length+' / '+boxes.length+(persistent?'':'　仅本次有效');
 }
 boxes.forEach(box=>box.onchange=update);
 get('reset').onclick=()=>{if(boxes.some(b=>b.checked)&&confirm('清空本周手动勾选记录？')){boxes.forEach(b=>b.checked=false);update()}};
 update();
-function filter(){
- const q=get('search').value.trim();
- get('list').innerHTML=catalog.map(([name,area,s,alias],i)=>
- (name+area+(alias||'')+(i<9?'心愿原野':'')+
-  cues[i+1].map(([,skill,note])=>skill+note+(knowledge.abilities[skill]?.outfits.map(o=>o.name).join(' ')||'')).join(' ')).includes(q)?
- `<a target="_blank" rel="noopener noreferrer" href="https://www.bilibili.com/video/BV1mBDYBAELq/?p=${i+1}"><span>P${i+1}</span>${name}<small>${area} · ${clock(s)}</small></a>`:'').join('')||'没有匹配的分区，请换个地名或能力名。';
+function routeHaystack(name,route,index){
+ const parts=[
+  'p'+(index+1),name,route.region||'',route.area||'',
+  ...(route.aliases||[]),...(route.abilities||[]),...(route.nodes||[])
+ ];
+ for(const ab of (route.abilities||[])){
+  const info=knowledge.abilities[ab];
+  if(info)parts.push(...info.outfits.map(o=>o.name));
+ }
+ for(const seg of (route.segments||[])){
+  parts.push(seg.action||'',seg.note||'');
+  if(seg.conditional)parts.push('可选');
+  const info=knowledge.abilities[seg.action];
+  if(info)parts.push(...info.outfits.map(o=>o.name));
+ }
+ return parts.join(' ').toLowerCase();
 }
+function filter(){
+ const tokens=get('search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+ get('list').innerHTML=routeEntries.map(([name,route],i)=>{
+  if(tokens.length&&!tokens.every(tok=>routeHaystack(name,route,i).includes(tok)))return '';
+  const nodeBadges=(route.nodes&&route.nodes.length)
+   ?route.nodes.map(n=>`<span class="badge node-badge">${esc(n)}</span>`).join('')
+   :'';
+  return `<div class="catalog-row"><a target="_blank" rel="noopener noreferrer" href="${esc(route.url)}"><span>P${i+1}</span>${esc(name)}${nodeBadges}<small>${esc(route.area)} · ${clock(route.duration)}</small></a><button type="button" class="preview-btn" data-route="${esc(name)}">查看提示</button></div>`;
+ }).join('')||'没有匹配的分区，请换个地名、能力或节点名。';
+}
+get('list').addEventListener('click',e=>{
+ const btn=e.target&&e.target.closest?e.target.closest('.preview-btn'):null;
+ if(!btn)return;
+ const name=btn.getAttribute('data-route');
+ if(name&&hasRoute(name)){
+  selectArea(name,true);
+  const abilitiesEl=get('abilities');
+  if(abilitiesEl&&abilitiesEl.scrollIntoView)abilitiesEl.scrollIntoView({behavior:'smooth',block:'nearest'});
+ }
+});
 get('search').oninput=filter;
 filter();
 document.querySelectorAll('a[href^="https:"]').forEach(a=>{a.target='_blank';a.rel='noopener noreferrer'});
@@ -338,15 +399,13 @@ function syncTab(){
 }
 for(const [i,tab] of tabs.entries()){
  if(i<weekly.length)tab.addEventListener('click',()=>{
-  get('area').value=String([16,17,13][i]);
-  showCues();
+  selectArea(weekly[i][2],true);
  });
 }
 function followFragment(){
  const i=weekly.findIndex(([id])=>'#'+id===location.hash);
  if(i<0)return;
- get('area').value=String([16,17,13][i]);
- showCues();
+ selectArea(weekly[i][2],true);
  get(weekly[i][0]).scrollIntoView();
 }
 window.addEventListener('hashchange',followFragment);

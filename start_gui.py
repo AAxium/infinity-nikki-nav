@@ -516,7 +516,11 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
     root.bind('<Control-Tab>', lambda _: panel.switch(1 - tabs.index('current')))
     status = panel.status
 
+    assist_sync_job = None
+
     def sync_assist_widget(*_):
+        nonlocal assist_sync_job
+        assist_sync_job = None
         if not panel.winfo_exists():
             return
         panel.assist_box.configure(state='disabled' if panel.running else 'normal')
@@ -532,6 +536,26 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
         else:
             panel.assist_box.place_forget()
 
+    def schedule_assist_sync(*_):
+        nonlocal assist_sync_job
+        if not panel.winfo_exists():
+            return
+        if assist_sync_job is not None:
+            try:
+                panel.after_cancel(assist_sync_job)
+            except tk.TclError:
+                pass
+        assist_sync_job = panel.after_idle(sync_assist_widget)
+
+    def cancel_assist_sync(event):
+        nonlocal assist_sync_job
+        if event.widget is panel and assist_sync_job is not None:
+            try:
+                panel.after_cancel(assist_sync_job)
+            except tk.TclError:
+                pass
+            assist_sync_job = None
+
     def on_assist_toggle(*_):
         if panel.running or panel.settings or panel.mode.get() != 2:
             return
@@ -543,8 +567,9 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
             status.set(panel.hints[2] + suffix)
 
     panel.assist_mode.trace_add('write', on_assist_toggle)
-    panel.mode.trace_add('write', lambda *_: root.after_idle(sync_assist_widget))
-    panel.bind('<Configure>', lambda _e: root.after_idle(sync_assist_widget), add='+')
+    panel.mode.trace_add('write', schedule_assist_sync)
+    panel.bind('<Configure>', schedule_assist_sync, add='+')
+    panel.bind('<Destroy>', cancel_assist_sync, add='+')
 
     _orig_toggle_settings = panel.toggle_settings
 
@@ -564,9 +589,7 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
     panel.set_running = _wrapped_set_running
 
     def select_mode(event):
-        panel.switch(0)
-        panel.choose(int(event.keysym[-1])-1)
-        return 'break'
+        return panel.activate_mode(int(event.keysym[-1]) - 1)
 
     for key in ('F1', 'F2', 'F3'):
         root.bind('<' + key + '>', select_mode)

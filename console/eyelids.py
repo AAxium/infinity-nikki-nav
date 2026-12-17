@@ -1,6 +1,7 @@
 """星海立绘的眼睑与睫毛。曲线坐标以原稿 941 像素宽为基准。"""
 
 from dataclasses import dataclass
+from functools import lru_cache
 from math import pi, sin
 
 from PIL import Image, ImageDraw
@@ -75,50 +76,85 @@ def _arc(path, target, amount):
     ]
 
 
-def _paint(image, eye, amount, skin):
-    scale = image.width / 941
+_BLINK_STEPS = 16
+
+
+def _eye_rect(eye, width):
+    scale = width / 941
     left = int(min(eye.matte[::2]) * scale) - 2
     top = int(min(eye.matte[1::2]) * scale) - 2
     right = int(max(eye.matte[::2]) * scale) + 3
     bottom = int(max(eye.matte[1::2]) * scale) + 3
-    ratio = 4
-
-    def local(points):
-        return [((x * scale - left) * ratio, (y * scale - top) * ratio) for x, y in points]
-
-    upper = _arc(eye.upper, eye.shut, amount)
-    lower = _arc(eye.lower, eye.shut, amount)
-    layer = Image.new('RGBA', ((right - left) * ratio, (bottom - top) * ratio))
-    pen = ImageDraw.Draw(layer)
-    pen.polygon(local(zip(eye.matte[::2], eye.matte[1::2])), fill=skin)
-    if amount < 1:
-        # 眼球和瞳孔不缩放，只从眼睑之间露出原画。
-        pen.polygon(local(upper + lower[::-1]), fill=(0, 0, 0, 0))
-        pen.line(local(lower[5:15]), fill='#91475a', width=max(1, round(scale * ratio * 1.5)))
-
-    ink = '#3a1d2d'
-    direction = 1 if upper[-1][0] > upper[0][0] else -1
-    w = eye.weight * (1 - 0.32 * amount)
-    rim = []
-    for i, (x, y) in enumerate(upper):
-        t = i / 24
-        width = w * (sin(pi * t) ** 0.8 + 0.7 * t * t)
-        rim.append((x, y - width))
-    tip = (upper[-1][0] + direction * w * 0.85, upper[-1][1] - w * 0.86)
-    pen.polygon(local(upper + [tip] + rim[::-1]), fill=ink)
-    for i in (17, 21):
-        x, y = rim[i]
-        end_y = rim[i + 3][1] + (rim[i + 3][1] - y) * 0.55 - w * 0.76
-        pen.polygon(local([(x, y + 1), (x + direction * w * 1.45, end_y), upper[i + 2]]), fill=ink)
-    crease = [(x, y - 6) for x, y in rim[3:18]]
-    pen.line(local(crease), fill='#d29c9c', width=max(1, round(scale * ratio * 1.15)))
-    image.alpha_composite(layer.resize((right - left, bottom - top), Image.Resampling.BOX), (left, top))
+    return left, top, right, bottom
 
 
-def blink(image, name, amount):
-    """在 RGBA 立绘上绘制一次眼睑姿态。0 为原画，1 为完全闭眼。"""
-    if amount <= 0:
-        return
+def eye_bounds(name, width):
+    """返回指定立绘宽度的双眼外接包围盒 (left, top, right, bottom)。"""
+    rects = [_eye_rect(eye, width) for eye in _EYES[name]]
+    return (
+        min(r[0] for r in rects),
+        min(r[1] for r in rects),
+        max(r[2] for r in rects),
+        max(r[3] for r in rects),
+    )
+
+
+@lru_cache(maxsize=192)
+def _render_eye_stamps(name, width, step):
+    """按量化开合步进缓存双眼 4× 超采样印章，避免逐帧重复栅格化。"""
+    amount = step / _BLINK_STEPS
     skin = '#fcefe9' if name == 'wishes' else '#fcede7'
+    scale = width / 941
+    ratio = 4
+    stamps = []
     for eye in _EYES[name]:
-        _paint(image, eye, min(amount, 1), skin)
+        left, top, right, bottom = _eye_rect(eye, width)
+
+        def local(points):
+            return [((x * scale - left) * ratio, (y * scale - top) * ratio) for x, y in points]
+
+        upper = _arc(eye.upper, eye.shut, amount)
+        lower = _arc(eye.lower, eye.shut, amount)
+        layer = Image.new('RGBA', ((right - left) * ratio, (bottom - top) * ratio))
+        pen = ImageDraw.Draw(layer)
+        pen.polygon(local(zip(eye.matte[::2], eye.matte[1::2])), fill=skin)
+        if amount < 1:
+            # 眼球和瞳孔不缩放，只从眼睑之间露出原画。
+            pen.polygon(local(upper + lower[::-1]), fill=(0, 0, 0, 0))
+            pen.line(local(lower[5:15]), fill='#91475a', width=max(1, round(scale * ratio * 1.5)))
+
+        ink = '#3a1d2d'
+        direction = 1 if upper[-1][0] > upper[0][0] else -1
+        w = eye.weight * (1 - 0.32 * amount)
+        rim = []
+        for i, (x, y) in enumerate(upper):
+            t = i / 24
+            sw = w * (sin(pi * t) ** 0.8 + 0.7 * t * t)
+            rim.append((x, y - sw))
+        tip = (upper[-1][0] + direction * w * 0.85, upper[-1][1] - w * 0.86)
+        pen.polygon(local(upper + [tip] + rim[::-1]), fill=ink)
+        for i in (17, 21):
+            x, y = rim[i]
+            end_y = rim[i + 3][1] + (rim[i + 3][1] - y) * 0.55 - w * 0.76
+            pen.polygon(local([(x, y + 1), (x + direction * w * 1.45, end_y), upper[i + 2]]), fill=ink)
+        crease = [(x, y - 6) for x, y in rim[3:18]]
+        pen.line(local(crease), fill='#d29c9c', width=max(1, round(scale * ratio * 1.15)))
+        stamp = layer.resize((right - left, bottom - top), Image.Resampling.BOX)
+        stamps.append((stamp, left, top))
+    return tuple(stamps)
+
+
+def blink_stamps(name, width, amount):
+    """返回量化后的缓存眼睑印章列表 ((PIL.Image, left, top), ...)。"""
+    clamped = min(max(float(amount), 0.0), 1.0)
+    if clamped <= 0.0:
+        return ()
+    step = max(1, round(clamped * _BLINK_STEPS))
+    return _render_eye_stamps(name, int(width), step)
+
+
+def blink(image, name, amount, offset=(0, 0)):
+    """在 RGBA 立绘（或偏移子 ROI）上绘制一次眼睑姿态。0 为原画，1 为完全闭眼。"""
+    ox, oy = offset
+    for stamp, left, top in blink_stamps(name, image.width if (ox == 0 and oy == 0) else offset[2], amount) if len(offset) == 3 else blink_stamps(name, image.width, amount):
+        image.alpha_composite(stamp, (left - ox, top - oy))

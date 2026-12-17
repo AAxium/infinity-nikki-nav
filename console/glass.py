@@ -1,5 +1,6 @@
 """在应用内绘制樱粉色水面，并对玻璃窗覆盖的区域做高斯模糊。"""
 
+from functools import lru_cache
 from math import sin
 from random import Random
 
@@ -8,9 +9,19 @@ from PIL import Image, ImageDraw, ImageFilter, ImageTk
 FROST = '#fff9fc'
 
 
-def backdrop(width, height, scale, daily):
-    # 在逻辑坐标下合成。窗口放大时不增加模糊核和渐变计算成本。
-    w, h = round(width), round(height)
+def _fast_blur(image, radius):
+    """先降采样 0.5× 再执行高斯模糊，显著降低大核模糊主线程耗时。"""
+    w, h = image.size
+    if min(w, h) < 64 or radius <= 2:
+        return image.filter(ImageFilter.GaussianBlur(radius))
+    small = image.resize((max(1, w // 2), max(1, h // 2)), Image.Resampling.BILINEAR)
+    blurred = small.filter(ImageFilter.GaussianBlur(radius * 0.5))
+    return blurred.resize((w, h), Image.Resampling.BILINEAR)
+
+
+@lru_cache(maxsize=12)
+def _backdrop_cached(w, h, out_w, out_h, daily):
+    # 在逻辑坐标下合成并按目标输出尺寸缓存，窗口切换与重复尺寸零开销复用。
     x = (w - 1160) / 2
     left, right = round(x + (367 if daily else 580)), round(x + 1130)
     box = (left, 18, right, h - 18)
@@ -100,20 +111,30 @@ def backdrop(width, height, scale, daily):
             )
     mask = Image.new('L', size)
     ImageDraw.Draw(mask).rounded_rectangle(box, radius=36, fill=255)
-    shadow = mask.filter(ImageFilter.GaussianBlur(16))
+    shadow = _fast_blur(mask, 16)
     result = Image.composite(Image.new('RGB', size, '#aa3e79'), base, shadow.point(lambda n: n // 4))
-    blurred = base.filter(ImageFilter.GaussianBlur(22))
+    blurred = _fast_blur(base, 22)
     # 增强面板中心的乳白色，边缘保留水波的折射色。
     veil = Image.new('L', size, 126)
     ImageDraw.Draw(veil).rounded_rectangle((left + 32, 68, right - 33, h - 48), 62, fill=237)
-    veil = veil.filter(ImageFilter.GaussianBlur(40))
+    veil = _fast_blur(veil, 40)
     glass = Image.composite(Image.new('RGB', size, FROST), blurred, veil)
     result.paste(glass, mask=mask)
     rim = ImageDraw.Draw(result, 'RGBA')
     rim.rounded_rectangle(box, 36, outline=(255, 255, 255, 232), width=2)
     rim.rounded_rectangle((left + 4, 22, right - 4, h - 22), 32, outline=(255, 255, 255, 110))
     rim.line((left + 38, 91, right - 38, 91), fill=(255, 255, 255, 205))
-    return result.resize((round(width * scale), round(height * scale)), Image.Resampling.BILINEAR)
+    return result.resize((out_w, out_h), Image.Resampling.BILINEAR)
+
+
+def backdrop(width, height, scale, daily):
+    return _backdrop_cached(
+        round(width),
+        round(height),
+        max(1, round(width * scale)),
+        max(1, round(height * scale)),
+        bool(daily),
+    )
 
 
 def paint_glass(view, width, height):

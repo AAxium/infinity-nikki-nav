@@ -108,7 +108,9 @@ class Readout(ttk.Frame):
 
 
 class OceanPage(tk.Canvas):
-    """两页共享顶栏、水面和生命周期。仅让可见页面持有动画计时器。"""
+    """两页共享顶栏、水面和生命周期。仅让可见且聚焦页面持有动画计时器。"""
+
+    RESIZE_DEBOUNCE_MS = 60
 
     def __init__(self, tabs, page):
         super().__init__(tabs, background=PAPER, bd=0, highlightthickness=0, width=1, height=1)
@@ -118,22 +120,108 @@ class OceanPage(tk.Canvas):
         self.transition = self.pending = self.motion = None
         self.water = None
         self.bound_tags = set()
-        self.bind('<Configure>', self.schedule)
+        self._pause_reasons = set()
+        self._drawn_size = None
+        self._last_resize_draw_ts = None
+        self._resize_debounce_ms = self.RESIZE_DEBOUNCE_MS
+        self.bind('<Configure>', self.on_configure)
         self.bind('<Map>', self.on_show)
         self.bind('<Unmap>', self.on_hide)
-        self.bind('<Destroy>', self.on_hide)
+        self.bind('<Destroy>', self._on_destroy)
+        self._register_focus_hooks()
+
+    def _register_focus_hooks(self):
+        root = self.winfo_toplevel()
+        pages = getattr(root, '_ocean_pages', None)
+        if pages is None:
+            pages = []
+            root._ocean_pages = pages
+            root._ocean_focused = True
+
+            def _set_focused(focused):
+                if root._ocean_focused == focused:
+                    return
+                root._ocean_focused = focused
+                for page in list(pages):
+                    if page.winfo_exists():
+                        if focused:
+                            page.resume_animation('focus')
+                        else:
+                            page.pause_animation('focus')
+
+            def _on_focus_out(event):
+                try:
+                    same_root = event.widget.winfo_toplevel() is root
+                except tk.TclError:
+                    return
+                if not same_root:
+                    return
+                # 窗口级失焦（focus_displayof 为空，或显式向 root 派发 FocusOut）暂停动画；
+                # 若只是切到同窗口子控件，紧随其后的 <FocusIn> 会立即恢复。
+                if event.widget is root or root.focus_displayof() is None:
+                    _set_focused(False)
+
+            def _on_focus_in(event):
+                try:
+                    same_root = event.widget.winfo_toplevel() is root
+                except tk.TclError:
+                    return
+                if same_root:
+                    _set_focused(True)
+
+            root.bind('<FocusOut>', _on_focus_out, add='+')
+            root.bind('<FocusIn>', _on_focus_in, add='+')
+            root.bind('<Deactivate>', lambda e: _set_focused(False) if e.widget is root else None, add='+')
+            root.bind('<Activate>', lambda e: _set_focused(True) if e.widget is root else None, add='+')
+        pages.append(self)
+        if not getattr(root, '_ocean_focused', True):
+            self._pause_reasons.add('focus')
+
+    def _on_destroy(self, event=None):
+        if event is not None and event.widget is not self:
+            return
+        self.on_hide()
+        try:
+            root = self.winfo_toplevel()
+            pages = getattr(root, '_ocean_pages', None)
+            if pages and self in pages:
+                pages.remove(self)
+        except tk.TclError:
+            pass
 
     @property
     def animated(self):
         return self.winfo_toplevel().animated
 
+    @property
+    def animation_paused(self):
+        return bool(self._pause_reasons)
+
+    def pause_animation(self, reason='manual'):
+        self._pause_reasons.add(reason)
+        if self.water:
+            self.water.stop()
+
+    def resume_animation(self, reason='manual'):
+        self._pause_reasons.discard(reason)
+        if (
+            not self._pause_reasons
+            and self.water
+            and self.animated
+            and self.winfo_exists()
+            and self.winfo_ismapped()
+        ):
+            self.water.resume()
+
     def on_show(self, _event):
         self.cancel_timer('pending')
+        self._last_resize_draw_ts = None
         if self.prepared != (self.winfo_width(), self.winfo_height()):
             self.draw()
         self.prepared = None
         self.focus_set()
-        if self.water and self.animated:
+        if self.water and self.animated and not self.animation_paused:
+            self.water.resume()
             self.reveal()
 
     def cancel_timer(self, attribute):
@@ -147,6 +235,27 @@ class OceanPage(tk.Canvas):
             self.cancel_timer(name)
         if self.water:
             self.water.stop()
+
+    def _draw_from_configure(self):
+        self.pending = None
+        self._last_resize_draw_ts = perf_counter()
+        self.draw()
+
+    def on_configure(self, _event=None):
+        if not self.winfo_ismapped():
+            return
+        size = (self.winfo_width(), self.winfo_height())
+        if min(size) < 20 or size == self._drawn_size:
+            return
+        self.cancel_timer('pending')
+        now = perf_counter()
+        if (
+            self._last_resize_draw_ts is not None
+            and (now - self._last_resize_draw_ts) * 1000.0 < self._resize_debounce_ms
+        ):
+            self.pending = self.after(self._resize_debounce_ms, self._draw_from_configure)
+        else:
+            self.pending = self.after_idle(self._draw_from_configure)
 
     def schedule(self, _event=None):
         self.cancel_timer('pending')
@@ -274,6 +383,7 @@ class OceanPage(tk.Canvas):
         width, height = size or (self.winfo_width(), self.winfo_height())
         if min(width, height) < 20:
             return
+        self._drawn_size = (width, height)
         self.s = min(width / 1160, height / 720)
         self.addtag_all('previous-frame')
         self.configure(cursor='')
@@ -323,6 +433,9 @@ class OceanPage(tk.Canvas):
         self.hot('toggle', self.toggle)
 
     def reveal(self):
+        # 互相取消正在执行的入场或切换动效，防止争抢同一组画布标签。
+        self.cancel_timer('transition')
+        self.cancel_timer('motion')
         # 指示线和菜单以不同速度滑入。输入框保持在终点，切页后可立即编辑。
         tracks = [('ink', -135 if self.page else 135, 0, 0), ('headline', 29, 8, 0.045)]
         if self.page:
@@ -345,14 +458,17 @@ class OceanPage(tk.Canvas):
         started = perf_counter()
 
         def frame():
-            elapsed = perf_counter() - started
+            tick_start = perf_counter()
+            elapsed = tick_start - started
             for i, (tag, dx, dy, delay) in enumerate(tracks):
                 t = min(1, max(0, (elapsed - delay) / 0.38))
                 remaining = (1 - t) ** 3
                 x, y = round(dx * remaining * self.s), round(dy * remaining * self.s)
                 self.move(tag, x - last[i][0], y - last[i][1])
                 last[i] = x, y
-            self.transition = self.after(15, frame) if elapsed < 0.49 else None
+            frame_ms = (perf_counter() - tick_start) * 1000.0
+            next_delay = max(16, round(frame_ms))
+            self.transition = self.after(next_delay, frame) if elapsed < 0.49 else None
 
         frame()
 
@@ -398,6 +514,10 @@ class Navigation(OceanPage):
 
     def set_running(self, running):
         self.running = running
+        if running:
+            self.pause_animation('running')
+        else:
+            self.resume_animation('running')
         state = 'disabled' if running else 'normal'
         for widget in (self.goal, self.trace_box, self.start, self.options, self.calibrate, self.guide, self.prepare, self.pursue, self.plan, *self.routes.values()):
             widget.configure(state=state)
@@ -409,7 +529,31 @@ class Navigation(OceanPage):
         if self.settings and not self.running:
             from console.calibration import Calibration
 
-            Calibration(self)
+            dialog = Calibration(self)
+            self.pause_animation('modal')
+            dialog.bind(
+                '<Destroy>',
+                lambda event: self.resume_animation('modal') if event.widget is dialog else None,
+                add='+',
+            )
+            return dialog
+        return None
+
+    def activate_mode(self, index):
+        """快捷键切换模式：若当前在心愿规划页，先写入目标模式再切回主页，避免双次重绘与动效冲突。"""
+        if self.running:
+            return 'break'
+        if self.tabs.index('current') != 0:
+            self.cancel_timer('transition')
+            self.cancel_timer('motion')
+            self.settings = False
+            self.options.configure(text='设置')
+            self.mode.set(index)
+            self.status.set(self.hints[index])
+            self.switch(0)
+            return 'break'
+        self.choose(index)
+        return 'break'
 
     def toggle_settings(self):
         if self.running:
@@ -436,6 +580,9 @@ class Navigation(OceanPage):
             self.slide(previous, index)
 
     def slide(self, previous, index):
+        # 互相取消入场过渡与上一次滑入动效，避免并发移动相同画布标签。
+        self.cancel_timer('transition')
+        self.cancel_timer('motion')
         # 色块沿菜单滑动，套色与人物错开冲入，侧影反向滑动。
         start = perf_counter()
         last = {}
@@ -447,7 +594,8 @@ class Navigation(OceanPage):
             last[tag] = x, y
 
         def frame():
-            t = min(1, (perf_counter() - start) / 0.46)
+            tick_start = perf_counter()
+            t = min(1, (tick_start - start) / 0.46)
             distance = (previous - index) * (1 - t) ** 3 * (1 - 2.4 * t)
             self.selection = index + distance
             dx, dy = self.row_step
@@ -462,7 +610,9 @@ class Navigation(OceanPage):
             shift('portrait', -124 * cut + pop * 0.55, 46 * cut)
             shift('gleam', -67 * cut, 18 * cut)
             self.art.sweep(t)
-            self.motion = self.after(15, frame) if t < 1 else None
+            frame_ms = (perf_counter() - tick_start) * 1000.0
+            next_delay = max(16, round(frame_ms))
+            self.motion = self.after(next_delay, frame) if t < 1 else None
 
         frame()
 

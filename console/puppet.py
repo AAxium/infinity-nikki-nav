@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from console.eyelids import blink
+from console.eyelids import blink, blink_stamps, eye_bounds
 
 
 @dataclass(frozen=True)
@@ -152,6 +152,24 @@ class Puppet:
         self.part = PARTS[name]
         self.body = image.copy()
         self._separate()
+        # 预转换整张 body 为 mRGBA 并缓存独立前景与眼部 ROI，避免每帧整图拷贝与色域转换。
+        self._body_mrgba = cv2.cvtColor(np.asarray(self.body), cv2.COLOR_RGBA2mRGBA)
+        self._scratch_mrgba = self._body_mrgba.copy()
+        self._part_bg = self.body.crop(self.box)
+        ex1, ey1, ex2, ey2 = eye_bounds(name, self.body.width)
+        self._eye_box = (
+            max(0, ex1),
+            max(0, ey1),
+            min(self.body.width, ex2),
+            min(self.body.height, ey2),
+        )
+        bx1, by1, bx2, by2 = self.box
+        cx1, cy1, cx2, cy2 = self._eye_box
+        self._roi_overlap = not (bx2 <= cx1 or cx2 <= bx1 or by2 <= cy1 or cy2 <= by1)
+        self._eye_bg = self.body.crop(self._eye_box)
+        self._eye_mrgba = self._body_mrgba[cy1:cy2, cx1:cx2].copy()
+        self._eye_dirty = False
+        self._last_blink_step = 0
         # 采样坐标与网格均以像素中心对齐。只在窗口缩放时创建。
         # 只限制骨骼采样网格，最终输出仍与窗口及视差图层逐像素对齐。
         w = min(size[0], 720)
@@ -277,15 +295,41 @@ class Puppet:
         return np.stack((u, v), axis=2) * self.scale
 
     def render(self, t):
-        source = self.body.copy()
-        blink(source, self.name, eyelid(t))
         phase = 2.12 * t - 0.55 if self.name == 'starlight' else 2.48 * t - 0.75
         angle = self.part.degrees * (0.78 * sin(phase) + 0.22 * sin(phase * 1.74))
         piece = self.sprite.rotate(angle, resample=Image.Resampling.BILINEAR, center=self.pivot)
-        source.alpha_composite(piece, self.box[:2])
+        amount = eyelid(t)
+        if self._roi_overlap:
+            source = self.body.copy()
+            blink(source, self.name, amount)
+            source.alpha_composite(piece, self.box[:2])
+            rgba = cv2.cvtColor(np.asarray(source), cv2.COLOR_RGBA2mRGBA)
+        else:
+            bx1, by1, bx2, by2 = self.box
+            part_roi = self._part_bg.copy()
+            part_roi.alpha_composite(piece, (0, 0))
+            self._scratch_mrgba[by1:by2, bx1:bx2] = cv2.cvtColor(
+                np.asarray(part_roi), cv2.COLOR_RGBA2mRGBA
+            )
+            ex1, ey1, ex2, ey2 = self._eye_box
+            if amount > 0.0:
+                step = max(1, round(min(amount, 1.0) * 16))
+                if step != self._last_blink_step or not self._eye_dirty:
+                    eye_roi = self._eye_bg.copy()
+                    for stamp, left, top in blink_stamps(self.name, self.body.width, amount):
+                        eye_roi.alpha_composite(stamp, (left - ex1, top - ey1))
+                    self._scratch_mrgba[ey1:ey2, ex1:ex2] = cv2.cvtColor(
+                        np.asarray(eye_roi), cv2.COLOR_RGBA2mRGBA
+                    )
+                    self._last_blink_step = step
+                    self._eye_dirty = True
+            elif self._eye_dirty:
+                self._scratch_mrgba[ey1:ey2, ex1:ex2] = self._eye_mrgba
+                self._last_blink_step = 0
+                self._eye_dirty = False
+            rgba = self._scratch_mrgba
         uv = cv2.resize(self._pose(t), self.grid_size, dst=self.uv, interpolation=cv2.INTER_CUBIC)
         uv += self.rest
-        rgba = cv2.cvtColor(np.asarray(source), cv2.COLOR_RGBA2mRGBA)
         frame = cv2.remap(rgba, uv, None, cv2.INTER_LINEAR)
         if self.grid_size != self.size:
             frame = cv2.resize(frame, self.size, interpolation=cv2.INTER_LINEAR)

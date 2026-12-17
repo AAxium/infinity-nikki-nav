@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import shutil
 import sys
 import tkinter as tk
 from pathlib import Path
@@ -15,13 +16,84 @@ from tasks.daily_plan import validate_daily
 from tasks.visual_flow import Markers, image
 
 
-def save_marks(profile, screenshot, boxes, wishes=None):
+class CrossDrivePathError(ValueError):
+    """截图与配置文件位于不同 Windows 驱动器且未启用自动复制时抛出的友好异常。"""
+
+
+def copy_screenshot_alongside(profile, screenshot):
+    """将跨盘截图安全复制到配置文件同目录（若同名不同内容则自动去重命名）。"""
+    profile = Path(profile)
+    screenshot = Path(screenshot)
+    profile.parent.mkdir(parents=True, exist_ok=True)
+    src_bytes = screenshot.read_bytes()
+    candidate = profile.parent / screenshot.name
+    idx = 1
+    while candidate.exists():
+        if candidate.is_file() and candidate.read_bytes() == src_bytes:
+            return candidate
+        candidate = profile.parent / f'{screenshot.stem}_{idx}{screenshot.suffix}'
+        idx += 1
+    shutil.copy2(screenshot, candidate)
+    return candidate
+
+
+def _resolve_screenshot_relpath(profile, screenshot, *, copy_cross_drive=False):
+    profile = Path(profile)
+    screenshot = Path(screenshot)
+    try:
+        return os.path.relpath(screenshot, profile.parent), screenshot
+    except ValueError as exc:
+        if copy_cross_drive:
+            copied = copy_screenshot_alongside(profile, screenshot)
+            return os.path.relpath(copied, profile.parent), copied
+        raise CrossDrivePathError(
+            f'截图与配置位于不同磁盘驱动器，无法生成相对路径（{screenshot} -> {profile.parent}）；'
+            '请先将截图复制到配置同目录，或在保存时选择自动复制到配置旁。'
+        ) from exc
+
+
+def delete_mark(profile, name):
+    """从标定配置 JSON 中删除指定名称的标记（并清理 daily 中对该标记的引用）。"""
+    profile = Path(profile)
+    if not profile.is_file():
+        raise FileNotFoundError(f'配置文件不存在：{profile}')
+    data = json.loads(profile.read_text(encoding='utf-8-sig'))
+    if not isinstance(data, dict) or not isinstance(data.get('markers'), dict):
+        raise ValueError('配置文件缺少有效的 markers 字段')
+    markers = data['markers']
+    if name not in markers:
+        return False
+    del markers[name]
+    daily = data.get('daily')
+    if isinstance(daily, dict):
+        for field in ('score', 'energy', 'stock_units'):
+            mapping = daily.get(field)
+            if isinstance(mapping, dict):
+                mapping.pop(name, None)
+        rows = daily.get('rows')
+        if isinstance(rows, list):
+            for row in rows:
+                if isinstance(row, dict):
+                    row.pop(name, None)
+    profile.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf8')
+    return True
+
+
+def save_marks(profile, screenshot, boxes, wishes=None, *, overwrite=False, copy_cross_drive=False):
+    profile = Path(profile)
+    screenshot = Path(screenshot)
     data = json.loads(profile.read_text(encoding='utf-8-sig')) if profile.exists() else {}
-    filename = os.path.relpath(screenshot, profile.parent)
+    if not isinstance(data, dict):
+        raise ValueError('配置文件根节点必须为 JSON 对象')
+    filename, _resolved_src = _resolve_screenshot_relpath(
+        profile, screenshot, copy_cross_drive=copy_cross_drive
+    )
     added = {name: [filename, *coords] for name, coords in boxes.items()}
     templates = Markers(profile.parent, added)
     markers = data.setdefault('markers', {})
-    if set(added) & set(markers):
+    if not isinstance(markers, dict):
+        raise ValueError('配置文件中的 markers 字段无效')
+    if not overwrite and (set(added) & set(markers)):
         raise ValueError('同名标记已存在，请选用新名称')
     if wishes is not None:
         validate_daily(wishes)
@@ -52,6 +124,7 @@ def save_marks(profile, screenshot, boxes, wishes=None):
             daily['rows'][i][names[i + 2]] = wish
         data.setdefault('recipes', {})
     markers.update(added)
+    profile.parent.mkdir(parents=True, exist_ok=True)
     profile.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf8')
 
 

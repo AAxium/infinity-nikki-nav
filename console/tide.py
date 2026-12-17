@@ -18,6 +18,10 @@ BLUSH = '#fff0f6'
 class Tide:
     """海面只在布局变化时重绘。动画只更新花瓣、水波和气泡。"""
 
+    TARGET_FRAME_MS = 42
+    MIN_IDLE_YIELD_MS = 16
+    MAX_BACKOFF_MS = 250
+
     def __init__(self, view, width, height, edge):
         self.view = view
         self.particles = []
@@ -27,7 +31,15 @@ class Tide:
         self.job = None
         self.animate_art = None
         self.paint(width)
-        self.drift()
+        if not getattr(view, 'animation_paused', False):
+            self.drift()
+
+    @classmethod
+    def _next_delay_ms(cls, elapsed_ms):
+        """计算下一帧间隔：始终保留 >= 16ms 空闲让出，超预算时自适应退避防止 Tk 事件循环饿死。"""
+        if elapsed_ms <= cls.TARGET_FRAME_MS - cls.MIN_IDLE_YIELD_MS:
+            return max(cls.MIN_IDLE_YIELD_MS, cls.TARGET_FRAME_MS - round(elapsed_ms))
+        return min(cls.MAX_BACKOFF_MS, max(cls.MIN_IDLE_YIELD_MS, round(elapsed_ms)))
 
     def shore(self, t):
         size = 323 if self.view.page else 532
@@ -133,7 +145,8 @@ class Tide:
 
     def drift(self):
         v = self.view
-        if not v.animated:
+        if not v.animated or getattr(v, 'animation_paused', False):
+            self.job = None
             return
         now = perf_counter()
         self.flow(now)
@@ -149,10 +162,18 @@ class Tide:
             if (x, y) != (dx, dy):
                 v.move(tag, x - dx, y - dy)
                 self.particles[i] = (tag, speed, phase, x, y)
-        if self.animate_art:
+        if self.animate_art and getattr(v, 'transition', None) is None:
             self.animate_art(now)
-        delay = max(5, 42 - round((perf_counter() - now) * 1000))
+        if not v.animated or getattr(v, 'animation_paused', False):
+            self.job = None
+            return
+        elapsed_ms = (perf_counter() - now) * 1000.0
+        delay = self._next_delay_ms(elapsed_ms)
         self.job = v.after(delay, self.drift)
+
+    def resume(self):
+        if self.job is None and self.view.animated and not getattr(self.view, 'animation_paused', False):
+            self.drift()
 
     def stop(self):
         if self.job:
