@@ -178,6 +178,36 @@ class TestP1GuiPerfAndTide(unittest.TestCase):
         self.assertNotIn('modal', nav._pause_reasons)
         self.assertIsNotNone(nav.water.job)
 
+    def test_focus_out_combobox_popdown_keyerror_neither_crashes_nor_pauses(self) -> None:
+        nav = self.nav
+        self.assertFalse(nav.animation_paused)
+        self.assertIsNotNone(nav.water.job)
+
+        callback_errors: list[BaseException] = []
+        orig_report = self.root.report_callback_exception
+
+        def _capture_exc(_exc_type, exc_val, _tb):
+            callback_errors.append(exc_val)
+
+        self.root.report_callback_exception = _capture_exc
+        try:
+            with patch.object(self.root, 'focus_displayof', side_effect=KeyError('popdown')):
+                nav.goal.event_generate('<FocusOut>')
+                self.root.event_generate('<FocusOut>')
+                self.root.update()
+            self.assertEqual(callback_errors, [], f'Combobox popdown FocusOut 不应抛出异常: {callback_errors}')
+            self.assertFalse(nav.animation_paused)
+            self.assertNotIn('focus', nav._pause_reasons)
+            self.assertIsNotNone(nav.water.job)
+
+            with patch.object(self.root, 'focus_displayof', side_effect=tk.TclError('invalid widget')):
+                nav.goal.event_generate('<FocusOut>')
+                self.root.update()
+            self.assertEqual(callback_errors, [], f'TclError 不应穿透 FocusOut 回调: {callback_errors}')
+            self.assertFalse(nav.animation_paused)
+        finally:
+            self.root.report_callback_exception = orig_report
+
     def test_portrait_single_photo_paste_rig_cache_puppet_roi_and_glass_cache(self) -> None:
         nav = self.nav
         ink_before = nav.itemcget('offset-ink', 'image')

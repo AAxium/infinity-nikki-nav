@@ -152,19 +152,27 @@ class OceanPage(tk.Canvas):
             def _on_focus_out(event):
                 try:
                     same_root = event.widget.winfo_toplevel() is root
-                except tk.TclError:
+                except (AttributeError, KeyError, tk.TclError):
                     return
                 if not same_root:
                     return
+                try:
+                    focused_widget = root.focus_displayof()
+                except KeyError:
+                    # 内部 Tk 弹出控件（如 ttk.Combobox 的 popdown）不在 Python 控件树中，
+                    # 焦点仍停留在当前应用内，不得按失焦暂停动画。
+                    return
+                except tk.TclError:
+                    return
                 # 窗口级失焦（focus_displayof 为空，或显式向 root 派发 FocusOut）暂停动画；
                 # 若只是切到同窗口子控件，紧随其后的 <FocusIn> 会立即恢复。
-                if event.widget is root or root.focus_displayof() is None:
+                if event.widget is root or focused_widget is None:
                     _set_focused(False)
 
             def _on_focus_in(event):
                 try:
                     same_root = event.widget.winfo_toplevel() is root
-                except tk.TclError:
+                except (AttributeError, KeyError, tk.TclError):
                     return
                 if same_root:
                     _set_focused(True)
@@ -219,6 +227,8 @@ class OceanPage(tk.Canvas):
         if self.prepared != (self.winfo_width(), self.winfo_height()):
             self.draw()
         self.prepared = None
+        if self._drawn_size is None:
+            self.pending = self.after_idle(self._draw_from_configure)
         self.focus_set()
         if self.water and self.animated and not self.animation_paused:
             self.water.resume()
@@ -241,10 +251,16 @@ class OceanPage(tk.Canvas):
         self._last_resize_draw_ts = perf_counter()
         self.draw()
 
-    def on_configure(self, _event=None):
+    def on_configure(self, event=None):
         if not self.winfo_ismapped():
             return
-        size = (self.winfo_width(), self.winfo_height())
+        if self._drawn_size is None:
+            self.cancel_timer('pending')
+            self.pending = self.after_idle(self._draw_from_configure)
+            return
+        width = getattr(event, 'width', None) or self.winfo_width()
+        height = getattr(event, 'height', None) or self.winfo_height()
+        size = (width, height)
         if min(size) < 20 or size == self._drawn_size:
             return
         self.cancel_timer('pending')
