@@ -160,6 +160,8 @@ class OceanPage(tk.Canvas):
             target.prepared = current.winfo_width(), current.winfo_height()
             target.draw(target.prepared)
             self.tabs.select(index)
+            target.focus_set()
+            target.after_idle(target.focus_set)
         return 'break'
 
     def toggle(self):
