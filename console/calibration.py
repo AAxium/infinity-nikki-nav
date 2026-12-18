@@ -54,6 +54,10 @@ class Calibration(tk.Toplevel):
         self.transient(parent.winfo_toplevel())
         self.configure(bg=PAPER)
         self.source = self.profile = self.selection = self.origin = None
+        self.scale = 0
+        self.dx = self.dy = 0
+        self._photo_key = None
+        self.photo = None
         self.results = []
         self.columnconfigure(0, weight=1)
         self.rowconfigure(1, weight=1)
@@ -177,6 +181,8 @@ class Calibration(tk.Toplevel):
             self.open(self.source, Path(path))
 
     def open(self, source, profile=None):
+        source = Path(source)
+        profile = Path(profile) if profile is not None else None
         try:
             frame = load_source(source)
             results = (
@@ -198,6 +204,7 @@ class Calibration(tk.Toplevel):
             results,
             frame,
         )
+        self._photo_key = None
         self.selection = self.origin = None
         self.name.delete(0, "end")
         self.save_button.configure(state="disabled")
@@ -234,11 +241,14 @@ class Calibration(tk.Toplevel):
             return
         self.scale = min(w / 960, h / 540)
         self.dx, self.dy = (w - 960 * self.scale) / 2, (h - 540 * self.scale) / 2
-        img = Image.fromarray(self.frame[:, :, ::-1]).resize(
-            (max(1, round(960 * self.scale)), max(1, round(540 * self.scale))),
-            Image.Resampling.LANCZOS,
-        )
-        self.photo = ImageTk.PhotoImage(img, master=self)
+        target_size = (max(1, round(960 * self.scale)), max(1, round(540 * self.scale)))
+        photo_key = (id(self.frame), target_size)
+        if self._photo_key != photo_key:
+            img = Image.fromarray(self.frame[:, :, ::-1]).resize(
+                target_size, Image.Resampling.LANCZOS
+            )
+            self.photo = ImageTk.PhotoImage(img, master=self)
+            self._photo_key = photo_key
         c.create_image(self.dx, self.dy, image=self.photo, anchor="nw")
         for i, (_, rect, _, ok) in enumerate(self.results):
             left, top, *_ = self.bounds(rect)
@@ -271,7 +281,7 @@ class Calibration(tk.Toplevel):
         )
 
     def press(self, e):
-        if self.source:
+        if self.source and self.scale > 0:
             self.origin = self.point(e)
 
     def drag(self, e):
@@ -310,6 +320,9 @@ class Calibration(tk.Toplevel):
         self.draw()
 
     def save(self):
+        if not self.selection:
+            self.note.configure(text="请先拖框选取需要保存的区域。")
+            return
         name = self.name.get().strip()
         if not name:
             self.note.configure(text="请先填写新标记名。")

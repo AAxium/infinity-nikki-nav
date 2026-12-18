@@ -11,6 +11,7 @@ from tkinter import messagebox, simpledialog
 from PIL import Image, ImageTk
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from core.cli_encoding import configure_utf8_streams
 from tasks.daily_plan import validate_daily
 from tasks.visual_flow import Markers, image
 
@@ -56,6 +57,7 @@ def save_marks(profile, screenshot, boxes, wishes=None):
 
 
 def main():
+    configure_utf8_streams()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('profile', type=Path)
     parser.add_argument('screenshot', type=Path)

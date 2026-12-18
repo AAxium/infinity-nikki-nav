@@ -8,6 +8,7 @@ from pathlib import Path
 
 import cv2
 
+from core.cli_encoding import configure_utf8_streams
 from core.contracts import ControlCommand
 from core.input_ctrl import (
     GameWindowLocator,
@@ -207,6 +208,7 @@ def record(directory, capture, guard, seconds):
 
 
 def main(argv=None):
+    configure_utf8_streams()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('profile', type=Path, nargs='?', help='本地校准 JSON')
     mode = parser.add_mutually_exclusive_group(required=True)

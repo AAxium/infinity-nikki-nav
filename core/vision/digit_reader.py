@@ -9,6 +9,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 def _glyph(mask):
     x, y, w, h = cv2.boundingRect(mask)
+    if w <= 0 or h <= 0:
+        return np.zeros((30, 32), np.float32)
     width = max(1, min(30, round(30 * w / h)))
     out = np.zeros((30, 32), np.float32)
     left = (32 - width) // 2
@@ -44,14 +46,28 @@ def _bank():
                 for img in samples
             ]
         )
-    return np.array(bank)
+    return np.array(bank, dtype=np.float32)
+
+
+@lru_cache(maxsize=1)
+def _bank_stats():
+    bank = _bank()
+    digits, samples = bank.shape[:2]
+    bank_flat = np.ascontiguousarray(bank.reshape(digits * samples, -1), dtype=np.float32)
+    bank_sq = np.einsum("ij,ij->i", bank_flat, bank_flat).reshape(digits, samples)
+    return bank_flat, bank_sq
 
 
 def read_digits(bgr):
     """返回十进制字符串或 None。限留有空白边缘的单行整数，保留前导零。"""
-    if bgr.size == 0 or min(bgr.shape[:2]) < 8:
+    if bgr is None or not isinstance(bgr, np.ndarray) or bgr.size == 0 or min(bgr.shape[:2]) < 8:
         return None
-    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    if bgr.ndim == 2:
+        gray = bgr
+    elif bgr.ndim == 3 and bgr.shape[2] == 3:
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    else:
+        return None
     if np.ptp(gray) < 45:
         return None
     _, mask = cv2.threshold(gray, 0, 255, cv2.THRESH_OTSU)
@@ -61,6 +77,7 @@ def read_digits(bgr):
     if not 1 < n <= 10:
         return None
     height = max(stats[1:, 3])
+    bank_flat, bank_sq = _bank_stats()
     result = ""
     end = 0
     for x, y, w, h, _ in sorted(stats[1:].tolist()):
@@ -74,13 +91,9 @@ def read_digits(bgr):
         ):
             return None
         end = x + w
-        glyph = _glyph(mask[y : y + h, x:end])
-        bank = _bank()
-        scores = (
-            2
-            * (bank * glyph).sum(axis=(2, 3))
-            / ((bank**2).sum(axis=(2, 3)) + (glyph**2).sum())
-        ).max(axis=1)
+        flat = _glyph(mask[y : y + h, x:end]).ravel()
+        dot = (bank_flat @ flat).reshape(bank_sq.shape)
+        scores = (2.0 * dot / (bank_sq + float(np.dot(flat, flat)))).max(axis=1)
         best, second = scores.argsort()[-2:][::-1]
         if scores[best] < 0.76 or scores[best] - scores[second] < 0.045:
             return None

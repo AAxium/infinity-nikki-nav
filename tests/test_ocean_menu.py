@@ -138,6 +138,30 @@ class OceanMenuTest(unittest.TestCase):
         self.assertTrue(nav.animated)
         self.assertIsNotNone(daily.water.job)
 
+    def test_switch_does_not_steal_child_focus_or_break_rapid_toggle(self):
+        nav, daily = self.nav, self.daily
+        nav.switch(1)
+        self.root.update()
+        self.assertIs(self.root.focus_lastfor(), daily)
+        daily.switch(0)
+        self.root.update()
+        self.assertIs(self.root.focus_lastfor(), nav)
+
+        nav.switch(1)
+        entry = next(
+            w for w in daily.form.winfo_children()[0].winfo_children() if isinstance(w, ttk.Entry)
+        )
+        entry.focus_set()
+        self.root.update()
+        self.assertIs(self.root.focus_lastfor(), entry)
+
+        daily.switch(0)
+        nav.switch(1)
+        daily.switch(0)
+        self.root.update()
+        self.assertEqual(self.tabs.index('current'), 0)
+        self.assertIs(self.root.focus_lastfor(), nav)
+
     def test_interrupt_navigation_and_score_animation(self):
         nav, daily = self.nav, self.daily
         for i in [1, 0, 2]:
