@@ -53,6 +53,35 @@ class DynamicPlanResult:
     skipped_unreachable_ids: List[str] = field(default_factory=list)
 
 
+def _merge_waypoint_graphs(
+    base: Optional[WaypointGraph],
+    graphs: Dict[str, WaypointGraph],
+) -> Optional[WaypointGraph]:
+    """合并多区域 WaypointGraph 供 TargetSelector 跨区评估；若仅有一个图则直接零拷贝复用。"""
+    sources: List[WaypointGraph] = []
+    if base is not None:
+        sources.append(base)
+    for g in graphs.values():
+        if g is not None and g not in sources:
+            sources.append(g)
+    if not sources:
+        return None
+    if len(sources) == 1:
+        return sources[0]
+    merged = WaypointGraph()
+    for g in sources:
+        for node in g.list_nodes(only_unlocked=False):
+            merged.add_node(node, overwrite=True)
+    for g in sources:
+        for edge in g.list_edges():
+            if merged.get_node(edge.src_id) is not None and merged.get_node(edge.dst_id) is not None:
+                try:
+                    merged.add_edge(edge)
+                except ValueError:
+                    pass
+    return merged
+
+
 class DynamicPlanner:
     """协调 Tier-1 选点、Tier-2 加权 A* 寻路与事件驱动重规划的统一门面。"""
 
@@ -70,26 +99,33 @@ class DynamicPlanner:
         pathfinder_config: Optional[PathfinderConfig] = None,
         replan_config: Optional[ReplanConfig] = None,
         max_candidates_to_try: int = 10,
+        waypoint_graphs: Optional[Dict[str, WaypointGraph]] = None,
     ) -> None:
         self._region_registry: RegionRegistry = region_registry
         self._terrain_maps: Dict[str, TerrainMap] = dict(terrain_maps)
-        self._waypoint_graph: Optional[WaypointGraph] = waypoint_graph
+        self._waypoint_graphs: Dict[str, WaypointGraph] = {
+            str(rid): wg for rid, wg in (waypoint_graphs or {}).items() if wg is not None
+        }
+        self._waypoint_graph: Optional[WaypointGraph] = _merge_waypoint_graphs(
+            waypoint_graph, self._waypoint_graphs
+        )
         self._resource_manager: Optional[ResourceManager] = resource_manager
         self._db: Optional[NavDatabase] = db or (
             resource_manager.db if resource_manager is not None else None
         )
         self._target_selector: TargetSelector = target_selector or TargetSelector(
             resource_manager=resource_manager,
-            waypoint_graph=waypoint_graph,
+            waypoint_graph=self._waypoint_graph,
             policy=selection_policy,
         )
         self._pathfinder_config: PathfinderConfig = pathfinder_config or PathfinderConfig()
         self._pathfinders: Dict[str, TerrainPathfinder] = dict(pathfinders or {})
         for reg_id, tmap in self._terrain_maps.items():
             if reg_id not in self._pathfinders:
+                reg_wg = self._waypoint_graphs.get(reg_id, waypoint_graph)
                 self._pathfinders[reg_id] = TerrainPathfinder(
                     terrain_map=tmap,
-                    waypoint_graph=waypoint_graph,
+                    waypoint_graph=reg_wg,
                     config=self._pathfinder_config,
                 )
         self._replanner: DynamicReplanner = replanner or DynamicReplanner(
@@ -110,6 +146,13 @@ class DynamicPlanner:
     @property
     def resource_manager(self) -> Optional[ResourceManager]:
         return self._resource_manager
+
+    @property
+    def waypoint_graphs(self) -> Dict[str, WaypointGraph]:
+        return dict(self._waypoint_graphs)
+
+    def get_waypoint_graph(self, region_id: str) -> Optional[WaypointGraph]:
+        return self._waypoint_graphs.get(region_id, self._waypoint_graph)
 
     def get_pathfinder(self, region_id: str) -> Optional[TerrainPathfinder]:
         return self._pathfinders.get(region_id)

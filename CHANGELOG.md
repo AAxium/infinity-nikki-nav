@@ -1,5 +1,40 @@
 # 变更日志（CHANGELOG）
 
+## [Batch 4 / P2] 2026-12 — 窗口缓存/契约统一、桌面线程安全、测试提速与仓库卫生收口
+
+### 性能、契约与交互优化
+- **P2-1（窗口/抓帧开销与契约统一）**：`core/input_ctrl/{window.py,capture.py}` 新增 `hwnd` 缓存快速路径、避免重复 `_matches_process()` 并显式记录 `AccessDenied`，`capture(window_info=...)` 支持复用已定位窗口并采用降采样/归一化黑帧校验；`core/app.py`、`start_flow.py`、`start_nav.py` 与 `core/planner/pipeline.py` 减少每帧重复 `locate()`、接入 `--regions` 与多区域 `WaypointGraph`；`core/contracts.py` 与 `core/task/state_machine.py` 统一为单一权威 17 态 `TaskState` 枚举。
+- **P2-2（桌面取消/轮询与控制台并发安全）**：`start_gui.py` 新增 `request_cancel()` 即时禁用取消按钮与状态反馈、会话启动前早期停止检测、单帧队列状态合并及 `<Destroy>` 定时器注销；`console/control.py` 引入 `RLock`、唯一临时文件与 Windows 原子替换重试清理；`console/data.py` 改为有界 `os.scandir` 并对齐完整 `nav_runtime_v1` 遥测字段；`console/eyelids.py` 校验 `offset` 元组长度。
+
+### 测试清理与仓库卫生
+- **P2-3（测试提速与僵尸清理）**：`tests/test_routes.py` 清理 7 项空转僵尸测试与 2 项永久跳过，保留底图/传送塔校验并新增 `routes/_manifest.json`、`routes/pursuit.json` 与 `routes/starlight_pursuit.html` 有效资产校验；`tests/test_dataset_tools.py` 指向已追踪 `tests/images/world.png` 消除跳过；`tests/test_full_hd.py` 采用无损快速 PNG 写入（`IMWRITE_PNG_COMPRESSION=1`）与重复合成帧复用，大幅缩短单测耗时；移除无引用孤立 `pytest.ini`。
+- **P2-4（`.gitignore`、冗余清理与文档同步）**：`.gitignore` 新增本地运行产出忽略（`/data/learned_world.json`、本地补齐区域底图、`source.zip`、`gui-error.log`，保持 `maps/star_sea/` 与 `maps/wishfield/` 受追踪）；删除未追踪 `source.zip`（23.4 MB）与空 `gui-error.log`；`.python-version` 对齐 `3.12`；修复 `PROJECT_CONTEXT.md` 本机绝对路径并同步更新 `PROJECT_STATUS.md`、`ARCHITECTURE.md`、`DECISIONS.md`、`TEST_REPORT.md` 与 `CHANGELOG.md`。
+
+## [Batch 3 / P1-GUI] 2026-12（`0bf5c11`）— 桌面潮汐性能、标定中心 UX、追寻手册与朝夕心愿草稿优化
+
+### 修复与增强
+- `start_gui.py`、`console/eyelids.py`：修复桌面海洋潮汐背景动画活锁与重绘性能瓶颈，降低 UI 主线程开销。
+- `tools/mark_flow.py`、`tasks/visual_flow.py`、`tasks/daily_plan.py`、`routes/starlight_pursuit.html`：优化离线视觉标定中心交互、模板冲突提示、星光追寻手册展示与朝夕心愿草稿持久化体验；全量离线回归 467/467 通过。
+
+## [Batch 2 / P1-Core] 2026-12（`72c9db6`）— 视觉流式优化、实机时钟/安全/输入后端与 SQLite 锁加固
+
+### 修复与增强
+- `core/vision/`：优化视频流式处理、跨区重同步与模板匹配性能。
+- `core/input_ctrl/`、`core/safety.py`、`core/movement/`、`core/task/`、`core/app.py`：加固实机单调时钟、急停响应与多输入后端一致性。
+- `core/storage/`、`core/resource/`：加固 SQLite WAL 并发锁管理并引入 SQL 空间边界检索与来源升级逻辑。
+
+## [Batch 1 / P0] 2026-12（`17976bb`）— 修复全部 8 项 P0 导航、视觉、坐标系与 GUI 阻断缺陷
+
+### 修复
+- 统一多区域 manifest 原点/比例解析与 Unicode 安全读图（`core/mapping/region.py`、`core/vision/minimap_locator.py`、`tools/learn_from_video.py`），修复 `tools/visualize_learned_world.py` ROAD 走廊 schema 读取与 `video_learner.py` 按区落盘。
+- 修复视频学习 `CRITICAL_LOST` 永久锁死与 `VisionPipeline` 同帧重复重同步；修复 `CollectibleDetector` 材料遮蔽与 `v_score` 高阈值归一化 ceiling。
+- 修复核心导航/移动/任务安全阻断与桌面 GUI 预检测试问题；全量离线回归 409/409 通过。
+
+## [Standalone Calibration] 2026-12（`04a135b`）— 独立版桌面、1080p 视觉流与离线标定中心
+
+### 新增
+- 完成默认安装与入口去旧框架独立化（`start_gui.py`、`start_flow.py`、`start_daily.py`），新增离线视觉标定中心（`tools/mark_flow.py`）、数字识别（`core/vision/digit_reader.py`）与模板冲突预览。
+
 ## [P6-13] 2026-12 — 运动遥测录制、PID 转向防过冲阻尼与 3 级卡死脱困升级
 
 ### 新增与增强

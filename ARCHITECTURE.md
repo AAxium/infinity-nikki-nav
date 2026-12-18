@@ -6,7 +6,7 @@
 
 ```text
 +-------------------------------------------------------------------+
-|  交互与调度层：start_gui.py (Tk) / start_nav.py → core/app.py  |
+|  交互与调度层：start_gui.py (Tk) / start_nav.py / start_flow.py / start_daily.py |
 +---------------------------------+---------------------------------+
                                   |
                                   v
@@ -57,5 +57,5 @@
 - `ResourceNode` / `TargetCandidate` / `PlannedPath` / `ControlCommand` / `TaskState`。
 
 ## 4. 安全熔断链路
-- **触发源（同等最高优先级）**：物理热键 `F12/End`、星海控制台 `POST /api/safety/emergency-stop`（共享信号文件 `logs/control/emergency_stop.json`）、游戏窗口失焦、路线总超时。
-- **响应动作**：`core/safety.py` 立即阻断所有新指令，经 `KeyStateTracker` + Win32 `SendInput` 强制释放全部移动键与鼠标键，落盘 `fault_snapshot.json` 与现场截图，状态机切入 `TASK_PAUSED` / `TASK_FAILED`，**严禁自动重启**。
+- **触发源（同等最高优先级）**：物理热键 `F12/End`、桌面与控制台急停指令（`start_gui.py` / `console/control.py` 线程安全写入共享信号文件 `logs/control/emergency_stop.json`）、游戏窗口失焦、路线总超时。
+- **响应动作**：`core/safety.py` 立即阻断所有新指令，经 `KeyStateTracker` + Win32 `SendInput` 强制释放全部移动键与鼠标键，落盘 `fault_snapshot.json` 与现场截图，状态机切入 `ABORTED_SAFE`（历史任务进入 `TASK_PAUSED` / `TASK_FAILED`），**严禁自动重启**。

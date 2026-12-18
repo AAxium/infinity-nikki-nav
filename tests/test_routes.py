@@ -1,15 +1,12 @@
-"""星海路线的离线校验：路线文件与地图帧的一致性，以及坐标约定。
+"""星海参考底图、流转之柱与追寻路线资产的离线校验。
 
-这些测试不启动游戏、不启动浏览器，只验证 routes/*.json 与 routes/_map-frame.png
-在几何上说得通：
-  1. 每个航点都能换算到底图上的像素，且落在底图范围内；
-  2. 航点落在陆地上（不是水面/UI 遮挡区）；
-  3. 相邻航点连线不跨水（允许贴岸）；
-  4. legs 的坐标必须出现在 waypoints 里，不能是脱轨的注释；
-  5. 锚点表与底图上量到的传送塔位置一致（±14px）。
+这些测试不启动游戏、不启动浏览器，验证 routes/ 下仍在使用的基础资产：
+  1. 锚点表（routes/_stations.json）为合法 UTF-8 JSON，与底图传送塔位置一致（±14px）；
+  2. 参考底图（routes/_map-frame.png）尺寸与坐标往返转换准确；
+  3. 清单（routes/_manifest.json）与星光追寻路线/手册资产（pursuit.json、starlight_pursuit.html）格式完整。
 
 跑法：
-    .venv-runtime\\Scripts\\python.exe -m unittest tests.test_routes -v
+    .venv\\Scripts\\python.exe -m unittest tests.test_routes -v
 """
 import json
 import math
@@ -18,7 +15,6 @@ import unittest
 from pathlib import Path
 
 import cv2
-import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -36,114 +32,6 @@ SPIRE_PIXELS = {
     '主岛': (682.0, 378.0),
     '海滩': (762.0, 477.0),
 }
-
-
-def walkable_mask():
-    """可走判定只允许有一个实现：直接复用 map_frame.walkable_mask()。
-
-    以前这里写过一份阈值副本，结果生成器与校验器的水面判定不同步，
-    测试会报"航点落在水里"而生成器认为一切正常。共用一份就不会再分叉。
-    """
-    return map_frame.walkable_mask()
-
-
-class RouteFilesTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.routes = {}
-        for code in CODES:
-            path = ROUTES / f'{code}.json'
-            if path.is_file():
-                cls.routes[code] = json.loads(path.read_text(encoding='utf-8'))
-        cls.frame = cv2.imread(str(map_frame.frame_path()))
-        cls.blocked = walkable_mask()
-
-    def test_all_eight_routes_exist_and_are_calibrated(self):
-        if not self.routes:
-            self.skipTest('历史固定路线 routes/P1-P8.json 已于 P6-01 彻底清理，改由大世界视频学习替代')
-        self.assertEqual(set(self.routes), set(CODES))
-        for code, route in self.routes.items():
-            with self.subTest(code=code):
-                self.assertEqual(route['status'], 'calibrated')
-                self.assertGreaterEqual(len(route.get('waypoints') or []), 4)
-
-    def test_waypoints_are_relative_to_the_region_label(self):
-        # 相对偏移的量级必须比帧尺寸小：最大 |偏移| < 400，否则说明写成了绝对坐标
-        for code, route in self.routes.items():
-            for x, y in route['waypoints']:
-                with self.subTest(code=code, at=(x, y)):
-                    self.assertLess(abs(x), 420)
-                    self.assertLess(abs(y), 300)
-
-    def test_waypoints_fall_inside_frame_after_projection(self):
-        w, h = map_frame.FRAME_WIDTH, map_frame.FRAME_HEIGHT
-        for code, route in self.routes.items():
-            for point in route['waypoints']:
-                fx, fy = map_frame.to_frame(point)
-                with self.subTest(code=code, at=point):
-                    self.assertTrue(0 <= fx <= w, f'x 越界 {fx}')
-                    self.assertTrue(0 <= fy <= h, f'y 越界 {fy}')
-
-    def test_waypoints_land_on_land(self):
-        if self.blocked is None:
-            self.skipTest('缺少 routes/_map-frame.png')
-        for code, route in self.routes.items():
-            for point in route['waypoints']:
-                fx, fy = map_frame.to_frame(point)
-                x, y = int(round(fx)), int(round(fy))
-                with self.subTest(code=code, at=point):
-                    self.assertEqual(self.blocked[y, x], 0,
-                                     f'{code} 的航点 {point} 落在水面或 UI 上')
-
-    def test_segments_stay_on_land(self):
-        """相邻航点连线不得穿越水面/UI。
-
-        采样密度很关键：早先版本用 `n = int(dist)//2`（每 2px 一点），
-        在 960 宽的图上会跳过只有 1–2px 宽的细窄水道和 UI 边界，
-        于是 P2 段0、P5 段1/2 实际穿水却全部通过。
-        这里改成每 0.25px 一点，宁可慢也不漏。
-        """
-        if self.blocked is None:
-            self.skipTest('缺少 routes/_map-frame.png')
-        h, w = self.blocked.shape
-        for code, route in self.routes.items():
-            pts = [map_frame.to_frame(p) for p in route['waypoints']]
-            for a, b in zip(pts, pts[1:]):
-                distance = math.dist(a, b)
-                n = max(2, int(distance * 4))  # 每 0.25px 采样一次
-                for t in range(n + 1):
-                    x = a[0] + (b[0] - a[0]) * t / n
-                    y = a[1] + (b[1] - a[1]) * t / n
-                    ix, iy = int(round(x)), int(round(y))
-                    with self.subTest(code=code, seg=(a, b), t=t):
-                        self.assertTrue(0 <= iy < h and 0 <= ix < w,
-                                        f'{code} 线段越界于 ({x:.1f},{y:.1f})')
-                        self.assertEqual(self.blocked[iy, ix], 0,
-                                         f'{code} 线段穿过不可走区域于 ({x:.1f},{y:.1f})')
-
-    def test_legs_reference_real_waypoints(self):
-        for code, route in self.routes.items():
-            waypoints = {(round(p[0], 1), round(p[1], 1)) for p in route['waypoints']}
-            for leg in route.get('legs') or []:
-                at = (round(leg['at'][0], 1), round(leg['at'][1], 1))
-                with self.subTest(code=code, leg=leg.get('label')):
-                    self.assertIn(at, waypoints, f'{code} 的地标 {leg.get("label")} 不在航点里')
-
-    def test_legs_carry_action_and_hint(self):
-        allowed = {'warp', 'collect', 'photo', 'place', 'summon', 'claim', ''}
-        for code, route in self.routes.items():
-            for leg in route.get('legs') or []:
-                with self.subTest(code=code, leg=leg.get('label')):
-                    self.assertIn(leg.get('action') or '', allowed)
-                    self.assertTrue(leg.get('label'), '地标必须有名字')
-                    self.assertTrue(leg.get('hint'), '地标必须带可执行提示')
-
-    def test_first_leg_is_a_warp_at_the_station(self):
-        for code, route in self.routes.items():
-            legs = route.get('legs') or []
-            with self.subTest(code=code):
-                self.assertTrue(legs)
-                self.assertEqual(legs[0]['action'], 'warp')
 
 
 class StationsTest(unittest.TestCase):
@@ -190,17 +78,36 @@ class FrameTest(unittest.TestCase):
 
 
 class ManifestTest(unittest.TestCase):
-    def test_manifest_matches_route_files(self):
-        data = json.loads((ROUTES / '_manifest.json').read_text(encoding='utf-8'))
+    def test_manifest_is_valid_utf8_metadata(self):
+        path = ROUTES / '_manifest.json'
+        self.assertTrue(path.is_file(), '缺少 routes/_manifest.json')
+        raw = path.read_bytes()
+        self.assertNotEqual(raw[:3], b'\xef\xbb\xbf')
+        data = json.loads(raw.decode('utf-8'))
         self.assertEqual(set(data), set(CODES))
-        existing_codes = [code for code in CODES if (ROUTES / f'{code}.json').is_file()]
-        if not existing_codes:
-            self.skipTest('历史固定路线 routes/P1-P8.json 已于 P6-01 彻底清理')
-        for code in existing_codes:
-            route = json.loads((ROUTES / f'{code}.json').read_text(encoding='utf-8'))
+        for code, entry in data.items():
             with self.subTest(code=code):
-                self.assertEqual(data[code]['waypoint_count'], len(route['waypoints']))
-                self.assertEqual(data[code]['status'], route['status'])
+                self.assertTrue(entry.get('title'))
+                self.assertIn(entry.get('region'), SPIRE_PIXELS)
+                self.assertEqual(entry.get('status'), 'calibrated')
+                self.assertGreater(entry.get('waypoint_count', 0), 0)
+                self.assertGreater(entry.get('leg_count', 0), 0)
+
+    def test_pursuit_assets_are_valid(self):
+        pursuit_path = ROUTES / 'pursuit.json'
+        self.assertTrue(pursuit_path.is_file(), '缺少 routes/pursuit.json')
+        raw = pursuit_path.read_bytes()
+        self.assertNotEqual(raw[:3], b'\xef\xbb\xbf')
+        pursuit = json.loads(raw.decode('utf-8'))
+        self.assertIsInstance(pursuit.get('abilities'), dict)
+        self.assertTrue(pursuit['abilities'])
+        self.assertIsInstance(pursuit.get('routes'), dict)
+        self.assertTrue(pursuit['routes'])
+
+        manual_path = ROUTES / 'starlight_pursuit.html'
+        self.assertTrue(manual_path.is_file(), '缺少 routes/starlight_pursuit.html')
+        html = manual_path.read_text(encoding='utf-8')
+        self.assertIn('<html', html.lower())
 
 
 if __name__ == '__main__':

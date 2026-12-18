@@ -1,5 +1,6 @@
 """独立导航遥测与历史状态读取。"""
 import json
+import os
 import time
 from datetime import datetime
 from pathlib import Path
@@ -7,6 +8,32 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / 'logs'
 CONFIGS = ROOT / 'configs'
+
+_MAX_LOG_SCAN_DEPTH = 3
+_MAX_LOG_SCAN_ENTRIES = 500
+
+
+def _safe_int(value, default=0):
+    try:
+        return int(value) if value is not None else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(value, default=0.0):
+    try:
+        return float(value) if value is not None else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_optional_float(value):
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 def _read_json(path):
     try:
@@ -62,29 +89,71 @@ def v3_params():
     )
 
 
-def _latest_file_by_mtime(pattern):
-    candidates = list(LOGS.glob(pattern))
-    if not candidates:
+def _latest_file_bounded(
+    dir_prefix,
+    filename,
+    *,
+    logs_dir=None,
+    max_depth=_MAX_LOG_SCAN_DEPTH,
+    max_entries=_MAX_LOG_SCAN_ENTRIES,
+):
+    """在深度与条目上限内安全查找最新日志文件，避免 logs/ 缺失或超大时无界递归遍历。"""
+    base = Path(logs_dir) if logs_dir is not None else LOGS
+    if not base.is_dir():
         return None
+
+    best_path = None
+    best_mtime = -1.0
+    visited = 0
+    stack = []
     try:
-        return max(candidates, key=lambda p: p.stat().st_mtime)
-    except Exception:
-        return candidates[-1]
+        with os.scandir(base) as entries:
+            for entry in entries:
+                visited += 1
+                if visited > max_entries:
+                    break
+                if entry.is_dir(follow_symlinks=False) and entry.name.startswith(dir_prefix):
+                    stack.append((entry.path, 1))
+    except OSError:
+        return None
+
+    while stack and visited <= max_entries:
+        cur_dir, depth = stack.pop()
+        try:
+            with os.scandir(cur_dir) as entries:
+                for entry in entries:
+                    visited += 1
+                    if visited > max_entries:
+                        break
+                    if entry.is_file(follow_symlinks=False) and entry.name == filename:
+                        try:
+                            mtime = entry.stat().st_mtime
+                        except OSError:
+                            mtime = 0.0
+                        if best_path is None or mtime >= best_mtime:
+                            best_mtime = mtime
+                            best_path = Path(entry.path)
+                    elif depth < max_depth and entry.is_dir(follow_symlinks=False):
+                        stack.append((entry.path, depth + 1))
+        except OSError:
+            continue
+
+    return best_path
 
 
 def v3_runtime_status():
     """聚合 V3 导航实时运行态、低频开图统计、camera_motion 退化率与安全熔断状态。"""
     control_dir = LOGS / 'control'
     estop_path = control_dir / 'emergency_stop.json'
-    estop_raw = _read_json(estop_path)
+    estop_raw = _read_json(estop_path) if estop_path.is_file() else None
     estop_active = bool(isinstance(estop_raw, dict) and estop_raw.get('active'))
 
-    latest_snap = _latest_file_by_mtime('route_*/**/fault_snapshot.json') or _latest_file_by_mtime('route_*/*/fault_snapshot.json')
-    latest_batch_path = _latest_file_by_mtime('route_batch/*/batch_summary.json')
+    latest_snap = _latest_file_bounded('route_', 'fault_snapshot.json')
+    latest_batch_path = _latest_file_bounded('route_batch', 'batch_summary.json', max_depth=2)
     latest_batch = _read_json(latest_batch_path) if latest_batch_path else None
 
     state_path = control_dir / 'v3_runtime_state.json'
-    live_raw = _read_json(state_path)
+    live_raw = _read_json(state_path) if state_path.is_file() else None
     source = None
     observed_at = None
     age_seconds = None
@@ -98,7 +167,7 @@ def v3_runtime_status():
             age_seconds = None
         payload = dict(live_raw)
     else:
-        latest_trial_path = _latest_file_by_mtime('route_trial/*/route_trial_summary.json')
+        latest_trial_path = _latest_file_bounded('route_trial', 'route_trial_summary.json', max_depth=2)
         trial_raw = _read_json(latest_trial_path) if latest_trial_path else None
         if isinstance(trial_raw, dict):
             source = _rel_to_root(str(latest_trial_path))
@@ -239,6 +308,11 @@ def autonomous_nav_status(telemetry_path=None):
             exit_reason='',
             dry_run=False,
             window_found=False,
+            assist_mode=False,
+            turn_deg=None,
+            turn_hint='',
+            target_distance=None,
+            seed_stats={},
             safety=dict(is_stopped=False, stop_reason=None),
             observed_at=now_iso,
             age_seconds=None,
@@ -246,26 +320,34 @@ def autonomous_nav_status(telemetry_path=None):
         )
 
     safety = raw.get('safety') if isinstance(raw.get('safety'), dict) else {}
+    seed_stats = raw.get('seed_stats') if isinstance(raw.get('seed_stats'), dict) else {}
+    collected = raw.get('collected_counts') if isinstance(raw.get('collected_counts'), dict) else {}
+    targets = raw.get('target_counts') if isinstance(raw.get('target_counts'), dict) else {}
     return dict(
         available=True,
-        schema_version=raw.get('schema_version', 'nav_runtime_v1'),
-        state=raw.get('state', 'IDLE'),
-        collected_counts=dict(raw.get('collected_counts') or {}),
-        target_counts=dict(raw.get('target_counts') or {}),
+        schema_version=str(raw.get('schema_version') or 'nav_runtime_v1'),
+        state=str(raw.get('state') or 'IDLE'),
+        collected_counts=dict(collected),
+        target_counts=dict(targets),
         active_target_id=raw.get('active_target_id'),
-        pose=raw.get('pose'),
-        confidence_level=raw.get('confidence_level', 'LOST'),
-        replan_count=int(raw.get('replan_count') or 0),
-        map_open_count=int(raw.get('map_open_count') or 0),
-        recovery_count=int(raw.get('recovery_count') or 0),
-        collections_succeeded=int(raw.get('collections_succeeded') or 0),
-        collections_depleted=int(raw.get('collections_depleted') or 0),
-        collections_timeout=int(raw.get('collections_timeout') or 0),
-        discovered_nodes_count=int(raw.get('discovered_nodes_count') or 0),
-        elapsed_sec=float(raw.get('elapsed_sec') or 0.0),
+        pose=raw.get('pose') if isinstance(raw.get('pose'), dict) else None,
+        confidence_level=str(raw.get('confidence_level') or 'LOST'),
+        replan_count=_safe_int(raw.get('replan_count'), 0),
+        map_open_count=_safe_int(raw.get('map_open_count'), 0),
+        recovery_count=_safe_int(raw.get('recovery_count'), 0),
+        collections_succeeded=_safe_int(raw.get('collections_succeeded'), 0),
+        collections_depleted=_safe_int(raw.get('collections_depleted'), 0),
+        collections_timeout=_safe_int(raw.get('collections_timeout'), 0),
+        discovered_nodes_count=_safe_int(raw.get('discovered_nodes_count'), 0),
+        elapsed_sec=_safe_float(raw.get('elapsed_sec'), 0.0),
         exit_reason=str(raw.get('exit_reason') or ''),
         dry_run=bool(raw.get('dry_run', False)),
         window_found=bool(raw.get('window_found', False)),
+        assist_mode=bool(raw.get('assist_mode', False)),
+        turn_deg=_safe_optional_float(raw.get('turn_deg')),
+        turn_hint=str(raw.get('turn_hint') or ''),
+        target_distance=_safe_optional_float(raw.get('target_distance')),
+        seed_stats=dict(seed_stats),
         safety=dict(
             is_stopped=bool(safety.get('is_stopped', False)),
             stop_reason=safety.get('stop_reason'),

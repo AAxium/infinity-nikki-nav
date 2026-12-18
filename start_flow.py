@@ -75,12 +75,15 @@ class Live:
         self.window = capture.locator.locate()
         self.last_frame = 0
 
-    def check(self):
+    def _check_estop(self):
         if self.stop is not None and self.stop.is_set():
             self.guard.trigger_estop('USER_STOP')
         if self.guard.is_stopped or self.guard.poll_once() is True:
             self.executor.keyboard.release_all()
             raise RuntimeError(f'窗口变化、失焦或急停：estop:{self.guard.stop_reason or "stopped"}')
+
+    def check(self):
+        self._check_estop()
         try:
             current = self.capture.locator.locate()
         except WindowNotFoundError:
@@ -94,11 +97,12 @@ class Live:
         ok, reason = self.executor.enforce_guard(same and current.is_foreground)
         if not ok:
             raise RuntimeError(f'窗口变化、失焦或急停：{reason}')
+        return current
 
     def frame(self):
-        self.check()
-        packet = self.capture.capture()
-        self.check()
+        current = self.check()
+        packet = self.capture.capture(window_info=current)
+        self._check_estop()
         if packet.client_rect != self.window.client_rect or not packet.is_foreground:
             raise RuntimeError('截屏窗口不一致')
         check_client(packet.raw_size, payment=self.daily)

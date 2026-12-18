@@ -90,6 +90,18 @@ def format_heartbeat_line(snap: TaskTelemetrySnapshot, now_str: Optional[str] = 
     )
 
 
+def parse_regions_spec(spec: str) -> List[str]:
+    """解析逗号分隔的多区域候选列表（去空、去重并保持顺序）。"""
+    seen: set[str] = set()
+    out: List[str] = []
+    for raw_item in (spec or '').split(','):
+        rid = raw_item.strip()
+        if rid and rid not in seen:
+            seen.add(rid)
+            out.append(rid)
+    return out
+
+
 def parse_goal_spec(spec: str) -> Dict[str, int]:
     """解析形如 'stardust=10,starlight_crystal=5' 的多材料配额字符串。"""
     out: Dict[str, int] = {}
@@ -278,9 +290,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not dry_run and not args.assist_mode and 'starlight_pursuit' in preferred_mats:
         parser.error('请使用 start_flow.py 的 pursuit 标定配置启动星光追寻')
     explicit_region = str(args.region or '').strip()
+    requested_regions = parse_regions_spec(args.regions)
+    allowed_regions = set(requested_regions) if requested_regions else None
     maps_root_path = Path(args.maps_root or 'maps')
     is_sim_resolve = bool(args.dry_run and not (args.learn_video or args.videos or args.video_dir))
-    if explicit_region or args.map_dir or is_sim_resolve:
+    if explicit_region or args.map_dir:
         try:
             map_dir = resolve_region_dir(
                 explicit_region or 'wishfield',
@@ -291,6 +305,37 @@ def main(argv: Optional[List[str]] = None) -> int:
         except (ValueError, OSError) as exc:
             parser.error(str(exc))
         initial_region_id = explicit_region or 'wishfield'
+    elif requested_regions:
+        valid_req_dir: Optional[Path] = None
+        valid_req_rid: str = ''
+        last_exc: Optional[Exception] = None
+        for rid in requested_regions:
+            try:
+                resolved = resolve_region_dir(rid, maps_root_path, simulation=is_sim_resolve)
+                if valid_req_dir is None:
+                    valid_req_dir = resolved
+                    valid_req_rid = rid
+            except (ValueError, OSError) as exc:
+                last_exc = exc
+        if valid_req_dir is None:
+            parser.error(
+                str(last_exc)
+                if last_exc is not None
+                else f'未在 {maps_root_path} 中找到 --regions 指定的任何有效区域: {requested_regions}'
+            )
+        map_dir = valid_req_dir
+        initial_region_id = valid_req_rid
+    elif is_sim_resolve:
+        try:
+            map_dir = resolve_region_dir(
+                'wishfield',
+                maps_root_path,
+                None,
+                simulation=True,
+            )
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
+        initial_region_id = 'wishfield'
     else:
         # 未显式指定 --region / --map-dir 的实机或录像模式：跳过占位 wishfield 预校验，
         # 优先选取 maps_root 下首个有效实机底图目录，由 AutonomousCollectorApp 自动择优最终区域
@@ -322,6 +367,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         learned_world_json=learned_json,
         region_id=initial_region_id,
         auto_select_region=(not explicit_region),
+        allowed_regions=tuple(requested_regions) if requested_regions else None,
         preferred_materials=preferred_mats,
         telemetry_path=telemetry_path,
         control_inbox_path=inbox_path,
@@ -397,8 +443,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         start_ts = 0.0 if dry_run else None
+        start_kwargs = {
+            'target_counts': target_counts,
+            'now_ts': start_ts,
+            'allow_teleport': False,
+        }
+        if allowed_regions is not None:
+            start_kwargs['allowed_regions'] = allowed_regions
         try:
-            app.start_collection(target_counts=target_counts, now_ts=start_ts, allow_teleport=False)
+            app.start_collection(**start_kwargs)
         except ValueError as exc:
             print(f'启动前预检失败：{exc}', file=sys.stderr, flush=True)
             return 2

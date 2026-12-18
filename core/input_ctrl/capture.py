@@ -92,7 +92,7 @@ class CaptureBackend(ABC):
     """画面捕获后端抽象基类（支持后续扩展 WGC 等后端而不影响下游 Vision）。"""
 
     @abstractmethod
-    def capture(self) -> FramePacket:
+    def capture(self, window_info: Optional[WindowInfo] = None) -> FramePacket:
         """抓取一帧有效游戏画面并返回 FramePacket；失败时抛出 CaptureError。"""
 
     def close(self) -> None:
@@ -138,13 +138,16 @@ class Win32BitBltCapture(CaptureBackend):
     def _validate_frame(self, bgr: np.ndarray) -> None:
         if bgr is None or bgr.size == 0 or bgr.ndim != 3 or bgr.shape[2] != 3:
             raise CaptureError('invalid_frame_shape', '抓帧结果维度无效')
-        mean_val = float(bgr.mean())
-        std_val = float(bgr.std())
-        if mean_val < self.black_mean_threshold and std_val < self.black_std_threshold:
-            raise CaptureError(
-                'black_frame',
-                f'检测到全黑无效帧 (mean={mean_val:.3f}, std={std_val:.3f})',
-            )
+        # 使用 4× 步长零拷贝视图检验全黑帧，避免对 1080p 6.2M 元素全量求均值/标准差
+        sample = bgr[::4, ::4] if (bgr.shape[0] >= 16 and bgr.shape[1] >= 16) else bgr
+        mean_val = float(sample.mean())
+        if mean_val < self.black_mean_threshold:
+            std_val = float(sample.std())
+            if std_val < self.black_std_threshold:
+                raise CaptureError(
+                    'black_frame',
+                    f'检测到全黑无效帧 (mean={mean_val:.3f}, std={std_val:.3f})',
+                )
 
     def _grab_client_bgr(self, client_rect: Tuple[int, int, int, int], width: int, height: int) -> np.ndarray:
         """从桌面 DC 按客户区屏幕矩形执行 BitBlt，严格保证全部 GDI 句柄配对释放。"""
@@ -219,13 +222,16 @@ class Win32BitBltCapture(CaptureBackend):
                 except Exception:
                     pass
 
-    def capture(self) -> FramePacket:
-        """定位当前游戏窗口、抓取客户区 BGR 帧、校验有效性并生成 960×540 归一化帧。"""
+    def capture(self, window_info: Optional[WindowInfo] = None) -> FramePacket:
+        """定位当前游戏窗口（或复用已传入的 WindowInfo）、抓取客户区 BGR 帧并生成归一化帧。"""
         t0 = float(self._clock())
-        try:
-            info = self.locator.locate(require_visible=True, allow_minimized=True)
-        except WindowNotFoundError as exc:
-            raise CaptureError('window_not_found', str(exc)) from exc
+        if window_info is not None:
+            info = window_info
+        else:
+            try:
+                info = self.locator.locate(require_visible=True, allow_minimized=True)
+            except WindowNotFoundError as exc:
+                raise CaptureError('window_not_found', str(exc)) from exc
 
         self._validate_window(info)
         raw_bgr = self._grab_client_bgr(info.client_rect, info.width, info.height)

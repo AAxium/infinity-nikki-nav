@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -19,6 +19,20 @@ class FullHDTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        real_imencode = cv2.imencode
+        fast_params = [cv2.IMWRITE_PNG_COMPRESSION, 1]
+        if hasattr(cv2, 'IMWRITE_PNG_FILTER') and hasattr(cv2, 'IMWRITE_PNG_FILTER_NONE'):
+            fast_params.extend([cv2.IMWRITE_PNG_FILTER, cv2.IMWRITE_PNG_FILTER_NONE])
+        self._fast_png_params = fast_params
+
+        def fast_png_imencode(ext, img, params=None):
+            if params is None and ext.lower() == '.png':
+                return real_imencode(ext, img, fast_params)
+            return real_imencode(ext, img, params) if params is not None else real_imencode(ext, img)
+
+        patcher = patch.object(cv2, 'imencode', side_effect=fast_png_imencode)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_original_marker_receipt_and_offset_client(self):
         raw = np.full((1080, 1920, 3), 30, np.uint8)
@@ -53,9 +67,17 @@ class FullHDTest(unittest.TestCase):
                 self.assertTrue(baseline.sent)
                 hd = folder / 'full_hd'
                 hd.mkdir()
+                encoded_cache = {}
                 for frame in (folder / 'frames').glob('*.png'):
-                    raw = cv2.resize(image(frame), (1920, 1080), interpolation=cv2.INTER_NEAREST)
-                    save_capture(hd / frame.name, Mock(raw_bgr=raw), full_hd=True)
+                    sig = frame.read_bytes()
+                    dst = hd / frame.name
+                    cached = encoded_cache.get(sig)
+                    if cached is not None:
+                        dst.write_bytes(cached)
+                    else:
+                        raw = cv2.resize(image(frame), (1920, 1080), interpolation=cv2.INTER_NEAREST)
+                        save_capture(dst, Mock(raw_bgr=raw), full_hd=True)
+                        encoded_cache[sig] = dst.read_bytes()
                 device = Replay(hd)
                 self.assertEqual(run(config, markers, device, Mock()), 'completed')
                 self.assertEqual(device.sent, baseline.sent)
@@ -66,6 +88,6 @@ class FullHDTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '1918×1080'):
             save_capture(path, Mock(raw_bgr=frame), full_hd=True)
         self.assertFalse(path.exists())
-        cv2.imencode('.png', frame)[1].tofile(path)
+        cv2.imencode('.png', frame, self._fast_png_params)[1].tofile(path)
         with self.assertRaisesRegex(ValueError, '1918×1080'):
             image(path)

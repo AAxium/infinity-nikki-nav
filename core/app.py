@@ -120,6 +120,7 @@ class AppRuntimeConfig:
     terrain_json_path: Optional[Path] = None
     region_id: str = 'wishfield'
     auto_select_region: bool = False
+    allowed_regions: Optional[Tuple[str, ...]] = None
     preferred_materials: Tuple[str, ...] = ()
     window_title_keywords: Tuple[str, ...] = ('无限暖暖', '暖暖')
     telemetry_path: Optional[Path] = Path('cache/nav_runtime_telemetry.json')
@@ -520,6 +521,11 @@ class AutonomousCollectorApp:
             valid_live_ids = {r.region_id for r in regions if self._is_valid_live_region(r)}
             if valid_live_ids:
                 eligible_ids = valid_live_ids
+        if self._config.allowed_regions:
+            allowed_set = {str(r).strip() for r in self._config.allowed_regions if str(r).strip()}
+            filtered = eligible_ids & allowed_set
+            if filtered:
+                eligible_ids = filtered
         mats = {m for m in (preferred_materials or ()) if m}
         counts: Dict[str, int] = {}
         for n in all_nodes:
@@ -748,11 +754,12 @@ class AutonomousCollectorApp:
             self._resource_manager
         )
 
-        # 3. P3 双层规划器 & P4 导航协调器
+        # 3. P3 双层规划器 & P4 导航协调器（注入全部已注册区域的多区域 WaypointGraph）
         self._planner = DynamicPlanner(
             region_registry=self._region_registry,
             terrain_maps=self._terrain_maps,
             waypoint_graph=self._waypoint_graphs.get(self._active_region_id),
+            waypoint_graphs=self._waypoint_graphs,
             resource_manager=self._resource_manager,
             db=self._db,
             replan_config=ReplanConfig(off_route_threshold_world=12.0, off_route_cooldown_sec=1.0),
@@ -1015,7 +1022,7 @@ class AutonomousCollectorApp:
                         'inputs_sent': 0,
                     }
                 try:
-                    cap_pkt = self._capturer.capture()
+                    cap_pkt = self._capturer.capture(window_info=win)
                 except CaptureError as exc:
                     return {
                         'schema_version': 'live_probe_v1',
@@ -1460,14 +1467,19 @@ class AutonomousCollectorApp:
                     self._window_found = True
                     if isinstance(self._keyboard, HwndMessageKeyboardDriver):
                         self._keyboard.set_hwnd(find_viewport_hwnd(win.hwnd))
-                    pkt = self._capturer.capture()
-                    try:
-                        check_client(pkt.raw_size)
-                    except ValueError as exc:
-                        return self.trigger_emergency_stop(str(exc), now_ts=ts)
-                    frame = pkt.norm_bgr
-                    if fg is None:
-                        fg = bool(pkt.is_foreground)
+                    effective_fg = bool(win.is_foreground) if fg is None else bool(fg)
+                    if not effective_fg:
+                        # 游戏窗口不在前台时无需执行 1080p BitBlt 与缩放，直接交由任务引擎累计失焦超时并释放按键
+                        frame = np.empty((0, 0, 3), dtype=np.uint8)
+                        fg = False
+                    else:
+                        pkt = self._capturer.capture(window_info=win)
+                        try:
+                            check_client(pkt.raw_size)
+                        except ValueError as exc:
+                            return self.trigger_emergency_stop(str(exc), now_ts=ts)
+                        frame = pkt.norm_bgr
+                        fg = bool(pkt.is_foreground) if fg is None else bool(fg)
                 except (WindowNotFoundError, CaptureError):
                     self._window_found = False
                     self._executor.keyboard.release_all()

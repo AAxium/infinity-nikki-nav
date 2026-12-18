@@ -155,6 +155,12 @@ def blink_stamps(name, width, amount):
 
 def blink(image, name, amount, offset=(0, 0)):
     """在 RGBA 立绘（或偏移子 ROI）上绘制一次眼睑姿态。0 为原画，1 为完全闭眼。"""
-    ox, oy = offset
-    for stamp, left, top in blink_stamps(name, image.width if (ox == 0 and oy == 0) else offset[2], amount) if len(offset) == 3 else blink_stamps(name, image.width, amount):
+    if len(offset) == 3:
+        ox, oy, full_width = offset
+    elif len(offset) == 2:
+        ox, oy = offset
+        full_width = image.width
+    else:
+        raise ValueError(f'offset 必须为 2 元组或 3 元组: {offset!r}')
+    for stamp, left, top in blink_stamps(name, full_width, amount):
         image.alpha_composite(stamp, (left - ox, top - oy))

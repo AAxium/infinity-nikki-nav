@@ -194,3 +194,22 @@
   - **轨道 A（离线教程视频大地图帧提取）**：`tools/extract_map_from_video.py` 通过 `tests/images/map.png`（`True`）与 `tests/images/world.png`（`False`）真图门禁校验；实扫 `videos/` 下两集录像（`_上.mp4` `631` 抽样帧 + `_下.mp4` `610` 抽样帧，共 `1241` 帧，并以左下角金色缩放滑条与左上角「地图」标题双重独立复核）确认均为 **`0` 帧大地图界面**（UP 主剪辑版视频已剪除开图/切换传送点过程），未伪造任何底图。
   - **轨道 B（实机受控大地图自动抓图）**：`tools/capture_region_map.py` 绑定 `GameWindowLocator` + `Win32BitBltCapture` + `SafeInputExecutor` + `SafetyGuard(F12/End)`，全 Mock 单测验证无窗口、失焦、非大地图界面、F12 急停均 `0` 物理键鼠事件安全退出，2×2 蛇形抓图零粘滞；当前本机检测 `GameWindowLocator.locate()` 返回未运行游戏窗口（`found=false`）。
   - **下集录像 `contact_pickups_confirmed=0` 根因定量定位**：对 `videos/星光的追寻全地图收集跟跑教程_下.mp4` 按 `2 FPS`（`1219` 帧）跳过位姿门控单独运行 `CollectibleDetector` + `ContactPickupTracker`，实测检出 **`572` 帧含 `starlight_pursuit` 光球**、触发 **`184` 次裸触碰吸收事件**。证实 `P6-03` 中下集记录为 `0` 并非视觉检测或触碰算法失效，而是因为底图不匹配导致 `localized_frames == 0`（`anchor_pose is None`）被安全门控拦截。
+
+## 9. 独立版与 Batch 1–4（8 P0 + 12 P1 + 4 P2）专项加固验证汇总（2026-12）
+
+> 诚实性声明：以下均为**离线单测与全 Mock 仿真验证**结果；真实 Windows《无限暖暖》游戏客户端在线跑图与键鼠注入验收仍为 **`未验证（当前无运行中的游戏窗口）`**。
+
+- **Batch 1 — 8 项 P0 阻断修复（`17976bb`）**：
+  - 新增 `tests/test_p0_vision_map_fixes.py` 等 P0 回归用例，验证统一 manifest 原点/比例与 Unicode 读图、ROAD 审计 schema、`CRITICAL_LOST` 恢复隔离与同帧重同步去重、`CollectibleDetector` 材料过滤与 `v_score` 归一化、导航安全门控与 GUI 预检；全量离线回归 **`409/409` 通过**，AST 零禁用依赖。
+- **Batch 2 — 8 项 P1 核心/视觉/安全/存储优化（`72c9db6`）**：
+  - 覆盖视觉流式读帧与重同步优化、实机单调时钟/急停/多输入后端一致性、SQLite WAL 并发锁与空间边界查询回归单测，全部通过且 AST 零违规。
+- **Batch 3 — 4 项 P1 桌面/标定/手册/日常优化（`0bf5c11`）**：
+  - 覆盖桌面 Tk 潮汐性能/无活锁、标定中心（`tools/mark_flow.py`）UX 与模板冲突预览、星光追寻手册与朝夕心愿草稿回归单测；全量离线回归 **`467/467` 通过（`83.971s`，0 失败、0 挂起、AST 零禁用依赖）**。
+- **Batch 4 — 4 项 P2 性能/契约/测试与仓库卫生（P2-1 ~ P2-4）**：
+  - **P2-1（窗口缓存与契约）**：验证 `GameWindowLocator` 缓存快速路径、单次 `locate()` 抓帧、快速黑帧检测、`--regions` 接线、多区域 `WaypointGraph` 及 `core.contracts.TaskState is core.task.state_machine.TaskState`。
+  - **P2-2（桌面取消/轮询与控制台并发安全）**：新增 `tests/test_p2_gui_stop_and_control.py`（6 项单测全绿），验证取消按钮即时反馈、队列状态合并、`<Destroy>` 定时器注销、多线程并发 `console/control.py` 原子写入与重试清理、有界 `console/data.py` 扫描与完整 `nav_runtime_v1` 字段解析、`eyelids.blink` 偏移校验。
+  - **P2-3 / P2-4（测试提速、僵尸清理与仓库卫生）**：
+    - `tests/test_routes.py` 清理 7 项空转僵尸用例与 2 项永久跳过，保留底图/传送塔校验并补充 `_manifest.json`、`pursuit.json`、`starlight_pursuit.html` 有效资产校验（**7/7 通过，0 跳过**）；
+    - `tests/test_dataset_tools.py` `test_single_file_bypasses_dir_filter` 指向已追踪 `tests/images/world.png`（**58/58 通过，0 跳过**）；
+    - `tests/test_full_hd.py` 临时 PNG 写入启用 `[cv2.IMWRITE_PNG_COMPRESSION, 1]` 无损加速与同帧编码复用，运行耗时由 `2.595s` 降至 **`1.435s`**（**3/3 通过，像素断言 100% 严格一致**）；
+    - 移除孤立 `pytest.ini`，删除未追踪 `source.zip` 与 `gui-error.log`，更新 `.gitignore` 与 `.python-version`（`3.12`），`git status -s` 零本地数据/地图噪声。

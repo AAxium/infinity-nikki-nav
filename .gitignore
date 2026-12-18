@@ -65,3 +65,14 @@ maps/raw/
 
 /cache/
 /data/*.db*
+
+# ===== 本地学习产出、区域底图与临时打包/日志产物 =====
+/data/learned_world.json
+/maps/abandoned_district/
+/maps/breezy_meadow/
+/maps/firework_isles/
+/maps/miraland/
+/maps/stoneville/
+/maps/wishing_woods/
+source.zip
+gui-error.log

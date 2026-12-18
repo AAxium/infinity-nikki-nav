@@ -23,10 +23,10 @@
 - **地图与寻路雏形**：`map_frame.py`（HSV 水面/UI 掩膜与参考帧标定）、`tasks/dust_path.py`（A* 网格雏形）。
 - **桌面与控制台**：`start_gui.py`（Tk）和 `console/`（本地遥测、指令信箱）。旧计划任务和 Web 控制台已归档。
 - **离线评测体系**：`tools/eval.py`、`tools/annotate.py`、`tools/replay.py`、`dataset/splits.json`。
-- **历史回放夹具**：`routes/P1–P8.json`（仅保留作测试基准与种子点，不再作为核心导航主链路）。
+- **参考与路线资产**：原历史固定路线 `routes/P1–P8.json` 已于 `P6-01` 彻底移除；当前保留 `routes/_map-frame.png` / `_stations.json` / `_manifest.json`、`routes/pursuit.json` / `starlight_pursuit.html` 及 `maps/{star_sea,wishfield}/` 作为参考底图与追寻手册资产。
 
 ## 4. 开源参考合规红线（P0-02 调研确认）
 - `nikkigallery/Whimbox`（**GPL-3.0**）、`babalae/better-genshin-impact`（**GPL-3.0**）：强传染协议，**仅借鉴架构思想，严禁复制代码**。
 - `Baisuyy/BGI-quest-scripts`（**无 LICENSE**）：默认全权利保留，**严禁复制任何脚本或 JSON 数据**。
 - `wazgf1f/osprey`（**MIT**）：借鉴其极简 Win32 截屏/输入/`core/safety` 解耦模式，仍保持本项目 `core/` 自主实现。
-- 详细档案见 [docs/p0/](file:///C:/Users/Axium/.gemini/antigravity/scratch/infinity-nikki/docs/p0/)。
+- 详细档案见 [docs/p0/](./docs/p0/)。

@@ -360,6 +360,9 @@ def run_session(
         if not dry and sys.platform != 'win32':
             raise RuntimeError('实机模式需要 Windows')
         if dry:
+            if stop.is_set():
+                messages.put(f'【{mode}】已取消\nUSER_STOP')
+                return
             config = AppRuntimeConfig(
                 dry_run=True,
                 db_path=Path(':memory:'),
@@ -372,6 +375,9 @@ def run_session(
                 control_inbox_path=None,
             )
         else:
+            if stop.is_set():
+                messages.put(f'【{mode}】已取消\nUSER_STOP')
+                return
             live_db = Path(db_path)
             live_learned = Path(learned_world_json) if learned_world_json is not None else None
             live_maps = Path(maps_root)
@@ -386,6 +392,9 @@ def run_session(
             )
             if not preflight.ok:
                 messages.put(preflight.message)
+                return
+            if stop.is_set():
+                messages.put(f'【{mode}】已取消\nUSER_STOP')
                 return
             messages.put(preflight.message)
             assert preflight.region_id is not None and preflight.map_dir is not None
@@ -405,6 +414,9 @@ def run_session(
                 control_inbox_path=None,
             )
         with AutonomousCollectorApp(config) as app:
+            if stop.is_set():
+                messages.put(f'【{mode}】已停止\nUSER_STOP')
+                return
             if not app.has_game_window():
                 raise RuntimeError('未找到游戏窗口，请登录并保持游戏在前台')
             snap = app.start_collection(targets)
@@ -597,20 +609,49 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
     messages = SimpleQueue()
     stop = Event()
     closing = False
+    poll_job = None
+
+    def cancel_poll(*_):
+        nonlocal poll_job
+        if poll_job is not None:
+            try:
+                root.after_cancel(poll_job)
+            except tk.TclError:
+                pass
+            poll_job = None
 
     def poll():
+        nonlocal poll_job
+        poll_job = None
+        if not root.winfo_exists():
+            return
+        latest = None
+        finished = False
         try:
             while True:
                 message = messages.get_nowait()
                 if message is None:
-                    if closing:
-                        root.destroy()
-                    else:
-                        panel.set_running(False)
-                    return
-                status.set(message)
+                    finished = True
+                    break
+                latest = message
         except Empty:
-            root.after(100, poll)
+            pass
+        if latest is not None:
+            status.set(latest)
+        if finished:
+            if closing:
+                root.destroy()
+            else:
+                panel.set_running(False)
+            return
+        poll_job = root.after(100, poll)
+
+    def request_cancel():
+        if not panel.running:
+            return
+        stop.set()
+        panel.cancel.configure(state='disabled')
+        status.set('正在停止并释放按键…')
 
     def launch():
         if panel.running or (not panel.settings and panel.mode.get() != 2):
@@ -649,6 +690,7 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
             args=(goal, mode, panel.trace.get(), stop, messages),
             kwargs=thread_kwargs,
         ).start()
+        cancel_poll()
         poll()
 
     def prepare(execute_route=False):
@@ -661,15 +703,16 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
         panel.set_running(True)
         status.set('请在 5 秒内切回游戏并显示追寻卡。F12 或 End 急停。')
         Thread(target=prepare_outfit, args=(profile, stop, messages, execute_route)).start()
+        cancel_poll()
         poll()
 
     def close():
         nonlocal closing
         if panel.running:
             closing = True
-            stop.set()
-            status.set('正在停止并释放按键…')
+            request_cancel()
         else:
+            cancel_poll()
             root.destroy()
 
     guide_file = Path(__file__).resolve().parent / 'routes' / 'starlight_pursuit.html'
@@ -678,8 +721,9 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
         button.configure(command=lambda route=key: webbrowser.open(f'{guide_file.as_uri()}#{route}'))
     panel.prepare.configure(command=prepare)
     panel.pursue.configure(command=lambda: prepare(True))
-    panel.cancel.configure(command=stop.set)
+    panel.cancel.configure(command=request_cancel)
     panel.start.configure(command=launch)
+    root.bind('<Destroy>', lambda event: cancel_poll() if event.widget is root else None, add='+')
     root.protocol('WM_DELETE_WINDOW', close)
     root.mainloop()
 

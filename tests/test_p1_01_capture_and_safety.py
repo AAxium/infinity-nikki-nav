@@ -96,7 +96,7 @@ class CorePurityAstTest(unittest.TestCase):
         cmd = ControlCommand(move_vec=(0.0, 1.0), yaw_delta_deg=2.5, max_duration_s=0.2)
         rmap = RegionMap(region_id='star_sea', name='星海', image_path='data/maps/star_sea.png', width=960, height=495)
         self.assertEqual(ConfidenceLevel.HIGH, pose.confidence_level)
-        self.assertEqual(TaskState.MOVING.value, 'MOVING')
+        self.assertEqual(TaskState.NAVIGATING.value, 'NAVIGATING')
         self.assertEqual('n1', node.node_id)
         self.assertEqual('n1', cand.node_id)
         self.assertEqual('p1', path.plan_id)

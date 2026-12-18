@@ -377,9 +377,8 @@ class RejectedDirTest(unittest.TestCase):
     def test_single_file_bypasses_dir_filter(self):
         sys.path.insert(0, str(ROOT / 'tools'))
         import annotate
-        target = ROOT / 'dataset' / 'frames' / 'seed_2026-12-05' / 'world.png'
-        if not target.is_file():
-            self.skipTest('缺少 seed world.png')
+        target = ROOT / 'tests' / 'images' / 'world.png'
+        self.assertTrue(target.is_file(), '缺少追踪测试图 tests/images/world.png')
         got = annotate.collect_frames(single=str(target))
         self.assertEqual([target], got)
 
