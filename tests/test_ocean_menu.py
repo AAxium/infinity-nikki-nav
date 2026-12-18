@@ -112,7 +112,7 @@ class OceanMenuTest(unittest.TestCase):
 
     def test_no_motion_and_focus_after_switch(self):
         nav, daily = self.nav, self.daily
-        nav.goal.focus_force()
+        nav.goal.focus_set()
         self.root.update()
         nav.toggle()
         self.assertFalse(nav.animated)
@@ -121,10 +121,12 @@ class OceanMenuTest(unittest.TestCase):
         nav.choose(1)
         self.assertEqual(nav.mode.get(), 1)
         self.assertIsNone(nav.motion)
-        nav.goal.focus_force()
+        nav.goal.focus_set()
         nav.switch(1)
         self.root.update()
-        self.assertIs(self.root.focus_get(), daily)
+        # Windows may keep another application in the foreground. Check the
+        # focus remembered for this toplevel, even while it is inactive.
+        self.assertIs(self.root.focus_lastfor(), daily)
         self.assertFalse(daily.animated)
         self.assertIsNone(daily.water.job)
         self.assertIsNone(daily.transition)
