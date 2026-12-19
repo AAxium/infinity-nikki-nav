@@ -86,8 +86,74 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(render(html, KNOWLEDGE), html)
         self.assertEqual(len(KNOWLEDGE['routes']), 17)
         for route in KNOWLEDGE['routes'].values():
-            self.assertGreaterEqual(len(route['segments']), 2)
+            segments = route['segments']
+            self.assertGreaterEqual(len(segments), 3)
+            seconds = [s['second'] for s in segments]
+            self.assertEqual(seconds, sorted(set(seconds)))
+            for s in segments:
+                self.assertTrue(s['landmark'].strip() and s['note'].strip())
+                self.assertRegex(s.get('url', route['url']), r'^https://www\.bilibili\.com/video/BV\w+/\?p=\d+$')
             self.assertTrue(all(0 <= s['second'] < route['duration'] for s in route['segments']))
+
+    def test_pursuit_video_coverage(self):
+        for part, (name, route) in enumerate(KNOWLEDGE['routes'].items(), 1):
+            with self.subTest(name=name):
+                replay = route['replay']
+                self.assertEqual(replay['url'], f'https://www.bilibili.com/video/BV1mBDYBAELq/?p={part}')
+                count, previous = 0, replay['start']
+                for group in replay['groups']:
+                    self.assertEqual(group['first'], count + 1)
+                    self.assertLessEqual(group['first'], group['last'])
+                    self.assertTrue(previous <= group['near'] <= group['observed'] < route['duration'])
+                    self.assertTrue(group['scene'].strip())
+                    count, previous = group['last'], group['observed']
+                self.assertEqual(count, 38 if name == '乐佳朵街区' else 40)
+                self.assertTrue(replay['tracks'])
+                end = -1
+                for track in replay['tracks']:
+                    self.assertEqual(len(track) % 2, 1)
+                    self.assertEqual(track[1:3], [0, 0])
+                    self.assertGreater(track[0], end)
+                    end = track[0] + len(track) // 2 - 1
+                    self.assertLessEqual(end, previous * replay['hz'])
+
+    def test_comparison_uses_separate_timeline(self):
+        for part, area in enumerate(('纪念山地', '花焰群岛遗迹区', '花田民居'), 1):
+            replay = KNOWLEDGE['routes'][area]['replay']
+            alt = replay['comparison']
+            self.assertEqual(alt['url'], f'https://www.bilibili.com/video/BV1EA4kzvE3A/?p={part}')
+            self.assertEqual([p['count'] for p in alt['checkpoints']],
+                             [0] + [g['last'] for g in replay['groups']])
+            times = [p['video_s'] for p in alt['checkpoints']]
+            self.assertEqual(times, sorted(set(times)))
+            self.assertGreater(times[0], 0)
+
+    def test_counter_frames_stay_inside_reviewed_intervals(self):
+        for name, route in KNOWLEDGE['routes'].items():
+            with self.subTest(name=name):
+                replay = route['replay']
+                fps = replay['fps']
+                self.assertEqual(fps, 30)
+                samples = replay['counter_frames']
+                self.assertTrue(samples)
+                bounds = {}
+                start = round(replay['start'] * fps)
+                for group in replay['groups']:
+                    end = round(group['observed'] * fps)
+                    for count in range(group['first'], group['last']):
+                        bounds[count] = (start, end)
+                    start = end
+                last_count = last_frame = 0
+                for sample in samples:
+                    count, frame = sample['count'], sample['frame']
+                    self.assertIs(type(frame), int)
+                    self.assertGreater(count, last_count)
+                    self.assertGreater(frame, last_frame)
+                    low, high = bounds[count]
+                    self.assertTrue(low < frame < high)
+                    if name == '布灵村':
+                        self.assertFalse(134.6 <= frame / fps < 145.2)
+                    last_count, last_frame = count, frame
 
     def test_directed_jump(self):
         self.assertEqual(self.graph.path('ground'), (('ground', 0),))
@@ -105,6 +171,40 @@ class Acceptance(unittest.TestCase):
             spec['edges'][0]['kind'] = kind
             with self.assertRaises(ValueError):
                 RouteGraph(spec, self.markers, {})
+
+    def test_counted_graph_avoids_shortcut_and_checks_arrival(self):
+        spec = graph_spec()
+        spec['start'] = 'ground'
+        spec['nodes']['ledge']['checkpoint'] = 4
+        spec['nodes']['roof']['checkpoint'] = 8
+        graph = RouteGraph(spec, self.markers, {})
+        frames = list(self.device.frames)
+        self.device.frames = iter([frames[0]] * 4 + [frames[2]] * 6 + [frames[14]] * 4)
+        counts = []
+        graph.travel(self.markers, self.device, Mock(), _stable, verify=counts.append)
+        self.assertEqual(counts, [4, 8])
+        self.assertEqual([x['action'] for x in self.device.sent], ['move'])
+
+    def test_counted_graph_missed_pickup_is_not_a_navigation_timeout(self):
+        spec = graph_spec()
+        spec['start'] = 'ground'
+        spec['nodes']['ledge']['checkpoint'] = 4
+        graph = RouteGraph(spec, self.markers, {})
+        frames = list(self.device.frames)
+        self.device.frames = iter([frames[0]] * 4 + [frames[2]] * 4)
+        verify = Mock(side_effect=TimeoutError('漏拾'))
+        with self.assertRaisesRegex(TimeoutError, '漏拾'):
+            graph.travel(self.markers, self.device, Mock(), _stable, verify=verify)
+        verify.assert_called_once_with(4)
+        self.assertEqual(len(self.device.sent), 1)
+
+    def test_unreachable_required_checkpoint_rejected_before_navigation(self):
+        spec = graph_spec()
+        spec['start'] = 'ground'
+        spec['nodes']['ledge']['checkpoint'] = 4
+        del spec['edges'][1]
+        with self.assertRaisesRegex(ValueError, '没有可达'):
+            RouteGraph(spec, self.markers, {})
 
     def test_stuck_relocate_and_detour(self):
         frames = list(self.device.frames)

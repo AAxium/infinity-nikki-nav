@@ -135,6 +135,16 @@ class KeyboardAndMouseDriverTest(unittest.TestCase):
         self.assertEqual(kb.pressed_keys, set())
         self.assertEqual(len(rec.events), 3)
 
+    def test_failed_absolute_move_prevents_click(self) -> None:
+        calls = []
+        mouse = Win32MouseDriver(
+            send_input_fn=lambda *args: calls.append(args) or 0,
+            virtual_screen_fn=lambda: (0, 0, 1920, 1080),
+        )
+        with self.assertRaisesRegex(RuntimeError, "SendInput"):
+            mouse.click_at_norm(226, 259, (0, 0, 1920, 1080))
+        self.assertEqual(len(calls), 1)
+
     def test_mouse_yaw_clamping_and_norm_click_mapping(self) -> None:
         rec = _MockSendInputRecorder()
         mouse = Win32MouseDriver(

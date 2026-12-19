@@ -123,7 +123,7 @@ class Win32MouseDriver:
         abs_y = int(round(((int(screen_y) - vy) * 65535.0) / max(1, vh - 1)))
         abs_x = max(0, min(65535, abs_x))
         abs_y = max(0, min(65535, abs_y))
-        self._dispatch(
+        sent = self._dispatch(
             MOUSEINPUT(
                 dx=abs_x,
                 dy=abs_y,
@@ -133,6 +133,8 @@ class Win32MouseDriver:
                 dwExtraInfo=0,
             )
         )
+        if sent != 1:
+            raise RuntimeError("SendInput failed to move cursor; check game and Python integrity levels")
         return abs_x, abs_y
 
     def mouse_down(self, button: str = 'left') -> int:

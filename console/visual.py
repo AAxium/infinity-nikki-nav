@@ -391,7 +391,7 @@ class Navigation(OceanPage):
         self.plan = ttk.Button(self, text='进入心愿规划', style='Action.TButton', command=lambda: self.switch(1), cursor='hand2')
         self.guide = ttk.Button(self, text='跟跑手册', style='TButton', cursor='hand2')
         self.pursue = ttk.Button(self, text='执行标定路线', style='Route.Action.TButton', cursor='hand2')
-        self.prepare = ttk.Button(self, text='识别路线并预选套装', style='Route.Action.TButton', cursor='hand2')
+        self.prepare = ttk.Button(self, text='识别路线并预选能力', style='Route.Action.TButton', cursor='hand2')
         self.routes = {key: ttk.Button(self, text=name, style='Guide.TButton', cursor='hand2')
                        for key, name, _ in self.paths}
         self.bind('<Up>', lambda _: self.choose((self.mode.get() - 1) % len(self.modes)))

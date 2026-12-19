@@ -197,13 +197,16 @@ def record(directory, capture, guard, seconds):
     directory.mkdir(parents=True, exist_ok=False)
     start = time.monotonic()
     count = 0
+    timestamps = []
     while not guard.is_stopped and time.monotonic() - start < seconds:
         tick = time.monotonic()
         frame = capture.capture().norm_bgr
         with (directory / f'{count:05d}.png').open('xb') as out:
             out.write(cv2.imencode('.png', frame)[1].tobytes())
+        timestamps.append(tick - start)
         count += 1
         guard.estop_event.wait(max(0, 0.05 - (time.monotonic() - tick)))
+    (directory / 'timestamps.json').write_text(json.dumps(timestamps), encoding='utf8')
     return count
 
 
