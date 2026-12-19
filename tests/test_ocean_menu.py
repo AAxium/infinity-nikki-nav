@@ -61,6 +61,27 @@ class OceanMenuTest(unittest.TestCase):
                 pass
         self.root.update_idletasks()
 
+    def test_pursuit_recording_and_run_buttons(self):
+        nav = self.nav
+        nav.toggle()
+        nav.choose(1)
+        for geometry in ['920x590', '1160x720']:
+            self.root.geometry(geometry)
+            self.root.update()
+            buttons = [nav.record_route, nav.sections, nav.guide]
+            boxes = [nav.bbox(f'control-{id(widget)}') for widget in buttons]
+            self.assertTrue(all(boxes))
+            self.assertLess(boxes[0][2], boxes[1][0])
+            self.assertLess(boxes[1][2], boxes[2][0])
+            self.assertLessEqual(boxes[0][3], nav.winfo_height())
+        nav.set_running(True)
+        self.root.update()
+        self.assertTrue(nav.cancel.instate(['!disabled']))
+        self.assertTrue(all(b.instate(['disabled']) for b in buttons))
+        nav.set_running(False)
+        self.root.update()
+        self.assertTrue(all(b.instate(['!disabled']) for b in buttons))
+
     def test_glass_cache_and_motion(self):
         nav = self.nav
         image = nav.glass_image

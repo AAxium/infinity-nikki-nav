@@ -1,6 +1,7 @@
 """追寻卡识别与四页能力轮盘预选。预选与执行共用识别及验收。"""
 
 import json
+import math
 from pathlib import Path
 
 from tasks.route_graph import RouteGraph
@@ -10,6 +11,15 @@ KNOWLEDGE = json.loads(
     (Path(__file__).resolve().parents[1] / 'routes/pursuit.json').read_text(encoding='utf8')
 )
 ROUTES = {name: tuple(data['abilities']) for name, data in KNOWLEDGE['routes'].items()}
+
+
+def read_timing(directory, frame_count):
+    stamps = json.loads((directory / 'timestamps.json').read_text(encoding='utf-8-sig'))
+    if (not isinstance(stamps, list) or not stamps or len(stamps) != frame_count
+            or any(type(s) not in (float, int) or not math.isfinite(s) or s < 0 for s in stamps)
+            or any(a >= b for a, b in zip(stamps, stamps[1:]))):
+        raise ValueError('PNG 帧与单调递增的时间戳不匹配')
+    return stamps
 
 
 def _templates(spec, ability):
@@ -229,9 +239,20 @@ def _compile_route(config, markers, card, switch, *, prepare_only=False, require
     return abilities, enter, required, steps, graph, checks, counts
 
 
+def _section_route(config, markers, card):
+    from tasks.pursuit_sections import SectionRoute
+    if card not in ROUTES or card != config['pursuit']['area']:
+        raise ValueError('分段配置的分区不符')
+    return SectionRoute(config, markers, KNOWLEDGE['routes'][card])
+
+
 def preflight(config, markers, card):
     """Compile without a device. No frame capture or input is possible here."""
     spec = config['pursuit']
+    if 'sections' in spec:
+        route = _section_route(config, markers, card)
+        return dict(area=card, capacities=route.capacities, missing_counts=route.missing,
+                    navigation=route.guide is not None, steps=sum(len(s or []) for r in route.routes for s in r))
     cards = spec['cards']
     if card not in cards.values() or any(name not in markers.regions for name in cards):
         raise ValueError(f'{card} 追寻卡标记不完整')
@@ -267,6 +288,12 @@ def _run_counted_steps(steps, verify, markers, device, log):
 def pursue(config, markers, device, log=print, *, prepare_only=False, require_run=False):
     spec = config['pursuit']
     try:
+        if 'sections' in spec:
+            if prepare_only:
+                raise ValueError('分段补跑请先手动进入挑战并准备能力')
+            card = spec['area']
+            _section_route(config, markers, card).run(device, log, _stable)
+            return card, ROUTES[card]
         card, _ = _stable(device, lambda f: markers.read(f, spec['cards'], pending=True), '追寻路线')
 
         def switch(ability, waypoint):

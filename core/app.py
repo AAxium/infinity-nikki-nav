@@ -145,6 +145,39 @@ class AppRuntimeConfig:
     require_pickup_receipt: bool = True
 
 
+def build_region_vision(active_reg, config: AppRuntimeConfig, *, simulation=False) -> VisionPipeline:
+    """共享单区域视觉管线，构造时不连接游戏、不打开采集库或输入设备。"""
+    if not active_reg.base_map_path:
+        raise ValueError(f'区域 {active_reg.region_id} 无可用底图')
+    base = Path(active_reg.base_map_path).parent
+    resolve_region_dir(active_reg.region_id, Path(config.maps_root or base.parent), base, simulation=simulation)
+    map_img = None
+    if active_reg.base_map_path and Path(active_reg.base_map_path).is_file():
+        map_img = cv2.imdecode(np.fromfile(active_reg.base_map_path, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if map_img is None:
+        raise ValueError(f'区域 {active_reg.region_id} 底图读取失败')
+
+    is_panoramic = max(map_img.shape[:2]) <= 1280
+    use_adaptive = bool(config.adaptive_multiscale_vision) or is_panoramic
+    if use_adaptive:
+        mm_cfg = MinimapConfig(center_norm=(90.1, 82.0), radius_px=51, auto_detect_circle=True)
+        loc_cfg = LocatorConfig(
+            multiscale_enabled=True,
+            multiscale_factors=tuple(config.multiscale_factors),
+            min_multiscale_tpl_px=int(config.min_multiscale_tpl_px),
+        )
+    else:
+        mm_cfg = MinimapConfig()
+        loc_cfg = LocatorConfig()
+
+    return VisionPipeline(
+        region_map=map_img,
+        transform=MapCoordinateTransform.from_region(active_reg),
+        minimap_config=mm_cfg,
+        locator_config=loc_cfg,
+    )
+
+
 class _DryRunInputBus:
     """dry-run 虚拟 SendInput 总线：记录虚拟键鼠事件，绝不触碰真实系统输入。"""
 
@@ -948,35 +981,7 @@ class AutonomousCollectorApp:
         """为指定区域构建与视频学习器参数对齐的 VisionPipeline（全景图/自适应模式自动启用低倍率多尺度）。"""
         assert self._region_registry is not None
         active_reg = self._region_registry.get_region(region_id)
-        if not active_reg.base_map_path:
-            raise ValueError(f'区域 {region_id} 无可用底图')
-        base = Path(active_reg.base_map_path).parent
-        resolve_region_dir(region_id, Path(self._config.maps_root or base.parent), base, simulation=simulation)
-        map_img = None
-        if active_reg.base_map_path and Path(active_reg.base_map_path).is_file():
-            map_img = cv2.imdecode(np.fromfile(active_reg.base_map_path, dtype=np.uint8), cv2.IMREAD_COLOR)
-        if map_img is None:
-            raise ValueError(f'区域 {region_id} 底图读取失败')
-
-        is_panoramic = max(map_img.shape[:2]) <= 1280
-        use_adaptive = bool(self._config.adaptive_multiscale_vision) or is_panoramic
-        if use_adaptive:
-            mm_cfg = MinimapConfig(center_norm=(90.1, 82.0), radius_px=51, auto_detect_circle=True)
-            loc_cfg = LocatorConfig(
-                multiscale_enabled=True,
-                multiscale_factors=tuple(self._config.multiscale_factors),
-                min_multiscale_tpl_px=int(self._config.min_multiscale_tpl_px),
-            )
-        else:
-            mm_cfg = MinimapConfig()
-            loc_cfg = LocatorConfig()
-
-        return VisionPipeline(
-            region_map=map_img,
-            transform=MapCoordinateTransform.from_region(active_reg),
-            minimap_config=mm_cfg,
-            locator_config=loc_cfg,
-        )
+        return build_region_vision(active_reg, self._config, simulation=simulation)
 
     def probe_live_localization(
         self,

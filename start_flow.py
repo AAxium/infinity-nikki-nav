@@ -23,7 +23,7 @@ from core.reference_frame import FULL_HD, check_client, load_source
 from core.safety import SafetyGuard
 from core.input_ctrl.permissions import require_input_access
 from tasks.daily_plan import describe_plan, plan_daily
-from tasks.pursuit import pursue
+from tasks.pursuit import pursue, read_timing
 from tasks.visual_flow import (
     DIRECTIONS,
     compile_steps,
@@ -41,8 +41,17 @@ class Replay:
 
     def __init__(self, directory):
         self.frames = iter(sorted(directory.glob('*.png')))
+        self.directory = directory
+        self.timestamps = None
         self.tick = 0
         self.sent = []
+
+    def load_timing(self):
+        path = self.directory / 'timestamps.json'
+        if not path.exists():
+            return
+        stamps = read_timing(self.directory, len(list(self.directory.glob('*.png'))))
+        self.timestamps = [t-stamps[0] for t in stamps]
 
     def frame(self):
         path = next(self.frames, None)
@@ -52,6 +61,8 @@ class Replay:
         return load_source(path) if self.daily else image(path)
 
     def now(self):
+        if self.timestamps is not None:
+            return self.timestamps[self.tick-1] if self.tick else 0
         return self.tick / 20
 
     def send(self, step):
@@ -182,6 +193,8 @@ def run(config, markers, device, log=print, *, prepare_only=False):
     if isinstance(device, (Live, Replay)):
         device.daily = 'daily' in config
     if 'pursuit' in config:
+        if isinstance(device, Replay) and 'sections' in config['pursuit']:
+            device.load_timing()
         pursue(config, markers, device, log, prepare_only=prepare_only, require_run=not prepare_only)
         if prepare_only:
             log('已完成预选检查，未执行路线')
@@ -261,7 +274,7 @@ def main(argv=None):
     mode.add_argument('--capture', type=Path, help='仅保存一张前台游戏截图')
     mode.add_argument('--check-input', action='store_true', help='只读检查游戏窗口及输入权限，不发送输入')
     parser.add_argument('--1080p', dest='full_hd', action='store_true', help='仅配合 --capture 保存 1920×1080 客户区原图')
-    mode.add_argument('--scan', type=Path, help='从截图识别六项心愿，输出可导入的 JSON')
+    mode.add_argument('--scan', type=Path, help='从截图识别六项心愿或追寻分段，输出 JSON')
     parser.add_argument('--report', type=Path, help='回放结果与模拟输入 JSON，写入新文件')
     mode.add_argument('--replay', type=Path, help='仅回放按文件名排序的 PNG')
     mode.add_argument('--live', action='store_true', help='执行已校准的追寻路线，会输入键鼠')
@@ -297,7 +310,11 @@ def main(argv=None):
                 parser.error('缺少配置文件')
             config, markers = load_profile(args.profile)
             if args.scan:
-                data = read_daily(config['daily'], markers, load_source(args.scan))
+                if 'sections' in config.get('pursuit', {}):
+                    from tasks.pursuit_sections import SectionReader
+                    data = SectionReader(config['pursuit'], markers, scan_only=True).scan(image(args.scan))
+                else:
+                    data = read_daily(config['daily'], markers, load_source(args.scan))
                 print(json.dumps(data, ensure_ascii=False, indent=2))
                 return 0
             if args.replay:
@@ -331,7 +348,7 @@ def main(argv=None):
                 else:
                     run(config, markers, device, prepare_only=args.prepare_only)
                 return 0
-            if config.get('simulation') or args.live_daily != ('daily' in config):
+            if config.get('draft') or config.get('simulation') or args.live_daily != ('daily' in config):
                 raise ValueError('模拟配置或实机模式与配置不符')
         if sys.platform != 'win32':
             raise RuntimeError('前台截图和实机操作仅支持 Windows')

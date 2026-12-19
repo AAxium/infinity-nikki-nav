@@ -455,7 +455,8 @@ def run_session(
 
 
 def run_pursuit_session(profile, stop, messages, mode):
-    label = {'prepare': '预选', 'route': '路线', 'trial': '试跑'}[mode]
+    label = {'prepare': '预选', 'route': '路线', 'trial': '试跑',
+             'record': '录制', 'sections': '分段补跑'}[mode]
     try:
         from core.input_ctrl import GameWindowLocator, Win32BitBltCapture
         from core.safety import SafetyGuard
@@ -466,20 +467,29 @@ def run_pursuit_session(profile, stop, messages, mode):
 
         if mode == 'trial':
             views = TrialViews.load()
-        else:
+        elif mode != 'record':
             config, markers = load_profile(profile)
-            if config.get('simulation') or 'pursuit' not in config or 'daily' in config or 'route' in config:
+            if (config.get('draft') or config.get('simulation') or 'pursuit' not in config
+                    or 'daily' in config or 'route' in config):
                 raise ValueError('请使用实机追寻标定文件')
+            if ('sections' in config['pursuit']) != (mode == 'sections'):
+                raise ValueError('挑战内配置请选“分段补跑”，追寻卡配置请选“执行标定路线”')
         if sys.platform != 'win32':
             raise RuntimeError('实机模式需要 Windows')
         with SafetyGuard() as guard, Win32BitBltCapture(GameWindowLocator(), require_foreground=True) as capture:
             if stop.wait(5) or guard.is_stopped:
                 raise RuntimeError('已停止')
+            if mode == 'record':
+                from tools.record_pursuit import record
+                area, region, seconds = profile
+                dest = Path('cache/pursuit-recordings') / f'{area}-{time.time_ns()}'
+                record(dest, capture, guard, area, region, seconds, stop, messages.put)
+                return
             device = Live(capture, guard, stop)
             if mode == 'trial':
                 run_trial(views, device, messages.put)
                 return
-            execute_route = mode == 'route'
+            execute_route = mode in ('route', 'sections')
             card, abilities = pursue(config, markers, device, messages.put, prepare_only=not execute_route, require_run=execute_route)
             if execute_route:
                 messages.put(f'{card} · 已验证拾取与完成画面')
@@ -707,7 +717,19 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
         if panel.running or panel.settings or panel.mode.get() != 1:
             return
         profile = None
-        if mode == 'trial':
+        if mode == 'record':
+            from console.route_recording import RecordingDialog
+            profile = RecordingDialog(root, title='星光追寻 · 只读录制').result
+            if profile is None:
+                return
+            prompt = '5 秒内切回游戏并手动跑图，按 F12 / End 保存录制。'
+        elif mode == 'sections':
+            profile = filedialog.askopenfilename(title='选择已标定的分段补跑配置，将自动移动',
+                                                 filetypes=[('JSON', '*.json')])
+            if not profile:
+                return
+            prompt = '5 秒内切回挑战固定起点，将自动补跑。F12 / End 急停。'
+        elif mode == 'trial':
             prompt = '5 秒内切回追寻挑战，确认位置后自动移动。F12 / End 急停。'
         else:
             title = '选择标定文件，5 秒后执行游戏路线' if mode == 'route' else '选择追寻标定文件，5 秒后预选能力'
@@ -738,6 +760,8 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
     panel.prepare.configure(command=prepare)
     panel.pursue.configure(command=lambda: prepare('route'))
     panel.trial.configure(command=lambda: prepare('trial'))
+    panel.record_route.configure(command=lambda: prepare('record'))
+    panel.sections.configure(command=lambda: prepare('sections'))
     panel.cancel.configure(command=request_cancel)
     panel.start.configure(command=launch)
     root.bind('<Destroy>', lambda event: cancel_poll() if event.widget is root else None, add='+')

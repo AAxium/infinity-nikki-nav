@@ -524,6 +524,8 @@ class Navigation(OceanPage):
         self.guide = ttk.Button(self, text='跟跑手册', style='TButton', cursor='hand2')
         self.pursue = ttk.Button(self, text='执行标定路线', style='Route.Action.TButton', cursor='hand2')
         self.prepare = ttk.Button(self, text='预选能力', style='Route.Action.TButton', cursor='hand2')
+        self.record_route = ttk.Button(self, text='只读录制', cursor='hand2')
+        self.sections = ttk.Button(self, text='分段补跑', cursor='hand2')
         self.trial = ttk.Button(self, text='本地试跑', style='Route.Action.TButton', cursor='hand2')
         self.routes = {key: ttk.Button(self, text=name, style='Guide.TButton', cursor='hand2')
                        for key, name, _ in self.paths}
@@ -537,7 +539,9 @@ class Navigation(OceanPage):
         else:
             self.resume_animation('running')
         state = 'disabled' if running else 'normal'
-        for widget in (self.goal, self.trace_box, self.start, self.options, self.calibrate, self.guide, self.prepare, self.pursue, self.trial, self.plan, *self.routes.values()):
+        for widget in (self.goal, self.trace_box, self.start, self.options, self.calibrate,
+                       self.guide, self.prepare, self.pursue, self.trial, self.record_route,
+                       self.sections, self.plan, *self.routes.values()):
             widget.configure(state=state)
         self.tabs.tab(1, state=state)
         self.cancel.configure(state='normal' if running else 'disabled')
@@ -823,7 +827,11 @@ class Navigation(OceanPage):
             self.place_control(self.pursue, x + 138, y + 510, 164, 56)
             self.place_control(self.trial, x + 314, y + 510, 136, 56)
             self.place_control(self.cancel if self.running else self.guide, x + 320, y + 586, 130, 46)
-            self.text(x, y + 610, '5 秒内切回游戏  ·  F12 / End 急停', 14, MUTED, False)
+            if self.running:
+                self.text(x, y + 610, '5 秒内切回游戏  ·  F12 / End 急停', 14, MUTED, False)
+            else:
+                self.place_control(self.record_route, x, y + 586, 144, 46)
+                self.place_control(self.sections, x + 156, y + 586, 152, 46)
             return
         button = self.plan
         self.poly(BERRY, x + 10, y + 522, x + 451, y + 522, x + 436, y + 582, x - 5, y + 582)

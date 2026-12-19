@@ -94,11 +94,12 @@ def main():
         return
     if args.profile:
         config, markers = load_profile(args.profile)
-        cards = list(dict.fromkeys(config['pursuit']['cards'].values()))
+        spec = config['pursuit']
+        cards = [spec['area']] if 'sections' in spec else list(dict.fromkeys(spec['cards'].values()))
         if not cards:
             parser.error('追寻卡为空')
         selected = [args.area] if args.area else cards
-        result = dict(simulation=bool(config.get('simulation')),
+        result = dict(simulation=bool(config.get('simulation')), draft=bool(config.get('draft')),
                       routes=[preflight(config, markers, a) for a in selected])
     else:
         args.simulate.mkdir(parents=True, exist_ok=False)
