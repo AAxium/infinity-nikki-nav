@@ -169,7 +169,11 @@ class Live:
         self.check()
 
     def release(self):
-        self.executor.keyboard.release_all()
+        keyboard = self.executor.keyboard
+        failures = keyboard.failed_dispatch_count
+        keyboard.release_all()
+        if keyboard.failed_dispatch_count != failures:
+            raise RuntimeError(keyboard.last_dispatch_error or '键盘松键失败，请检查按键状态')
 
 
 def run(config, markers, device, log=print, *, prepare_only=False):

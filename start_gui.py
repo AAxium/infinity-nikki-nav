@@ -454,23 +454,33 @@ def run_session(
         messages.put(None)
 
 
-def prepare_outfit(profile, stop, messages, execute_route=False):
+def run_pursuit_session(profile, stop, messages, mode):
+    label = {'prepare': '预选', 'route': '路线', 'trial': '试跑'}[mode]
     try:
         from core.input_ctrl import GameWindowLocator, Win32BitBltCapture
         from core.safety import SafetyGuard
         from start_flow import Live
         from tasks.pursuit import pursue
+        from tasks.pursuit_trial import TrialViews, run_trial
         from tasks.visual_flow import load_profile
 
-        config, markers = load_profile(profile)
-        if config.get('simulation') or 'pursuit' not in config or 'daily' in config or 'route' in config:
-            raise ValueError('请使用实机追寻标定文件')
+        if mode == 'trial':
+            views = TrialViews.load()
+        else:
+            config, markers = load_profile(profile)
+            if config.get('simulation') or 'pursuit' not in config or 'daily' in config or 'route' in config:
+                raise ValueError('请使用实机追寻标定文件')
         if sys.platform != 'win32':
             raise RuntimeError('实机模式需要 Windows')
         with SafetyGuard() as guard, Win32BitBltCapture(GameWindowLocator(), require_foreground=True) as capture:
             if stop.wait(5) or guard.is_stopped:
                 raise RuntimeError('已停止')
-            card, abilities = pursue(config, markers, Live(capture, guard, stop), messages.put, prepare_only=not execute_route, require_run=execute_route)
+            device = Live(capture, guard, stop)
+            if mode == 'trial':
+                run_trial(views, device, messages.put)
+                return
+            execute_route = mode == 'route'
+            card, abilities = pursue(config, markers, device, messages.put, prepare_only=not execute_route, require_run=execute_route)
             if execute_route:
                 messages.put(f'{card} · 已验证拾取与完成画面')
                 return
@@ -479,7 +489,7 @@ def prepare_outfit(profile, stop, messages, execute_route=False):
                 result += '，后续需手动切换' + ' → '.join(abilities[1:])
             messages.put(f'{card} · {result}')
     except Exception as exc:  # noqa: BLE001
-        messages.put(f'预选停止  {exc}')
+        messages.put(f'{label}停止  {exc}')
     finally:
         messages.put(None)
 
@@ -693,16 +703,22 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
         cancel_poll()
         poll()
 
-    def prepare(execute_route=False):
-        if panel.running:
+    def prepare(mode='prepare'):
+        if panel.running or panel.settings or panel.mode.get() != 1:
             return
-        profile = filedialog.askopenfilename(title='选择标定文件，5 秒后执行游戏路线' if execute_route else '选择追寻标定文件，5 秒后预选能力', filetypes=[('JSON', '*.json')])
-        if not profile:
-            return
+        profile = None
+        if mode == 'trial':
+            prompt = '5 秒内切回追寻挑战，确认位置后自动移动。F12 / End 急停。'
+        else:
+            title = '选择标定文件，5 秒后执行游戏路线' if mode == 'route' else '选择追寻标定文件，5 秒后预选能力'
+            profile = filedialog.askopenfilename(title=title, filetypes=[('JSON', '*.json')])
+            if not profile:
+                return
+            prompt = '请在 5 秒内切回游戏并显示追寻卡。F12 或 End 急停。'
         stop.clear()
         panel.set_running(True)
-        status.set('请在 5 秒内切回游戏并显示追寻卡。F12 或 End 急停。')
-        Thread(target=prepare_outfit, args=(profile, stop, messages, execute_route)).start()
+        status.set(prompt)
+        Thread(target=run_pursuit_session, args=(profile, stop, messages, mode)).start()
         cancel_poll()
         poll()
 
@@ -720,7 +736,8 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
     for key, button in panel.routes.items():
         button.configure(command=lambda route=key: webbrowser.open(f'{guide_file.as_uri()}#{route}'))
     panel.prepare.configure(command=prepare)
-    panel.pursue.configure(command=lambda: prepare(True))
+    panel.pursue.configure(command=lambda: prepare('route'))
+    panel.trial.configure(command=lambda: prepare('trial'))
     panel.cancel.configure(command=request_cancel)
     panel.start.configure(command=launch)
     root.bind('<Destroy>', lambda event: cancel_poll() if event.widget is root else None, add='+')

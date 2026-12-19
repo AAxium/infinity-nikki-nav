@@ -496,7 +496,7 @@ class OceanPage(tk.Canvas):
 class Navigation(OceanPage):
     hints = (
         '填写今日心愿，计算达到满奖所需的时间和体力。',
-        '对照游戏内的追寻卡选择路线，打开对应的跟跑提示。',
+        '本地试跑会自动移动，仅支持蒂多尼村和落石谷已标定短段。',
         '将向游戏发送键鼠输入。按键采集须标定拾取回执才能计数。',
     )
     row_step = (-12, 82)
@@ -523,7 +523,8 @@ class Navigation(OceanPage):
         self.plan = ttk.Button(self, text='进入心愿规划', style='Action.TButton', command=lambda: self.switch(1), cursor='hand2')
         self.guide = ttk.Button(self, text='跟跑手册', style='TButton', cursor='hand2')
         self.pursue = ttk.Button(self, text='执行标定路线', style='Route.Action.TButton', cursor='hand2')
-        self.prepare = ttk.Button(self, text='识别路线并预选能力', style='Route.Action.TButton', cursor='hand2')
+        self.prepare = ttk.Button(self, text='预选能力', style='Route.Action.TButton', cursor='hand2')
+        self.trial = ttk.Button(self, text='本地试跑', style='Route.Action.TButton', cursor='hand2')
         self.routes = {key: ttk.Button(self, text=name, style='Guide.TButton', cursor='hand2')
                        for key, name, _ in self.paths}
         self.bind('<Up>', lambda _: self.choose((self.mode.get() - 1) % len(self.modes)))
@@ -536,7 +537,7 @@ class Navigation(OceanPage):
         else:
             self.resume_animation('running')
         state = 'disabled' if running else 'normal'
-        for widget in (self.goal, self.trace_box, self.start, self.options, self.calibrate, self.guide, self.prepare, self.pursue, self.plan, *self.routes.values()):
+        for widget in (self.goal, self.trace_box, self.start, self.options, self.calibrate, self.guide, self.prepare, self.pursue, self.trial, self.plan, *self.routes.values()):
             widget.configure(state=state)
         self.tabs.tab(1, state=state)
         self.cancel.configure(state='normal' if running else 'disabled')
@@ -816,11 +817,13 @@ class Navigation(OceanPage):
             if i < 2:
                 self.line('#f6e2eb', x + 56, cy + 36, x + 445, cy + 36)
         if not daily:
-            ttk.Style(self).configure('Route.Action.TButton', font=(FONT, -max(14, round(18 * self.s)), 'bold'))
-            self.place_control(self.prepare, x, y + 510, 224, 56)
-            self.place_control(self.pursue, x + 236, y + 510, 214, 56)
+            ttk.Style(self).configure('Route.Action.TButton', width=0, padding=(5, 5),
+                                      font=(FONT, -max(14, round(18 * self.s)), 'bold'))
+            self.place_control(self.prepare, x, y + 510, 126, 56)
+            self.place_control(self.pursue, x + 138, y + 510, 164, 56)
+            self.place_control(self.trial, x + 314, y + 510, 136, 56)
             self.place_control(self.cancel if self.running else self.guide, x + 320, y + 586, 130, 46)
-            self.text(x, y + 610, '选文件后切回游戏  ·  F12 / End 急停', 14, MUTED, False)
+            self.text(x, y + 610, '5 秒内切回游戏  ·  F12 / End 急停', 14, MUTED, False)
             return
         button = self.plan
         self.poly(BERRY, x + 10, y + 522, x + 451, y + 522, x + 436, y + 582, x - 5, y + 582)

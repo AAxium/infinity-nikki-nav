@@ -1,0 +1,205 @@
+import json
+from pathlib import Path
+from queue import SimpleQueue
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import cv2
+import numpy as np
+
+from start_flow import Live
+from start_gui import run_pursuit_session
+from tasks.pursuit_trial import DIGIT, INVITE, NODES, OBJECTIVE, TOTAL, TrialViews, run_trial
+from tools.calibrate_trial import build, extract
+
+
+class Device:
+    def __init__(self, frames):
+        self.frames = iter(frames)
+        self.clock = 0
+        self.held = False
+        self.events = []
+
+    def frame(self):
+        frame = next(self.frames)
+        if isinstance(frame, Exception):
+            raise frame
+        return frame
+
+    def now(self):
+        return self.clock
+
+    def pause(self):
+        self.clock += .05
+
+    def send(self, step):
+        if self.held:
+            raise AssertionError('上一动作尚未松键')
+        self.events.append((step['action'], step['direction']))
+        self.held = True
+
+    def release(self):
+        if self.held:
+            self.events.append('release')
+            self.held = False
+
+
+def copy_box(target, source, box):
+    x, y, w, h = box
+    target[y:y+h, x:x+w] = source[y:y+h, x:x+w]
+
+
+class TrialTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        rng = np.random.default_rng(2026)
+        cls.frames = {}
+        hud = rng.integers(0, 256, (540, 960, 3), dtype=np.uint8)
+        for nodes in NODES.values():
+            for name, node in nodes.items():
+                frame = rng.integers(0, 256, hud.shape, dtype=np.uint8)
+                for box in (OBJECTIVE, TOTAL):
+                    copy_box(frame, hud, box)
+                if node.count == 0:
+                    copy_box(frame, hud, DIGIT)
+                cls.frames[name] = frame
+        cls.frames['invite'] = hud
+        cls.refs = {name: extract(name, f) for name, f in cls.frames.items()}
+        cls.views = TrialViews(cls.refs)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def run_frames(self, *frames):
+        self.device = Device(self.frames[f] if isinstance(f, str) else f for f in frames)
+        return run_trial(self.views, self.device, lambda _: None, self.root)
+
+    def test_same_device_releases_before_next_leg(self):
+        result = self.run_frames('side', 'side', 'fence', 'fence', 'fence', 'lamp', 'lamp', 'lamp')
+        self.assertIn('路灯', result)
+        self.assertEqual(self.device.events, [('move', 'A'), 'release', ('move', 'W'), 'release'])
+        report = json.loads(next(self.root.rglob('run.json')).read_text('utf8'))
+        self.assertFalse(report['stopped'])
+        self.assertIn('路灯', report['events'][-1]['message'])
+        self.assertFalse(list(self.root.rglob('*.png')))
+
+    def test_resume_and_stop_at_unconnected_node(self):
+        self.run_frames('fence', 'fence', 'lamp', 'lamp', 'lamp')
+        self.assertEqual(self.device.events, [('move', 'W'), 'release'])
+        self.run_frames('slope', 'slope')
+        self.assertEqual(self.device.events, [])
+
+    def test_valley_legs_never_cross_the_gap(self):
+        self.run_frames('takeoff', 'takeoff', 'net', 'net', 'net')
+        self.assertEqual(self.device.events, [('jump', 'W'), 'release'])
+        self.run_frames('platform', 'platform', 'three', 'three', 'three')
+        self.assertEqual(self.device.events, [('move', 'W'), 'release'])
+
+    def test_unknown_screen_neither_sent_nor_saved(self):
+        with self.assertRaisesRegex(ValueError, '追寻任务栏'):
+            self.run_frames(np.zeros_like(self.frames['side']))
+        self.assertEqual(self.device.events, [])
+        self.assertFalse(list(self.root.rglob('*.png')))
+
+    def test_conflicting_frames_invite_and_wrong_count(self):
+        invite = self.frames['side'].copy()
+        copy_box(invite, self.frames['invite'], INVITE)
+        wrong = self.frames['side'].copy()
+        copy_box(wrong, self.frames['platform'], DIGIT)
+        for frames in [('side', 'fence'), (invite,), (wrong,)]:
+            with self.assertRaises(ValueError):
+                self.run_frames(*frames)
+            self.assertEqual(self.device.events, [])
+
+    def test_counter_change_during_motion_aborts(self):
+        with self.assertRaisesRegex(ValueError, '零颗'):
+            self.run_frames('side', 'side', 'platform')
+        self.assertEqual(self.device.events, [('move', 'A'), 'release'])
+
+    def test_stop_during_motion_and_redacted_diagnostics(self):
+        with self.assertRaisesRegex(RuntimeError, '急停'):
+            self.run_frames('side', 'side', 'side', 'fence', 'fence', RuntimeError('急停'))
+        self.assertEqual(self.device.events, [('move', 'A'), 'release'])
+        report = json.loads(next(self.root.rglob('run.json')).read_text('utf8'))
+        self.assertTrue(report['stopped'])
+        files = list(self.root.rglob('*.png'))
+        self.assertEqual({path.stem for path in files}, {'start', 'motion', 'settled'})
+        for path in files:
+            image = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+            self.assertEqual(image.shape[:2], (475, 960))
+
+    def test_one_target_frame_does_not_trigger_next_leg(self):
+        with self.assertRaises(TimeoutError):
+            self.run_frames('side', 'side', 'fence', *(['side'] * 50))
+        self.assertEqual(self.device.events, [('move', 'A'), 'release'])
+
+    def test_early_counter_releases_without_assuming_arrival(self):
+        partial = self.frames['platform'].copy()
+        copy_box(partial, self.frames['three'], DIGIT)
+        with self.assertRaises(TimeoutError):
+            self.run_frames('platform', 'platform', *([partial] * 60))
+        self.assertLess(self.device.clock, 1.5)
+        self.assertEqual(self.device.events, [('move', 'W'), 'release'])
+
+    def test_stop_while_key_held_does_not_retry(self):
+        with self.assertRaisesRegex(RuntimeError, '失焦'):
+            self.run_frames('side', 'side', RuntimeError('失焦'))
+        self.assertEqual(self.device.events, [('move', 'A'), 'release'])
+
+    def test_no_motion_no_repeat(self):
+        with self.assertRaises(TimeoutError):
+            self.run_frames(*(['side'] * 50))
+        self.assertEqual(self.device.events, [('move', 'A'), 'release'])
+        self.assertLess(self.device.clock, 2.0)
+
+    def test_invalid_calibration(self):
+        with self.assertRaisesRegex(ValueError, '不完整'):
+            TrialViews({'side': self.refs['side']})
+        with self.assertRaisesRegex(ValueError, '缺少细节'):
+            TrialViews(dict(self.refs, side=np.zeros_like(self.refs['side'])))
+        with self.assertRaisesRegex(ValueError, '多个地标'):
+            TrialViews(dict(self.frames, side=self.frames['fence']))
+
+    def test_offline_calibration_roundtrip(self):
+        paths = []
+        for name in ('takeoff', 'net', 'invite', 'platform', 'three'):
+            path = self.root / (name + '.png')
+            path.write_bytes(cv2.imencode('.png', self.frames[name])[1].tobytes())
+            paths.append(path)
+        folder = self.root / 'refs'
+        build(folder, valley=paths)
+        views = TrialViews.load(folder)
+        self.assertEqual(views.identify(self.frames['takeoff']), 'takeoff')
+        self.assertFalse(views.refs['net'][475:].any())
+
+    def test_gui_session_connects_once_and_honors_countdown_stop(self):
+        messages = SimpleQueue()
+        stop = Mock()
+        with (patch('sys.platform', 'win32'), patch('core.safety.SafetyGuard') as guard,
+              patch('core.input_ctrl.GameWindowLocator'), patch('core.input_ctrl.Win32BitBltCapture'),
+              patch.object(TrialViews, 'load', return_value=self.views), patch('start_flow.Live') as live,
+              patch('tasks.pursuit_trial.run_trial') as trial):
+            guard.return_value.__enter__.return_value.is_stopped = False
+            stop.wait.return_value = True
+            run_pursuit_session(None, stop, messages, 'trial')
+            live.assert_not_called()
+            self.assertIn('已停止', messages.get_nowait())
+            self.assertIsNone(messages.get_nowait())
+            stop.wait.return_value = False
+            run_pursuit_session(None, stop, messages, 'trial')
+            live.assert_called_once()
+            trial.assert_called_once_with(self.views, live.return_value, messages.put)
+            self.assertIsNone(messages.get_nowait())
+
+    def test_release_error_is_fatal(self):
+        device = Live.__new__(Live)
+        device.executor = Mock()
+        keyboard = device.executor.keyboard
+        keyboard.failed_dispatch_count = 0
+        keyboard.last_dispatch_error = '松键失败'
+        keyboard.release_all.side_effect = lambda: setattr(keyboard, 'failed_dispatch_count', 1)
+        with self.assertRaisesRegex(RuntimeError, '松键失败'):
+            device.release()
