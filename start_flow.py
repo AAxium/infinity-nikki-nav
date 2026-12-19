@@ -32,6 +32,7 @@ from tasks.visual_flow import (
     image,
     load_profile,
     read_daily,
+    turn_delta,
 )
 
 
@@ -125,6 +126,9 @@ class Live:
         action = step['action']
         if action == 'hold':
             self.executor.keyboard.key_down(step['key'])
+        elif action == 'turn':
+            if self.executor.mouse.move_relative(turn_delta(step), 0) != 1:
+                raise RuntimeError('水平转向输入失败')
         elif action == 'click':
             import win32api
 

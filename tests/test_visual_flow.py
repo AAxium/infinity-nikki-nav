@@ -54,6 +54,23 @@ class VisualFlowTest(unittest.TestCase):
         execute(steps, self.markers, self.device, Mock())
         self.assertEqual(self.device.sent, [])
 
+    def test_turn_needs_bounded_delta_and_new_landmark(self):
+        step = dict(self.config['route'][0], action='turn', direction='', dx=36)
+        for invalid in (0, 73, -73, True, 2.5, None):
+            with self.assertRaises(ValueError):
+                compile_steps([dict(step, dx=invalid)], self.markers, {})
+        for change in [dict(direction='W'), dict(dy=1)]:
+            with self.assertRaises(ValueError):
+                compile_steps([dict(step, **change)], self.markers, {})
+        self.markers.regions['alias'] = self.markers.regions[step['before'][0]]
+        with self.assertRaisesRegex(ValueError, '地标'):
+            compile_steps([dict(step, after=['alias'])], self.markers, {})
+        self.device.frames = iter([self.root / 'route/frames/000.png'] * 12)
+        with self.assertRaises(TimeoutError):
+            execute(compile_steps([dict(step, timeout=.2)], self.markers, {}), self.markers,
+                    self.device, Mock())
+        self.assertEqual([s['dx'] for s in self.device.sent], [36])
+
     def test_missed_ledge_stops_movement(self):
         self.config['route'][0]['timeout'] = 0.2
         self.device.frames = iter([self.root / 'route/frames/000.png'] * 10)

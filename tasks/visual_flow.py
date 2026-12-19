@@ -209,6 +209,14 @@ def daily_steps(data, recipes, markers=None):
     return steps
 
 
+def turn_delta(step):
+    """相对鼠标输入单位，不是角度。限于实机测过的小幅水平范围。"""
+    dx = step.get('dx')
+    if type(dx) is not int or not 1 <= abs(dx) <= 72 or 'dy' in step:
+        raise ValueError('水平转向需要非零整数 dx，绝对值最多 72，不支持 dy')
+    return dx
+
+
 def compile_steps(steps, markers, bindings, *, equipment=None):
     """执行首步前检查整条路线，包括最后的验收标记。"""
     result = []
@@ -219,7 +227,7 @@ def compile_steps(steps, markers, bindings, *, equipment=None):
             if equipment is None or step['ability'] not in equipment:
                 raise ValueError('缺少途中换装配置')
             step['switch'] = equipment[step['ability']]
-        elif action not in ('ability', 'jump', 'glide', 'move', 'wait', 'click', 'key'):
+        elif action not in ('ability', 'jump', 'glide', 'move', 'wait', 'click', 'key', 'turn'):
             raise ValueError(f'未知动作：{action}')
         for field in ('before', 'after'):
             names = step[field]
@@ -229,7 +237,12 @@ def compile_steps(steps, markers, bindings, *, equipment=None):
             raise ValueError('操作后须有新的画面证据')
         if any(n not in markers.regions for n in step.get('blocked', ())):
             raise ValueError('缺少拦截画面标记')
-        if action in ('ability', 'glide'):
+        if action == 'turn':
+            turn_delta(step)
+            if not any(all(not markers.same_evidence(a, b) for b in step['before'])
+                       for a in step['after']):
+                raise ValueError('转向后需要不同的地标')
+        elif action in ('ability', 'glide'):
             ability = step['ability']
             if ability not in ABILITIES or (action == 'glide' and ability not in ABILITIES[:2]):
                 raise ValueError(f'能力不匹配：{ability}')

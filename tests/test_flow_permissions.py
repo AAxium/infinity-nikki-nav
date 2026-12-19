@@ -29,7 +29,7 @@ class PermissionTests(unittest.TestCase):
 
     @patch('start_flow.require_input_access', side_effect=PermissionError('blocked'))
     def test_block_before_input(self, access):
-        for action in ('key', 'move', 'click', 'hold'):
+        for action in ('key', 'move', 'click', 'hold', 'turn'):
             with self.assertRaises(PermissionError):
                 self.live.send(dict(action=action))
         access.assert_called_with(42)
@@ -37,6 +37,19 @@ class PermissionTests(unittest.TestCase):
         self.executor.execute_command.assert_not_called()
         self.executor.keyboard.key_down.assert_not_called()
         self.executor.mouse.move_absolute_screen.assert_not_called()
+        self.executor.mouse.move_relative.assert_not_called()
+
+    @patch('start_flow.require_input_access')
+    def test_turn_once_and_stop_on_rejection(self, access):
+        move = self.executor.mouse.move_relative
+        move.side_effect = [1, 0]
+        self.live.send(dict(action='turn', dx=-36))
+        move.assert_called_once_with(-36, 0)
+        with self.assertRaisesRegex(RuntimeError, '转向输入失败'):
+            self.live.send(dict(action='turn', dx=72))
+        with self.assertRaises(ValueError):
+            self.live.send(dict(action='turn', dx=73))
+        self.assertEqual(move.call_count, 2)
 
     @patch('start_flow.require_input_access')
     def test_cursor_mismatch(self, access):
