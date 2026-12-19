@@ -20,6 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from core.cli_encoding import configure_utf8_streams  # noqa: E402
 from core.mapping import RegionRegistry, TerrainMap, TerrainType  # noqa: E402
 from core.resource import ResourceManager  # noqa: E402
 from core.storage import NavDatabase  # noqa: E402
@@ -125,6 +126,7 @@ def _resolve_video_inputs(args: argparse.Namespace) -> List[Path]:
 
 
 def run_learn_from_video_cli(argv: Optional[List[str]] = None) -> int:
+    configure_utf8_streams()
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 

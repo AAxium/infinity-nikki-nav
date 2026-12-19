@@ -474,7 +474,7 @@ def prepare_outfit(profile, stop, messages, execute_route=False):
             if execute_route:
                 messages.put(f'{card} · 已验证拾取与完成画面')
                 return
-            result = '已装备' + abilities[0] if abilities else '暂无已确认的套装需求，未切换'
+            result = '已装备' + abilities[0] if abilities else '暂无已确认的能力需求，未切换'
             if len(abilities) > 1:
                 result += '，后续需手动切换' + ' → '.join(abilities[1:])
             messages.put(f'{card} · {result}')
@@ -696,7 +696,7 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
     def prepare(execute_route=False):
         if panel.running:
             return
-        profile = filedialog.askopenfilename(title='选择标定文件，5 秒后执行游戏路线' if execute_route else '选择追寻标定文件，5 秒后预选套装', filetypes=[('JSON', '*.json')])
+        profile = filedialog.askopenfilename(title='选择标定文件，5 秒后执行游戏路线' if execute_route else '选择追寻标定文件，5 秒后预选能力', filetypes=[('JSON', '*.json')])
         if not profile:
             return
         stop.clear()

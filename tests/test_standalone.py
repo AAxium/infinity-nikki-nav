@@ -1,12 +1,15 @@
 """独立安装、桌面任务与采集工具回归测试。"""
+import io
+import os
 from pathlib import Path
 from queue import SimpleQueue
 import subprocess
 import sys
 from threading import Event
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
+from core.cli_encoding import configure_utf8_streams
 from core.input_ctrl import CaptureError
 from start_gui import run_session, DEMO
 from tools.analyze_live_trace import analyze_trace_records
@@ -63,3 +66,33 @@ class StandaloneTest(unittest.TestCase):
         self.assertEqual(report['steer_sign_flips'], 1)
         self.assertEqual(report['recovery_stage_counts'], {'TIER1_JUMP': 2})
         self.assertEqual(report['recovery_stage_entries'], {'TIER1_JUMP': 1})
+
+    def test_cli_encoding_handles_edge_streams_and_ascii_subprocess(self):
+        class _FailingStream:
+            closed = False
+
+            def reconfigure(self, **_kwargs):
+                raise OSError('unsupported')
+
+        class _ClosedStream:
+            closed = True
+
+            def reconfigure(self, **_kwargs):
+                raise AssertionError('closed stream should not be reconfigured')
+
+        with patch.object(sys, 'stdout', _FailingStream()), patch.object(sys, 'stderr', _ClosedStream()):
+            configure_utf8_streams()
+
+        with patch.object(sys, 'stdout', io.StringIO()), patch.object(sys, 'stderr', None):
+            configure_utf8_streams()
+
+        env = dict(os.environ, PYTHONIOENCODING='ascii')
+        for script in ('start_daily.py', 'start_nav.py', 'start_flow.py'):
+            result = subprocess.run(
+                [sys.executable, script, '--help'],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                timeout=15,
+            )
+            self.assertEqual(result.returncode, 0, msg=f'{script}: {result.stderr!r}')

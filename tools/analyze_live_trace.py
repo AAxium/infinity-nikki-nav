@@ -13,7 +13,14 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import sys
 from typing import Any, Dict, List, Optional, Sequence
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from core.cli_encoding import configure_utf8_streams  # noqa: E402
 
 
 def analyze_trace_records(
@@ -167,6 +174,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    configure_utf8_streams()
     args = build_arg_parser().parse_args(argv)
     report = analyze_trace_file(
         Path(args.trace_file),

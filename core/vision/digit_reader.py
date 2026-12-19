@@ -46,16 +46,23 @@ def _bank():
                 for img in samples
             ]
         )
-    return np.array(bank)
+    return np.array(bank, dtype=np.float32)
+
+
+@lru_cache(maxsize=1)
+def _bank_flat():
+    bank = _bank()
+    digits, samples = bank.shape[:2]
+    return np.ascontiguousarray(bank.reshape(digits * samples, -1), dtype=np.float32)
 
 
 @lru_cache(maxsize=1)
 def _bank_energy():
-    bank = _bank()
-    return (bank**2).sum(axis=(2, 3))
+    flat = _bank_flat()
+    return np.einsum("ij,ij->i", flat, flat).reshape(_bank().shape[:2])
 
 
-def _read_mask(mask, bank, bank_energy):
+def _read_mask(mask, bank_flat, bank_sq):
     if np.median(np.concatenate((mask[0], mask[-1], mask[:, 0], mask[:, -1]))) > 0:
         mask = 255 - mask
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
@@ -83,12 +90,9 @@ def _read_mask(mask, bank, bank_energy):
             return None
         end = x + w
         comp_mask = np.where(labels[y : y + h, x:end] == comp_id, np.uint8(255), np.uint8(0))
-        glyph = _glyph(comp_mask)
-        scores = (
-            2.0
-            * (bank * glyph).sum(axis=(2, 3))
-            / (bank_energy + float((glyph**2).sum()))
-        ).max(axis=1)
+        flat = _glyph(comp_mask).ravel()
+        dot = (bank_flat @ flat).reshape(bank_sq.shape)
+        scores = (2.0 * dot / (bank_sq + float(np.dot(flat, flat)))).max(axis=1)
         best, second = scores.argsort()[-2:][::-1]
         if scores[best] < 0.76 or scores[best] - scores[second] < 0.045:
             return None
@@ -107,16 +111,17 @@ def read_digits(bgr):
         gray = arr[:, :, 0]
     elif arr.shape[2] == 4:
         gray = cv2.cvtColor(arr, cv2.COLOR_BGRA2GRAY)
-    else:
+    elif arr.shape[2] == 3:
         gray = cv2.cvtColor(arr, cv2.COLOR_BGR2GRAY)
+    else:
+        return None
     if np.ptp(gray) < 45:
         return None
-    bank = _bank()
-    bank_energy = _bank_energy()
+    bank_flat, bank_sq = _bank_flat(), _bank_energy()
     _, otsu_mask = cv2.threshold(gray, 0, 255, cv2.THRESH_OTSU)
-    res = _read_mask(otsu_mask, bank, bank_energy)
+    res = _read_mask(otsu_mask, bank_flat, bank_sq)
     if res is not None:
         return res
     mid = (int(gray.min()) + int(gray.max())) // 2
     _, mid_mask = cv2.threshold(gray, mid, 255, cv2.THRESH_BINARY)
-    return _read_mask(mid_mask, bank, bank_energy)
+    return _read_mask(mid_mask, bank_flat, bank_sq)

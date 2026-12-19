@@ -113,6 +113,21 @@ class VisualFlowTest(unittest.TestCase):
             keyboard.return_value.release_all.assert_called()
             keyboard.return_value.tap_key.assert_not_called()
 
+    def test_recorded_directory_preserves_gaps(self):
+        import json
+        from tools.locate_pursuit import frames
+        folder = self.root / 'sample-gaps'
+        folder.mkdir()
+        png = (self.root / 'route/frames/000.png').read_bytes()
+        for i in range(4):
+            (folder / f'{i:05d}.png').write_bytes(png)
+        timing = folder / 'timestamps.json'
+        timing.write_text(json.dumps([0, .05, .51, 2.5]))
+        self.assertEqual([t for t, _ in frames(folder, 0, None, 2)], [0, .51, 2.5])
+        timing.write_text(json.dumps([0, .05, .01, 2.5]))
+        with self.assertRaisesRegex(ValueError, '时间记录'):
+            list(frames(folder, 0, None, 2))
+
     def test_record_stop_and_no_overwrite(self):
         capture, guard = Mock(), Mock(is_stopped=False)
         capture.capture.return_value.norm_bgr = image(self.root / 'route/frames/000.png')

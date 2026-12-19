@@ -58,6 +58,30 @@ class PursuitTest(unittest.TestCase):
         self.prepare()
         self.assertFalse(self.device.sent)
 
+    def test_custom_look_alternate_active_marker_skips_wheel(self):
+        frames = [self.device.frame() for _ in range(4)]
+        self.spec['equipped']['黏黏爪'] = ['Slot2', 'Equipped']
+        for frame in frames:
+            region, patch, _ = self.markers.regions['Equipped']
+            frame[region] = patch
+            h, w = frame.shape[:2]
+            frame[h//2:3*h//4, w//3:2*w//3] = (55, 130, 245)
+        self.device.frame = Mock(side_effect=frames)
+        self.prepare()
+        self.assertFalse(self.device.sent)
+
+    def test_conflicting_active_abilities_stop_before_input(self):
+        frames = [self.device.frame() for _ in range(4)]
+        self.spec['equipped']['漂浮'] = 'Slot2'
+        for frame in frames:
+            for name in ('Slot2', 'Equipped'):
+                region, patch, _ = self.markers.regions[name]
+                frame[region] = patch
+        self.device.frame = Mock(side_effect=frames)
+        with self.assertRaisesRegex(ValueError, '当前能力识别冲突'):
+            self.prepare()
+        self.assertFalse(self.device.sent)
+
     def test_no_outfit(self):
         self.spec['cards']['Card'] = '蒂多尼村'
         self.assertEqual(self.prepare()[1], ())
@@ -142,6 +166,12 @@ class PursuitTest(unittest.TestCase):
         with self.assertRaisesRegex(TimeoutError, '路线区域'):
             run(self.config, self.markers, self.device, Mock())
         self.assertNotIn('move', [s['action'] for s in self.device.sent])
+
+    def test_incomplete_count_chain_rejected_before_wheel(self):
+        self.spec['steps']['蜗牛农场'][0]['checkpoint'] = 40
+        with self.assertRaisesRegex(ValueError, '计数节点缺失'):
+            run(self.config, self.markers, self.device, Mock())
+        self.assertFalse(self.device.sent)
 
     def test_no_action_when_execution_not_calibrated(self):
         del self.spec['steps']

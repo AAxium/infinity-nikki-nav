@@ -3,10 +3,12 @@ import argparse
 import json
 from pathlib import Path
 
+from core.cli_encoding import configure_utf8_streams
 from tasks.daily_plan import describe_plan, plan_daily
 
 
 def main(argv=None):
+    configure_utf8_streams()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('file', type=Path, help='心愿文件，例如 examples/daily_wishes.json')
     parser.add_argument('--json', action='store_true', help='输出结构化计划')

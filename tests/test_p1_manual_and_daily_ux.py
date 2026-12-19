@@ -116,6 +116,9 @@ function runScenario(opts) {
   const els = {
     area: makeEl('area'),
     cues: makeEl('cues'),
+    replayFile: makeEl('replayFile'),
+    replayVideo: makeEl('replayVideo'),
+    replayState: makeEl('replayState'),
     wardrobe: makeEl('wardrobe'),
     guide: makeEl('guide'),
     progress: makeEl('progress'),
@@ -160,6 +163,7 @@ function runScenario(opts) {
   };
 
   const ctx = vm.createContext({
+    URL,
     document,
     window: {
       addEventListener(ev, fn) { (winListeners[ev] ||= []).push(fn); },
@@ -183,6 +187,15 @@ function runScenario(opts) {
 
 // 1. Default load: verify P16/P17 URLs, durations, nodes, conditional, search, preview button
 const s1 = runScenario({});
+for (const option of Object.keys(vm.runInContext('knowledge.routes', s1.ctx))) {
+  s1.els.area.value = option;
+  s1.els.area.onchange();
+  if (!s1.els.cues.innerHTML.includes('id="replayVideo"')) throw new Error('No replay for ' + option);
+}
+s1.els.area.value = '落石谷';
+s1.els.area.onchange();
+if (!s1.els.replayState.textContent.includes('_p6.mp4') ||
+    !s1.els.cues.innerHTML.includes('织梦网上方高台')) throw new Error('Valley replay mismatch');
 const listHtml = s1.els.list.innerHTML;
 if (!listHtml.includes('href="https://www.bilibili.com/video/BV1YRkDzdEbM/?p=1"')) throw new Error('P16 url broken');
 if (!listHtml.includes('href="https://www.bilibili.com/video/BV1YRkDzdEbM/?p=2"')) throw new Error('P17 url broken');

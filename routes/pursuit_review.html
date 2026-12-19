@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>星光的追寻 · 路线复核</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f3;color:#193b44;font:16px/1.6 "Microsoft YaHei",sans-serif}
+main{width:min(1140px,94%);margin:36px auto}header,.line,nav{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}h1{margin:0;font-size:28px}h2{font-size:18px;margin:0 0 12px}small{color:#526b70}
+button,select,label{font:inherit;background:white;color:inherit;border:1px solid #bdcfcc;padding:6px 12px;border-radius:8px;cursor:pointer}
+button:hover,label:hover,button.active{background:#17685f;color:white}label:focus-within{outline:2px solid}input{width:1px;opacity:0}
+section,aside{background:white;padding:18px;border-radius:16px;min-width:0}article{display:grid;grid-template-columns:minmax(0,1fr) 285px;gap:18px;margin-top:20px}
+video{display:block;background:#12252a;width:100%;aspect-ratio:16/9;border-radius:9px}
+#bar{width:100%;height:26px;cursor:pointer;margin:14px 0 0}#status{font-size:18px;min-height:3.2em;margin:10px 0}
+#checks{display:grid;gap:6px;max-height:445px;overflow:auto}#checks button{text-align:left;font-variant-numeric:tabular-nums}
+nav{margin:16px 0}a{color:#11675d}#error{color:#a83b3b}#detail{font-size:14px;color:#51666a}#legend{font-size:13px}
+@media(max-width:800px){article{grid-template-columns:1fr}main{margin-top:15px}#checks{max-height:240px}}
+</style>
+<main>
+<header><h1>星光的追寻 · 路线复核</h1><a href="starlight_pursuit.html">跟跑手册 ↗</a></header>
+<nav><select id="route" aria-label="选择录像"></select>
+<label>打开报告<input type="file" id="report" accept=".json"></label><label>打开本地视频<input type="file" id="file" accept="video/*"></label></nav>
+<div id="error" role="alert"></div>
+<article><section>
+<video id="film" controls preload="metadata" playsinline></video>
+<canvas id="bar" width="1600" height="40" aria-label="录像定位时间轴"></canvas>
+<div id="legend">绿色 · 已定位　灰色 · 未定位　橙色 · 断点　红色 · 冲突　紫色 · 疑似回走</div>
+<div id="status"></div><div class="line"><button id="prev">上一处异常</button><button id="next">下一处异常</button><span id="detail"></span></div>
+</section><aside><h2 id="area"></h2><div id="stats"></div><p><small>点击计数回看前两秒。异常包括断点、冲突和疑似回走。</small></p><div id="checks"></div></aside></article>
+<p><small>计数为录像中已识别的累计值。位置按参考录像估算，时间轴上的灰色区间没有可靠提示。自选报告后请打开对应视频。</small></p>
+</main>
+<script>
+const demos=/*DATA*/[];
+const el=id=>document.getElementById(id), film=el('film'),bar=el('bar'),ctx=bar.getContext('2d');
+let rows=[],checks=[],issues=[],duration=1,objectURL;
+const clock=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+const state={lost:'尚未定位',gap:'轨迹断点',conflict:'计数与位置冲突',matched:'已定位'};
+const motion={forward:'前进',stationary:'停留',backtracking:'疑似回走',acquiring:'正在确认方向',uncertain:'方向待确认'};
+const color={matched:'#218477',lost:'#d9e1df',gap:'#d88b25',conflict:'#cc4545',backtracking:'#7747ac'};
+const kind=r=>r.motion==='backtracking'?'backtracking':r.state;
+function seek(t){if(film.readyState)film.currentTime=Math.max(0,t)}
+function paint(){
+ const t=film.currentTime,w=bar.width;
+ ctx.fillStyle=color.lost;ctx.fillRect(0,0,w,40);
+ for(const r of rows){ctx.fillStyle=color[kind(r)]||color.lost;ctx.fillRect(Math.floor(w*r.video_s/duration),0,Math.ceil(w*.5/duration),40)}
+ ctx.fillStyle='#10242b';ctx.fillRect(w*t/duration,0,5,40);
+ const r=rows.findLast(r=>r.video_s<=t);
+ const active=checks.findLastIndex(c=>c.video_s<=t);
+ Array.from(el('checks').children).forEach((b,i)=>b.classList.toggle('active',i===active));
+ el('status').textContent=clock(t)+' · '+(!r||t-r.video_s>.55?'无样本':r.state==='matched'?
+ [r.scene,motion[r.motion],r.expected?'本组目标 '+r.expected+'/40':'暂停提示','参考 '+clock(r.reference_s)].filter(Boolean).join(' · '):state[r.state]);
+}
+function load(data,src){
+ if(!data?.summary?.area||!Array.isArray(data.frames)||!data.frames.length)throw Error('报告未确认分区，或缺少逐帧数据。');
+ if(objectURL)URL.revokeObjectURL(objectURL);
+ objectURL=null;film.pause();film.removeAttribute('src');film.load();
+ const s=data.summary;
+ rows=data.frames;checks=s.checkpoints||[];duration=rows.at(-1).video_s+.5;
+ issues=rows.filter((r,i)=>['gap','conflict','backtracking'].includes(kind(r))&&(!i||kind(rows[i-1])!==kind(r)));
+ el('area').textContent=s.area;el('stats').textContent='定位 '+s.matched+' / '+s.samples+' 帧';
+ el('detail').textContent=issues.length+' 处异常';
+ el('prev').disabled=el('next').disabled=!issues.length;
+ el('checks').replaceChildren();
+ if(!checks.length)el('checks').textContent='此报告未提供计数。';
+ for(const c of checks){
+  const b=document.createElement('button');b.textContent=clock(c.video_s)+'　'+c.count+' / 40';
+  b.onclick=()=>seek(c.video_s-2);el('checks').append(b)
+ }
+ el('error').textContent='';if(src)film.src=src;paint()
+}
+demos.forEach((d,i)=>el('route').add(new Option(d.summary.area,i)));
+el('route').onchange=()=>{const d=demos[el('route').selectedIndex];load(d,d.src)};
+el('file').onchange=e=>{const f=e.target.files[0];if(!f)return;if(objectURL)URL.revokeObjectURL(objectURL);film.src=objectURL=URL.createObjectURL(f);e.target.value=''};
+el('report').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{load(JSON.parse(await f.text()));el('route').selectedIndex=-1}catch(err){el('error').textContent=err.message}e.target.value=''};
+film.onloadedmetadata=()=>{el('error').textContent=Math.abs(film.duration-duration)>2?'录像时长和报告不一致，请核对文件。':''};
+film.onerror=()=>{el('error').textContent='无法读取录像，请打开对应的本地 MP4。'};
+film.ontimeupdate=paint;
+bar.onclick=e=>seek(e.offsetX/bar.clientWidth*duration);
+el('next').onclick=()=>seek((issues.find(r=>r.video_s>film.currentTime+.1)||issues[0]).video_s);
+el('prev').onclick=()=>seek((issues.findLast(r=>r.video_s<film.currentTime-.1)||issues.at(-1)).video_s);
+if(demos.length)el('route').onchange();
+</script></html>

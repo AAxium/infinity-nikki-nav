@@ -147,7 +147,7 @@ class OceanMenuTest(unittest.TestCase):
 
     def test_no_motion_and_focus_after_switch(self):
         nav, daily = self.nav, self.daily
-        nav.goal.focus_force()
+        nav.goal.focus_set()
         self.root.update()
         nav.toggle()
         self.assertFalse(nav.animated)
@@ -156,9 +156,11 @@ class OceanMenuTest(unittest.TestCase):
         nav.choose(1)
         self.assertEqual(nav.mode.get(), 1)
         self.assertIsNone(nav.motion)
-        nav.goal.focus_force()
+        nav.goal.focus_set()
         nav.switch(1)
         self.root.update()
+        # Windows may keep another application in the foreground. Check the
+        # focus remembered for this toplevel, even while it is inactive.
         self.assertIs(self.root.focus_lastfor(), daily)
         self.assertFalse(daily.animated)
         self.assertIsNone(daily.water.job)
@@ -170,6 +172,30 @@ class OceanMenuTest(unittest.TestCase):
         daily.toggle()
         self.assertTrue(nav.animated)
         self.assertIsNotNone(daily.water.job)
+
+    def test_switch_does_not_steal_child_focus_or_break_rapid_toggle(self):
+        nav, daily = self.nav, self.daily
+        nav.switch(1)
+        self.root.update()
+        self.assertIs(self.root.focus_lastfor(), daily)
+        daily.switch(0)
+        self.root.update()
+        self.assertIs(self.root.focus_lastfor(), nav)
+
+        nav.switch(1)
+        entry = next(
+            w for w in daily.form.winfo_children()[0].winfo_children() if isinstance(w, ttk.Entry)
+        )
+        entry.focus_set()
+        self.root.update()
+        self.assertIs(self.root.focus_lastfor(), entry)
+
+        daily.switch(0)
+        nav.switch(1)
+        daily.switch(0)
+        self.root.update()
+        self.assertEqual(self.tabs.index('current'), 0)
+        self.assertIs(self.root.focus_lastfor(), nav)
 
     def test_interrupt_navigation_and_score_animation(self):
         nav, daily = self.nav, self.daily

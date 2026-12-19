@@ -24,6 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from core.cli_encoding import configure_utf8_streams  # noqa: E402
 from core.app import AppRuntimeConfig, AutonomousCollectorApp, snapshot_to_dict  # noqa: E402
 from core.input_ctrl import SUPPORTED_INPUT_BACKENDS  # noqa: E402
 from core.task import TaskState, TaskTelemetrySnapshot  # noqa: E402
@@ -252,6 +253,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    configure_utf8_streams()
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 

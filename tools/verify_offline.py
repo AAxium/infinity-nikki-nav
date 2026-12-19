@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from core.cli_encoding import configure_utf8_streams
 from examples.build_flows import make
 from start_flow import main as run_flow
 
@@ -51,6 +52,7 @@ def verify(root):
 
 
 if __name__ == '__main__':
+    configure_utf8_streams()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
     raise SystemExit(0 if verify(parser.parse_args().output) else 1)

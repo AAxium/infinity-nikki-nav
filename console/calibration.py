@@ -226,6 +226,8 @@ class Calibration(tk.Toplevel):
             self.open(self.source, Path(path))
 
     def open(self, source, profile=None):
+        source = Path(source)
+        profile = Path(profile) if profile is not None else None
         try:
             frame = load_source(source)
             if profile:
@@ -356,7 +358,7 @@ class Calibration(tk.Toplevel):
         )
 
     def press(self, e):
-        if self.source:
+        if self.source and self.scale > 0:
             self.origin = self.point(e)
 
     def drag(self, e):
@@ -439,6 +441,9 @@ class Calibration(tk.Toplevel):
         self.note.configure(text=f"已删除标记「{name}」。")
 
     def save(self):
+        if not self.selection:
+            self.note.configure(text="请先拖框选取需要保存的区域。")
+            return
         name = self.name.get().strip()
         if not name:
             self.note.configure(text="请先填写新标记名。")
