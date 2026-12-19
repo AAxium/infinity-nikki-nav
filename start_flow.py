@@ -21,6 +21,7 @@ from core.input_ctrl import (
 )
 from core.reference_frame import FULL_HD, check_client, load_source
 from core.safety import SafetyGuard
+from core.input_ctrl.permissions import require_input_access
 from tasks.daily_plan import describe_plan, plan_daily
 from tasks.pursuit import pursue
 from tasks.visual_flow import (
@@ -112,23 +113,40 @@ class Live:
 
     def send(self, step):
         self.check()
+        try:
+            require_input_access(self.window.pid)
+        except (OSError, RuntimeError):
+            self.release()
+            raise
         if self.now() - self.last_frame > 0.2:
             raise RuntimeError('画面已过期')
+        keyboard = self.executor.keyboard
+        failures = keyboard.failed_dispatch_count
         action = step['action']
         if action == 'hold':
             self.executor.keyboard.key_down(step['key'])
         elif action == 'click':
+            import win32api
+
             mouse = self.executor.mouse
             x, y = mouse.norm_to_screen(*step['point'], self.window.client_rect)
             mouse.move_absolute_screen(x, y)
             self.check()
+            try:
+                px, py = win32api.GetCursorPos()
+            except win32api.error as exc:
+                raise RuntimeError('无法确认鼠标位置，已取消点击') from exc
+            if max(abs(px - x), abs(py - y)) > 3:
+                raise RuntimeError('鼠标未到达目标，已取消点击')
             if self.now() - self.last_frame > 0.2:
                 raise RuntimeError('点击前画面已过期')
             try:
-                mouse.mouse_down()
+                if mouse.mouse_down() != 1:
+                    raise RuntimeError('鼠标按下失败')
                 self.guard.estop_event.wait(0.03)
             finally:
-                mouse.mouse_up()
+                if mouse.mouse_up() != 1:
+                    raise RuntimeError('鼠标松开失败，请检查鼠标状态')
         else:
             cmd = ControlCommand(
                 move_vec=DIRECTIONS[step.get('direction', '')],
@@ -138,6 +156,9 @@ class Live:
             ok, reason = self.executor.execute_command(cmd, is_foreground=True)
             if not ok:
                 raise RuntimeError(reason)
+        if keyboard.failed_dispatch_count != failures:
+            self.release()
+            raise RuntimeError(keyboard.last_dispatch_error or '键盘输入失败')
 
     def pause(self):
         self.guard.estop_event.wait(0.035)
@@ -230,6 +251,7 @@ def main(argv=None):
     mode.add_argument('--record', type=Path, help='只读录制到新目录，目标 20 帧/秒')
     parser.add_argument('--seconds', type=int, default=10, help='录制秒数，1 到 30')
     mode.add_argument('--capture', type=Path, help='仅保存一张前台游戏截图')
+    mode.add_argument('--check-input', action='store_true', help='只读检查游戏窗口及输入权限，不发送输入')
     parser.add_argument('--1080p', dest='full_hd', action='store_true', help='仅配合 --capture 保存 1920×1080 客户区原图')
     mode.add_argument('--scan', type=Path, help='从截图识别六项心愿，输出可导入的 JSON')
     parser.add_argument('--report', type=Path, help='回放结果与模拟输入 JSON，写入新文件')
@@ -245,6 +267,21 @@ def main(argv=None):
     try:
         if args.report and not args.replay:
             parser.error('--report 仅用于离线回放')
+        if args.check_input:
+            if sys.platform != 'win32':
+                raise RuntimeError('输入权限检查仅支持 Windows')
+            import win32api
+
+            try:
+                enable_dpi_awareness()
+                window = GameWindowLocator().locate()
+            except win32api.error as exc:
+                raise RuntimeError(f'无法枚举游戏窗口，请在桌面会话重试：{exc}') from exc
+            print(require_input_access(window.pid))
+            if not window.is_foreground:
+                raise RuntimeError('游戏不在前台')
+            print('前台和权限检查通过，未发送输入')
+            return 0
         if args.record and not 1 <= args.seconds <= 30:
             parser.error('录制时间应为 1 到 30 秒')
         if not args.capture and not args.record:

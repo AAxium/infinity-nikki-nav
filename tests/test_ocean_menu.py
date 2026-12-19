@@ -130,9 +130,13 @@ class OceanMenuTest(unittest.TestCase):
 
     def test_live_portrait_stops_and_restores_static_art(self):
         nav = self.nav
-        for index in range(3):
+        # setUp 的 update 可能已播放首帧。每次切到不同模式，确保从静态图开始。
+        initial = nav.mode.get()
+        for offset in range(1, 4):
+            index = (initial + offset) % 3
             nav.choose(index)
             art = nav.art
+            self.assertIsNone(art.live)
             static = nav.itemcget('portrait', 'image')
             art.animate(art.started + 1)
             live = nav.itemcget('portrait', 'image')
