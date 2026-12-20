@@ -71,7 +71,8 @@ label select{color:var(--ink);font-size:15px}
 .files button{font-size:14px;padding:7px 10px}
 #fileError{color:#b21b47;overflow-wrap:anywhere;font-size:14px}
 #marks{max-height:188px;overflow-y:auto;margin-top:10px;display:grid;gap:6px}
-#marks button{display:grid;grid-template-columns:51px 1fr auto;align-items:center;gap:5px;text-align:left;font-size:13px;font-weight:500;padding:6px 9px;min-height:36px}
+#marks button{display:grid;grid-template-columns:63px 1fr auto;align-items:center;gap:5px;text-align:left;font-size:13px;font-weight:500;padding:6px 9px;min-height:36px}
+#cueNow{font-size:14px;color:#176965;min-height:1.5em;margin:0 0 12px;font-variant-numeric:tabular-nums}
 #marks button[aria-current=true]{background:#fff0f6;color:#a72459;border-color:#edb4c9}
 #marks time{font-variant-numeric:tabular-nums}
 #marks strong{color:var(--rose)}
@@ -180,9 +181,10 @@ footer{color:var(--muted);padding:24px 0 32px;font-size:13px;line-height:1.8}
    <label>跳到片段<select id="segment"></select></label>
    <div class="stat">已记录的组末计数<strong id="count"></strong></div>
    <p id="countNote"></p>
-   <p class="small">点击场景跳到对应读数</p>
+   <label>时间线<select id="cueFilter" aria-label="筛选计数或动作线索"></select></label>
+   <p id="cueNow"></p>
    <div id="marks"></div>
-   <p class="box">使用仓库中的相对轨迹。各段独立缩放，原点互不相连。计数来自组末读数，不能确认每枚的拾取位置。</p>
+   <p class="box">点击时间跳转。上升可能来自跳跃、弹床或镜头移动。图标给出候选动作，计数只按组末读数更新。轨迹各段独立缩放，空档不补点。</p>
   </section>
  </aside>
  </div>
@@ -341,6 +343,29 @@ function showTrace(){
   setTimes(traceTimes[0],traceTimes.at(-1));
 }
 
+const cueLabels={jump:'跳跃图标闪光',rise:'画面上升',glide:'飞花滑翔'};
+let visibleMarks=[];
+function listMarks(){
+  const kind=$('cueFilter').value;
+  const {groups,events}=recording;
+  visibleMarks=kind==='groups'
+    ? groups.map(g=>({time:g.time,title:g.scene,badge:g.count+'/40'}))
+    : events.map(([key,time,until],i)=>({key,time,until,title:cueLabels[key],badge:'#'+(i+1)}))
+        .filter(e=>kind==='all'||e.key===kind);
+  $('marks').replaceChildren();
+  for(const item of visibleMarks){
+    const button=document.createElement('button');
+    const stamp=document.createElement('time'),description=document.createElement('span');
+    const badge=document.createElement('strong');
+    stamp.textContent=clock(item.time);
+    description.textContent=item.title;
+    badge.textContent=item.badge;
+    button.append(stamp,description,badge);
+    button.onclick=()=>seek(item.time);
+    $('marks').append(button);
+  }
+  markIndex=-2;
+}
 function showArea(){
   recording=data.areas[$('region').selectedIndex];
   const {groups,name,start,tracks,hz}=recording;
@@ -355,32 +380,33 @@ function showArea(){
     $('segment').add(new Option((i+1)+' / '+tracks.length+'　'+clock(first)+' – '+clock(last),first));
   }
   $('segment').options[0].disabled=true;
-  $('marks').replaceChildren();
+  const menu=$('cueFilter'), prior=menu.value;
+  menu.replaceChildren();
+  menu.add(new Option('结晶组末读数 · '+groups.length,'groups'));
+  menu.add(new Option('全部动作线索 · '+recording.events.length,'all'));
+  for(const [kind,label] of Object.entries(cueLabels)){
+    const count=recording.events.filter(e=>e[0]===kind).length;
+    if(count)menu.add(new Option(label+' · '+count,kind));
+  }
+  if([...menu.options].some(o=>o.value===prior))menu.value=prior;
+  listMarks();
   $('countNote').textContent=groups.at(-1).count<40
     ? '记录止于 '+groups.at(-1).count+'/40，剩余 '+(40-groups.at(-1).count)+' 枚待核实。'
     : '末次读数 40/40';
-  for(const group of groups){
-    const button=document.createElement('button');
-    const stamp=document.createElement('time'), description=document.createElement('span');
-    const count=document.createElement('strong');
-    stamp.textContent=clock(group.time).split('.')[0];
-    description.textContent=group.scene;
-    count.textContent=group.count+'/40';
-    button.append(stamp,description,count);
-    button.onclick=()=>seek(group.time);
-    $('marks').append(button);
-  }
-  activePath=null;markIndex=-2;
-  setTimes(start,finish);
+  activePath=null;
+  setTimes(Math.min(start,recording.events[0]?.[1]??start),finish);
 }
 function renderArea(){
   const {groups,tracks,hz}=recording;
   const sample=Math.floor(now*hz+1e-7);
   const i=tracks.findIndex(t=>t[0]<=sample && sample<t[0]+(t.length-1)/2);
-  const m=groups.findLastIndex(g=>g.time<=now+1e-7);
+  const lastGroup=groups.findLastIndex(g=>g.time<=now+1e-7);
+  $('count').textContent=(lastGroup<0?'—':groups[lastGroup].count)+' / 40';
+  const active=recording.events.filter(([,t,u])=>t<=now+1e-7&&now<Math.max(u,t+.25)+1e-7);
+  $('cueNow').textContent=active.map(([kind])=>cueLabels[kind]).join(' · ')||'当前无动作线索';
+  const m=visibleMarks.findLastIndex(item=>item.time<=now+1e-7);
   if(m!==markIndex){
     markIndex=m;
-    $('count').textContent=(m<0?'—':groups[m].count)+' / 40';
     const list=$('marks');
     [...list.children].forEach((el,j)=>el.setAttribute('aria-current',String(j===m)));
     const current=list.children[m];
@@ -454,6 +480,7 @@ $('swap').onclick=()=>{
 $('blocked').onchange=()=>selectMode('plan');
 data.areas.forEach((area,i)=>$('region').add(new Option(area.name,i)));
 $('region').onchange=()=>selectMode('area');
+$('cueFilter').onchange=()=>{listMarks();renderArea()};
 $('segment').onchange=()=>seek(Number($('segment').value));
 $('position').oninput=()=>seek(Number($('position').value));
 $('restart').onclick=()=>seek(begin);

@@ -28,6 +28,8 @@ python start_gui.py --offline-preview
 2. **模拟记录**。可播放内置的 28 条采样，也可以用下面的命令生成新记录，然后通过“导入 JSONL”打开结果中 `trace_file` 指向的文件。预计结果为 `dry_run=true`、`state=COMPLETED` 和模拟计数 2。每行一个 JSON 对象，字段见 [示例](../examples/offline_trace.jsonl)。只接受同一区域、`clock=simulation`、时间严格递增的 2 至 20,000 条采样，文件上限 4 MiB。错误文件不会替换已加载记录。刷新页面会恢复内置样本。
 3. **分区回放**。选择分区、片段或场景读数，拖动时间轴或切换播放速度。数据源为 [追寻记录](../routes/pursuit.json) 中的 17 区、137 段相对轨迹和 245 个组末读数。每段原点独立，空档不连线，也不推算绝对位置。乐佳朵街区只记录到 38/40，最后两个未知。
 
+分区回放的「时间线」可切换到[攻略录像动作线索](../routes/pursuit_cues.json)。编号对应同区动作报告。落石谷第 8.3 秒和 9.4 秒有画面上升，此时还没有可定位的轨迹。点击 20.1 秒的飞花线索会显示先前已记录的 6/40，到 24 秒才更新到 9/40。播放中极短的提示至少显示 0.25 秒。所有线索均供复核，页面不会发送操作或读取本机游戏。
+
 ```sh
 python start_nav.py --dry-run --learned-json examples/offline_world.json --goal starlight_pursuit=2 --trace-movement
 ```

@@ -15,6 +15,8 @@ python start_gui.py --offline-preview
 
 第一条命令只读检查地图和示例点。第二条打开本机页面，可在五个站点间比较绕障路线、播放模拟记录和查看 17 区相对轨迹。导出单文件用 `python start_nav.py --offline-preview cache/navigation.html`，文件名须未被占用。详见[离线预览说明](docs/offline_preview.md)。
 
+在「分区回放」里切换「时间线」，可按跳跃图标闪光、画面上升和飞花滑翔查看 17 区的 638 条候选线索。点击时间会同步定位相对轨迹和最近一组计数。参见[攻略动作复核与本机标定](docs/pursuit_sections.md#攻略动作复核与本机标定)。
+
 ## 安装
 
 使用 Python 3.12。在项目根目录打开 PowerShell，创建独立环境。桌面入口需要 Python 自带的 Tcl/Tk。

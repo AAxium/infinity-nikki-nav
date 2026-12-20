@@ -61,7 +61,7 @@ def _valid_number(value) -> bool:
     return type(value) in (float, int) and math.isfinite(value)
 
 
-def _recording(name: str, replay: dict) -> dict:
+def _recording(name: str, replay: dict, cues=None) -> dict:
     """每段独立定位。只保留回放需要的数值和读数，去掉源链接。"""
     hz, start, tracks = replay['hz'], replay['start'], replay['tracks']
     if (not _valid_number(hz) or hz <= 0 or not _valid_number(start) or start < 0
@@ -87,7 +87,20 @@ def _recording(name: str, replay: dict) -> dict:
         count, previous = last, when
     if not groups:
         raise ValueError(f'{name} 缺少组末读数')
-    return {'name': name, 'start': start, 'hz': hz, 'tracks': tracks, 'groups': groups}
+    events = []
+    if cues is not None:
+        part = cues['part']
+        if (type(part) is not int or replay['url'] != f'https://www.bilibili.com/video/BV1mBDYBAELq/?p={part}'
+                or not isinstance(cues['events'], list)):
+            raise ValueError(f'{name} 动作线索与参考片不一致')
+        previous = 0
+        for kind, begin, end in cues['events']:
+            if (kind not in ('jump', 'rise', 'glide') or not _valid_number(begin) or not _valid_number(end)
+                    or not previous <= begin <= end <= groups[-1]['time']):
+                raise ValueError(f'{name} 动作类型或时间无效')
+            previous = begin
+            events.append([kind, begin, end])
+    return {'name': name, 'start': start, 'hz': hz, 'tracks': tracks, 'groups': groups, 'events': events}
 
 
 def _trace_sample(path: Path) -> list[dict]:
@@ -119,7 +132,10 @@ def build_preview(root: Path = ROOT) -> str:
     try:
         model = _map_data(root / 'maps' / 'star_sea')
         raw = json.loads((root / 'routes' / 'pursuit.json').read_text(encoding='utf-8'))
-        model['areas'] = [_recording(k, v['replay']) for k, v in raw['routes'].items()]
+        cues = json.loads((root / 'routes' / 'pursuit_cues.json').read_text(encoding='utf-8'))
+        if not isinstance(cues, dict) or cues.keys() != raw['routes'].keys():
+            raise ValueError('动作线索与追寻分区不一致')
+        model['areas'] = [_recording(k, v['replay'], cues[k]) for k, v in raw['routes'].items()]
         if not model['areas']:
             raise ValueError('缺少分区回放')
         model['trace'] = _trace_sample(root / 'examples' / 'offline_trace.jsonl')

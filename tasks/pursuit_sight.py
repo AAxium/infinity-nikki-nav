@@ -32,6 +32,16 @@ class SectionMarkers(Markers):
                 self.ink[name] = ink
         if self.ink.keys() & reserved:
             raise ValueError('计数不能作为界面或完成标记')
+        # 同一计数在亮暗背景上压缩后的笔画有差别。仅接收同框、近似的人工标定样本。
+        self.variants = {}
+        for name, ink in self.ink.items():
+            if '@' not in name:
+                continue
+            base = name.split('@', 1)[0]
+            if (base not in self.ink or self.regions[base][0] != self.regions[name][0]
+                    or _score(ink, self.ink[base]) < .92):
+                raise ValueError(f'计数补充样本与原模板不符 {name}')
+            self.variants.setdefault(base, []).append(ink)
         for name, minimap in self.landmarks.items():
             if any(n not in self.regions or n in reserved or n in self.ink
                    for n in (name, minimap)) or minimap in self.landmarks:
@@ -46,10 +56,13 @@ class SectionMarkers(Markers):
             return super().matches(frame, name, center=center, numeric=numeric)
         box, ref, _ = self.regions[name]
         if name in self.ink:
-            actual, expected = _ink(frame[box]), self.ink[name]
-            delta = cv2.boxFilter(cv2.absdiff(actual, expected), -1, (3, 3),
-                                  borderType=cv2.BORDER_CONSTANT)
-            return bool(delta.max() < 14 and _score(actual, expected) >= .98)
+            actual = _ink(frame[box])
+            for expected in (self.ink[name], *self.variants.get(name, ())):
+                delta = cv2.boxFilter(cv2.absdiff(actual, expected), -1, (3, 3),
+                                      borderType=cv2.BORDER_CONSTANT)
+                if delta.max() < 14 and _score(actual, expected) >= .98:
+                    return True
+            return False
         if name == self.hud:
             return bool(_score(frame[box], ref) >= .85)
         if name in self.landmarks:

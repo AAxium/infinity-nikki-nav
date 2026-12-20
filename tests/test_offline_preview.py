@@ -3,6 +3,7 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -75,10 +76,70 @@ class OfflinePreviewTest(unittest.TestCase):
         self.assertGreater(len(model['plans']['0-1-1']), len(model['plans']['0-1-0']))
         areas = {item['name']: item for item in model['areas']}
         self.assertEqual(len(areas), 17)
+        self.assertEqual(sum(len(a['tracks']) for a in areas.values()), 137)
         self.assertEqual(sum(len(item['groups']) for item in areas.values()), 245)
+        self.assertEqual(sum(len(a['events']) for a in areas.values()), 638)
+        self.assertEqual([e[1] for e in areas['落石谷']['events'] if e[0] == 'glide'], [20.1, 58, 106.8])
         self.assertEqual(areas['乐佳朵街区']['groups'][-1]['count'], 38)
         self.assertTrue(all(row['clock'] == 'simulation' for row in model['trace']))
         self.assertEqual(model['trace'][-1]['collections_succeeded'], 2)
+
+    def test_reject_inconsistent_cue_source_and_time(self):
+        sample = dict(start=10, hz=5, groups=[dict(first=1, last=3, observed=14, scene='高台')],
+                      tracks=[[50, 0, 0]], url='https://www.bilibili.com/video/BV1mBDYBAELq/?p=6')
+        for part, rows in [(5, []), (6, [['key', 10, 10.4]]), (6, [['rise', 12, 11]]),
+                           (6, [['jump', 13, 16]]), (6, [['jump', 11, 11], ['jump', 10, 10]])]:
+            with self.assertRaises(ValueError):
+                _recording('落石谷', sample, dict(part=part, events=rows))
+
+    @unittest.skipUnless(shutil.which('node'), '需要 Node.js 检查离线页面')
+    def test_cue_selection_keeps_count_and_missing_positions_independent(self):
+        harness = r"""
+const html=require('fs').readFileSync(0,'utf8');
+const assert=require('assert/strict');
+class Element {
+  constructor(){this.style={};this.checked=false;this.replaceChildren()}
+  get options(){return this.children}
+  replaceChildren(){this.children=[];this.selectedIndex=0;this.value=''}
+  add(item){this.children.push(item);if(this.children.length===1)this.value=item.value}
+  append(...items){this.children.push(...items)}
+  setAttribute(k,v){this[k]=v}
+  getBoundingClientRect(){return {top:0}}
+}
+const elements={};
+const document={getElementById:id=>elements[id]??=new Element(),querySelectorAll:()=>[],
+  addEventListener(){},createElement:()=>new Element(),createElementNS:()=>new Element()};
+class Option{constructor(text,value){this.text=text;this.value=String(value)}}
+document.getElementById('payload').textContent=html.split('id="payload">')[1].split('</script>')[0];
+const script=html.split('<script>')[1].split('</script>')[0];
+eval(script+`
+$('region').selectedIndex=data.areas.findIndex(a=>a.name==='落石谷');
+$('region').onchange();
+$('cueFilter').value='rise';$('cueFilter').onchange();
+$('marks').children[0].onclick();
+assert.equal(now,8.3);
+assert.equal($('gap').hidden,false);
+assert.equal($('count').textContent,'— / 40');
+$('cueFilter').value='glide';$('cueFilter').onchange();
+assert.equal($('marks').children.length,3);
+$('marks').children[0].onclick();
+assert.equal(now,20.1);
+assert.equal($('count').textContent,'6 / 40');
+assert.equal($('cueNow').textContent,'飞花滑翔');
+seek(22);
+assert.equal($('gap').hidden,false);
+assert.equal($('marker').style.display,'none');
+seek(24);
+assert.equal($('count').textContent,'9 / 40');
+$('region').selectedIndex=data.areas.findIndex(a=>a.name==='乐佳朵街区');
+$('region').onchange();seek(end);
+assert.equal($('count').textContent,'38 / 40');
+assert.equal($('cueFilter').value,'groups');
+`);
+"""
+        result = subprocess.run([shutil.which('node'), '-e', harness], input=build_preview().encode(),
+                                capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr.decode('utf8', errors='replace'))
 
     def test_reject_corrupt_relative_tracks_and_out_of_order_counts(self):
         sample = dict(start=0, hz=5, groups=[
