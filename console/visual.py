@@ -520,6 +520,7 @@ class Navigation(OceanPage):
         self.settings = False
         self.calibrate = ttk.Button(self, text="视觉标定中心", command=self.open_calibration, cursor="hand2")
         self.options = ttk.Button(self, text='设置', command=self.toggle_settings, cursor='hand2')
+        self.preview = ttk.Button(self, text='地图与回放', command=self.open_preview, cursor='hand2')
         self.plan = ttk.Button(self, text='进入心愿规划', style='Action.TButton', command=lambda: self.switch(1), cursor='hand2')
         self.guide = ttk.Button(self, text='跟跑手册', style='TButton', cursor='hand2')
         self.pursue = ttk.Button(self, text='执行标定路线', style='Route.Action.TButton', cursor='hand2')
@@ -539,13 +540,21 @@ class Navigation(OceanPage):
         else:
             self.resume_animation('running')
         state = 'disabled' if running else 'normal'
-        for widget in (self.goal, self.trace_box, self.start, self.options, self.calibrate,
+        for widget in (self.goal, self.trace_box, self.start, self.options, self.calibrate, self.preview,
                        self.guide, self.prepare, self.pursue, self.trial, self.record_route,
                        self.sections, self.plan, *self.routes.values()):
             widget.configure(state=state)
         self.tabs.tab(1, state=state)
         self.cancel.configure(state='normal' if running else 'disabled')
         self.schedule()
+
+    def open_preview(self):
+        if self.settings and not self.running:
+            from console.offline_preview import open_preview
+            try:
+                self.status.set(open_preview())
+            except (ValueError, OSError) as exc:
+                self.status.set(f'无法生成离线预览 · {exc}')
 
     def open_calibration(self):
         if self.settings and not self.running:
@@ -766,7 +775,8 @@ class Navigation(OceanPage):
             return
         self.start.configure(text='开始模拟' if self.settings else '开始采集')
         if self.settings:
-            self.place_control(self.calibrate, x + 240, y + 346, 210, 54)
+            self.place_control(self.preview, x + 240, y + 296, 210, 50)
+            self.place_control(self.calibrate, x + 240, y + 360, 210, 50)
             self.text(x, y + 333, '模拟目标', 19)
             self.text(x, y + 389, '星光追寻   ×   2', 21, BERRY)
         else:

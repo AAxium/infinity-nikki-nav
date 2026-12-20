@@ -81,6 +81,11 @@ class DynamicObstacle:
     def is_expired(self, now_monotonic: float) -> bool:
         return self.expires_at is not None and float(now_monotonic) >= float(self.expires_at)
 
+    def intersects_segment(self, a: WorldCoord, b: WorldCoord) -> bool:
+        return _segment_intersects_circle(
+            a.x, a.y, b.x, b.y, self.center.x, self.center.y, self.radius_world
+        )
+
     def contains_xy(self, x: float, y: float) -> bool:
         dx = float(x) - float(self.center.x)
         dy = float(y) - float(self.center.y)
@@ -392,8 +397,13 @@ class TerrainMap:
 
     def grid_to_world(self, gx: int, gy: int) -> WorldCoord:
         b = self._region.bounds
-        wx = float(b.min_x) + (float(gx) + 0.5) * self._cell_size_world
-        wy = float(b.min_y) + (float(gy) + 0.5) * self._cell_size_world
+        # 默认网格行列数向上取整，最右列与最下行可能只有一部分在地图内。
+        size = self._cell_size_world
+        left = float(b.min_x) + float(gx) * size
+        top = float(b.min_y) + float(gy) * size
+        width = min(size, b.max_x - left) if left < b.max_x else size
+        height = min(size, b.max_y - top) if top < b.max_y else size
+        wx, wy = left + width / 2, top + height / 2
         return WorldCoord(
             region_id=self._region.region_id,
             x=wx,
@@ -548,8 +558,10 @@ class TerrainMap:
         start: WorldCoord,
         end: WorldCoord,
         now_monotonic: Optional[float] = None,
+        *,
+        prevent_corner_cutting: bool = True,
     ) -> bool:
-        """检测两点连线间是否存在不可通行地形或硬阻断动态障碍。"""
+        """按真实端点逐格检验视线，经过格角时可要求两侧均可通行。"""
         if start.region_id != self._region.region_id or end.region_id != self._region.region_id:
             return False
         if not self.is_passable(start, now_monotonic=now_monotonic):
@@ -563,21 +575,35 @@ class TerrainMap:
                 continue
             if now_monotonic is not None and obs.is_expired(now_monotonic):
                 continue
-            if _segment_intersects_circle(
-                float(start.x),
-                float(start.y),
-                float(end.x),
-                float(end.y),
-                float(obs.center.x),
-                float(obs.center.y),
-                float(obs.radius_world),
-            ):
+            if obs.intersects_segment(start, end):
                 return False
 
-        gx0, gy0 = self.world_to_grid(start)
-        gx1, gy1 = self.world_to_grid(end)
-        for gx, gy in _bresenham_cells(gx0, gy0, gx1, gy1):
-            if not self.is_grid_passable(gx, gy, now_monotonic=now_monotonic):
+        # 按越过网格边界的时间顺序遍历。仅采样两格中心间的像素会漏掉
+        # 短暂穿越的格子，并可能在平滑时重新切过 A* 已避开的障碍角。
+        x, y = self.world_to_grid(start)
+        ex, ey = self.world_to_grid(end)
+        sx, sy = (1 if ex > x else -1), (1 if ey > y else -1)
+        dx, dy = end.x - start.x, end.y - start.y
+        bounds, size = self.region.bounds, self.cell_size_world
+
+        def clear(i: int, j: int) -> bool:
+            return self.is_grid_passable(i, j, now_monotonic=now_monotonic)
+
+        if not clear(x, y):
+            return False
+        while (x, y) != (ex, ey):
+            # 已到终点所在列或行的轴不再前进，也不对水平/垂直线做除零运算。
+            tx = math.inf if x == ex else (bounds.min_x + (x + (sx > 0)) * size - start.x) / dx
+            ty = math.inf if y == ey else (bounds.min_y + (y + (sy > 0)) * size - start.y) / dy
+            if math.isclose(tx, ty, rel_tol=1e-12, abs_tol=1e-12):
+                if prevent_corner_cutting and not (clear(x + sx, y) and clear(x, y + sy)):
+                    return False
+                x, y = x + sx, y + sy
+            elif tx < ty:
+                x += sx
+            else:
+                y += sy
+            if not clear(x, y):
                 return False
         return True
 

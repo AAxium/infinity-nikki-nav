@@ -154,8 +154,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         '--learned-json',
         type=str,
-        default='data/learned_world.json',
-        help='视频学习导出的独立资源点 JSON 路径（空库时自动加载）',
+        default=None,
+        help='资源点 JSON。--check-maps 只校验显式传入的文件，其他模式默认 data/learned_world.json',
     )
     parser.add_argument(
         '--learn-video',
@@ -215,6 +215,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument('--dt', type=float, default=0.1, help='单步时间步长（秒）')
     parser.add_argument('--telemetry', type=str, default='', help='遥测快照 JSON 输出路径')
     parser.add_argument('--control-inbox', type=str, default='', help='控制台指令信箱路径')
+    offline = parser.add_mutually_exclusive_group()
+    offline.add_argument('--check-maps', action='store_true', help='只读校验 --maps-root 下的区域，打印 JSON 后退出')
+    offline.add_argument('--offline-preview', type=Path, metavar='FILE.html',
+                         help='用内置样本导出独立预览页后退出，不打开数据库')
     parser.add_argument('--dry-run', action='store_true', help='启用离线仿真干跑模式（零物理键鼠发送）')
     parser.add_argument(
         '--probe-live',
@@ -257,6 +261,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 
+    if args.offline_preview is not None:
+        from console.offline_preview import export_preview
+        try:
+            print(export_preview(args.offline_preview))
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        return 0
+
+    if args.check_maps:
+        from core.mapping.audit import audit_maps
+        points = Path(args.learned_json) if args.learned_json else None
+        report = audit_maps(Path(args.maps_root), points, fallback=args.region.strip() or 'wishfield')
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if report['ok'] else 2
+
     if args.learn_only:
         if not (args.learn_video or args.videos or args.video_dir):
             parser.error('--learn-only 需要指定视频或视频目录')
@@ -281,7 +300,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.control_inbox
         else (None if (dry_run or probe_live) else Path('cache/nav_control_inbox.json'))
     )
-    learned_json = Path(args.learned_json) if args.learned_json else None
+    learned_path = 'data/learned_world.json' if args.learned_json is None else args.learned_json
+    learned_json = Path(learned_path) if learned_path else None
     preferred_mats: tuple[str, ...] = ()
     if not args.learn_only and not probe_live:
         try:

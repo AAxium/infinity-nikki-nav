@@ -506,6 +506,7 @@ def run_pursuit_session(profile, stop, messages, mode):
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description='星海导航独立桌面入口')
+    parser.add_argument('--offline-preview', action='store_true', help='只打开本机离线预览，不启动 Tk 或任务引擎')
     parser.add_argument(
         '--assist-mode',
         action='store_true',
@@ -515,16 +516,27 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
+    parser = build_arg_parser()
+    parsed = parser.parse_args(list(argv) if argv is not None else [])
+    initial_assist = bool(assist_mode or parsed.assist_mode)
+    headless = sys.platform.startswith('linux') and not os.environ.get('DISPLAY')
+    if parsed.offline_preview or (headless and not initial_assist):
+        from console.offline_preview import open_preview
+        from core.cli_encoding import configure_utf8_streams
+        configure_utf8_streams()
+        if not parsed.offline_preview:
+            print('当前 Linux 会话没有图形显示器，使用本地离线预览。', file=sys.stderr)
+        try:
+            print(open_preview())
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        return
+
     import tkinter as tk
     import webbrowser
     from tkinter import filedialog, ttk
 
     from console.daily import DailyPanel
-
-    initial_assist = bool(assist_mode)
-    if argv is not None:
-        parsed = build_arg_parser().parse_args(list(argv))
-        initial_assist = initial_assist or bool(parsed.assist_mode)
 
     os.chdir(Path(__file__).resolve().parent)
     root = tk.Tk()

@@ -1,0 +1,96 @@
+"""浏览器无需联网或 Tk 的离线预览导出与独立入口契约。"""
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import start_gui
+from console import offline_preview
+from console.offline_preview import ROOT, _recording, build_preview, export_preview
+
+
+class OfflinePreviewTest(unittest.TestCase):
+    def test_standalone_cli_creates_new_page_and_preserves_existing_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / '离线 预览.html'
+            args = [sys.executable, str(ROOT / 'start_nav.py'), '--offline-preview', str(output)]
+            result = subprocess.run(args, cwd=directory, capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(output.read_text(encoding='utf-8'), build_preview())
+            output.write_text('keep', encoding='utf-8')
+            result = subprocess.run(args, cwd=directory, capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(output.read_text(encoding='utf-8'), 'keep')
+            self.assertFalse((Path(directory) / 'data').exists())
+
+    def test_gui_browser_entry_without_tk_or_task(self):
+        with tempfile.TemporaryDirectory() as directory:
+            file = export_preview(Path(directory) / '示例.html')
+            with (patch.object(offline_preview, 'export_preview', return_value=file),
+                  patch.object(offline_preview.webbrowser, 'open', return_value=True) as browser,
+                  patch.object(start_gui, 'AutonomousCollectorApp') as app,
+                  patch('builtins.print')):
+                start_gui.main(['--offline-preview'])
+                browser.assert_called_once_with(file.as_uri())
+                app.assert_not_called()
+
+    def test_no_display_uses_browser_instead_of_starting_tk(self):
+        with (patch.object(sys, 'platform', 'linux'), patch.dict(os.environ, {'DISPLAY': ''}),
+              patch.object(offline_preview, 'open_preview') as preview, patch('builtins.print')):
+            start_gui.main([])
+            preview.assert_called_once_with()
+
+    def test_trace_data_excludes_extra_fields_and_rejects_bad_timestamps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'sim.jsonl'
+            row = dict(clock='simulation', ts=1, region_id='demo', state='test', x=1, y=2,
+                       collections_succeeded=0, local_path='private')
+            for last in (dict(ts=2), dict(ts=0), dict(ts=2, clock='monotonic'),
+                         dict(ts=2, region_id='other'), dict(ts=2, y=float('nan'))):
+                with self.subTest(last=last):
+                    path.write_text(json.dumps(row) + '\n' + json.dumps(row | last), encoding='utf-8')
+                    if last == dict(ts=2):
+                        self.assertNotIn('local_path', offline_preview._trace_sample(path)[0])
+                    else:
+                        with self.assertRaises(ValueError):
+                            offline_preview._trace_sample(path)
+
+    def test_plans_and_recorded_area_data(self):
+        page = build_preview()
+        self.assertNotIn('<!--OFFLINE_DATA-->', page)
+        self.assertNotIn('<script src=', page)
+        self.assertIn("default-src 'none'", page)
+        model = json.loads(page.split('id="payload">')[1].split('</script>')[0])
+        self.assertEqual(len(model['plans']), 40)
+        for key, path in model['plans'].items():
+            start, end, _ = map(int, key.split('-'))
+            self.assertNotEqual(start, end)
+            self.assertEqual(path[0], model['stations'][start]['point'])
+            self.assertEqual(path[-1], model['stations'][end]['point'])
+        self.assertGreater(len(model['plans']['0-1-1']), len(model['plans']['0-1-0']))
+        areas = {item['name']: item for item in model['areas']}
+        self.assertEqual(len(areas), 17)
+        self.assertEqual(sum(len(item['groups']) for item in areas.values()), 245)
+        self.assertEqual(areas['乐佳朵街区']['groups'][-1]['count'], 38)
+        self.assertTrue(all(row['clock'] == 'simulation' for row in model['trace']))
+        self.assertEqual(model['trace'][-1]['collections_succeeded'], 2)
+
+    def test_reject_corrupt_relative_tracks_and_out_of_order_counts(self):
+        sample = dict(start=0, hz=5, groups=[
+            dict(first=1, last=1, observed=0.5, scene='甲'),
+            dict(first=2, last=4, observed=2, scene='乙'),
+        ], tracks=[[0, 0, 0, 3, 4], [8, 0, 0]])
+        self.assertEqual(_recording('示例', sample)['tracks'], sample['tracks'])
+        for tracks in ([], [[0, 0]], [[0, 0, 0], [0, 1, 1]], [[0, float('inf'), 3]]):
+            with self.subTest(tracks=tracks), self.assertRaises(ValueError):
+                _recording('示例', sample | {'tracks': tracks})
+        for change in (dict(observed=0.5), dict(first=1), dict(last=41)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                invalid = deepcopy(sample)
+                invalid['groups'][1].update(change)
+                _recording('示例', invalid)

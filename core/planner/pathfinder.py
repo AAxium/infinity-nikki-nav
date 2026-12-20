@@ -215,6 +215,7 @@ class TerrainPathfinder:
                     raw_waypoints[anchor],
                     raw_waypoints[probe],
                     now_monotonic=now_monotonic,
+                    prevent_corner_cutting=self._config.prevent_corner_cutting,
                 ):
                     continue
                 direct_cost = self._segment_weighted_cost(
@@ -239,6 +240,9 @@ class TerrainPathfinder:
         goal_cell: Tuple[int, int],
         now_monotonic: Optional[float] = None,
         cost_cache: Optional[Dict[Tuple[int, int], float]] = None,
+        *,
+        start_world: Optional[WorldCoord] = None,
+        goal_world: Optional[WorldCoord] = None,
     ) -> Tuple[List[Tuple[int, int]], float, int, Optional[str]]:
         """在 TerrainMap 栅格上执行 8 邻域地形加权 A* 搜索。"""
         cache: Dict[Tuple[int, int], float] = cost_cache if cost_cache is not None else {}
@@ -258,10 +262,19 @@ class TerrainPathfinder:
                 if snapped is None:
                     return [], math.inf, 0, 'GOAL_IMPASSABLE'
                 gx, gy = snapped
+                goal_world = None
             else:
                 return [], math.inf, 0, 'GOAL_IMPASSABLE'
 
+        # 小型硬障碍可能位于两个可通行格心之间。仅在存在活动硬障碍时
+        # 检查候选边，首尾沿用精确坐标，与输出的折线和视线平滑保持一致。
+        blocks = [obs for obs in self._terrain_map.list_dynamic_obstacles(now_monotonic)
+                  if obs.is_hard_block]
         if (sx, sy) == (gx, gy):
+            if start_world and goal_world and any(
+                obs.intersects_segment(start_world, goal_world) for obs in blocks
+            ):
+                return [], math.inf, 1, 'NO_PATH_FOUND'
             return [(sx, sy)], 0.0, 1, None
 
         cell_size = self._terrain_map.cell_size_world
@@ -308,6 +321,8 @@ class TerrainPathfinder:
                 return [], math.inf, expanded, 'MAX_EXPANSIONS_EXCEEDED'
 
             curr_cell_cost = self._cell_cost_cached(cx, cy, cache, now_monotonic)
+            if blocks:
+                edge_start = start_world if curr == start_cell and start_world else self._terrain_map.grid_to_world(cx, cy)
             for dx, dy, step_mult, is_diag in neighbors_spec:
                 nx, ny = cx + dx, cy + dy
                 nxt = (nx, ny)
@@ -326,6 +341,10 @@ class TerrainPathfinder:
                 tentative_g = curr_g + step_cost
                 prev_g = g_score.get(nxt)
                 if prev_g is None or tentative_g < prev_g:
+                    if blocks:
+                        edge_end = goal_world if nxt == goal_cell and goal_world else self._terrain_map.grid_to_world(nx, ny)
+                        if any(obs.intersects_segment(edge_start, edge_end) for obs in blocks):
+                            continue
                     g_score[nxt] = tentative_g
                     came_from[nxt] = curr
                     f = tentative_g + self._heuristic(nx, ny, gx, gy)
@@ -357,9 +376,8 @@ class TerrainPathfinder:
                 planning_ms=(time.perf_counter() - t0) * 1000.0,
                 failure_reason='START_IMPASSABLE',
             )
-        if self._config.snap_goal_radius_cells == 0 and not self._terrain_map.is_passable(
-            goal, now_monotonic=now_monotonic
-        ):
+        goal_passable = self._terrain_map.is_passable(goal, now_monotonic=now_monotonic)
+        if self._config.snap_goal_radius_cells == 0 and not goal_passable:
             return PathPlanResult(
                 reachable=False,
                 mode='UNREACHABLE',
@@ -375,6 +393,8 @@ class TerrainPathfinder:
             goal_cell,
             now_monotonic=now_monotonic,
             cost_cache=cost_cache,
+            start_world=start,
+            goal_world=goal if goal_passable else None,
         )
         if err is not None or not grid_path:
             return PathPlanResult(
@@ -386,14 +406,15 @@ class TerrainPathfinder:
             )
 
         raw_waypoints = [self._terrain_map.grid_to_world(gx, gy) for gx, gy in grid_path]
-        if len(raw_waypoints) == 1:
-            raw_waypoints = [start, goal] if (start.x != goal.x or start.y != goal.y) else [start]
-            if len(raw_waypoints) == 2:
+        # 吸附到起点所在格时，不能再把被阻断的原目标追加到结果中。
+        exact_goal = grid_path[-1] == goal_cell and goal_passable
+        raw_waypoints[0] = start
+        if exact_goal and len(raw_waypoints) == 1:
+            if start.x != goal.x or start.y != goal.y:
+                raw_waypoints.append(goal)
                 total_cost = self._segment_weighted_cost(start, goal, cost_cache, now_monotonic)
-        else:
-            raw_waypoints[0] = start
-            if grid_path[-1] == goal_cell and self._terrain_map.is_passable(goal, now_monotonic=now_monotonic):
-                raw_waypoints[-1] = goal
+        elif exact_goal:
+            raw_waypoints[-1] = goal
 
         smoothed = self._smooth_waypoints(raw_waypoints, cost_cache, now_monotonic)
         est_time = total_cost / self._config.move_speed_world_per_sec

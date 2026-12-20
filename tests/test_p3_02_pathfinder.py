@@ -83,6 +83,35 @@ class TerrainPathfinderTest(unittest.TestCase):
                 self.assertTrue(tmap.is_grid_passable(x1, y0), '发生斜向穿角')
                 self.assertTrue(tmap.is_grid_passable(x0, y1), '发生斜向穿角')
 
+    def test_smoothing_checks_actual_crossings_and_preserves_corner_policy(self) -> None:
+        terrain = TerrainMap.create_passable_default(_make_region(50), cell_size_world=10)
+        terrain.set_cell_terrain(1, 0, TerrainType.CLIFF_IMPASSABLE)
+        start, goal = terrain.grid_to_world(0, 0), terrain.grid_to_world(4, 4)
+        for a, b in ((start, goal), (goal, start)):
+            route = TerrainPathfinder(terrain).plan_walk_path(a, b)
+            self.assertTrue(route.reachable)
+            self.assertGreater(len(route.waypoints), 2)
+            for p, q in zip(route.waypoints, route.waypoints[1:]):
+                self.assertTrue(terrain.is_line_of_sight_clear(p, q))
+        free = TerrainPathfinder(terrain, config=PathfinderConfig(prevent_corner_cutting=False))
+        self.assertEqual(free.plan_walk_path(start, goal).waypoints, [start, goal])
+        # 两端不在格心时，格心连线无法反映线段实际穿过的障碍。
+        near_corner = WorldCoord('r1', 9, 1)
+        for a, b in ((near_corner, goal), (goal, near_corner)):
+            self.assertFalse(terrain.is_line_of_sight_clear(a, b, prevent_corner_cutting=False))
+
+    def test_snap_to_start_never_restores_an_impassable_goal(self) -> None:
+        terrain = TerrainMap.create_passable_default(_make_region(50), cell_size_world=10)
+        terrain.set_cell_terrain(1, 0, TerrainType.CLIFF_IMPASSABLE)
+        planner = TerrainPathfinder(terrain, config=PathfinderConfig(snap_goal_radius_cells=1))
+        start = WorldCoord('r1', 3, 7)
+        route = planner.plan_walk_path(start, terrain.grid_to_world(1, 0))
+        self.assertTrue(route.reachable)
+        self.assertEqual(route.waypoints, [start])
+        self.assertEqual((route.total_cost, route.estimated_time_sec), (0, 0))
+        nearby = WorldCoord('r1', 8, 7)
+        self.assertEqual(planner.plan_walk_path(start, nearby).waypoints, [start, nearby])
+
     def test_weighted_astar_prefers_road_over_shallow_water(self) -> None:
         region = _make_region(120.0)
         tmap = TerrainMap.create_passable_default(region, cell_size_world=10.0, default_terrain=TerrainType.ROAD)
@@ -145,6 +174,58 @@ class TerrainPathfinderTest(unittest.TestCase):
         res_budget = pf_tiny.plan_walk_path(start, goal, now_monotonic=110.0)
         self.assertFalse(res_budget.reachable)
         self.assertEqual(res_budget.failure_reason, 'MAX_EXPANSIONS_EXCEEDED')
+
+    def test_block_between_cell_centers_forces_detour_until_expiry(self) -> None:
+        terrain = TerrainMap.create_passable_default(_make_region(50), cell_size_world=10)
+        terrain.add_dynamic_obstacle(DynamicObstacle(
+            'thin', 'r1', WorldCoord('r1', 10, 5), radius_world=1, is_hard_block=True, expires_at=7,
+        ))
+        start, goal = terrain.grid_to_world(0, 0), terrain.grid_to_world(1, 0)
+        for smoothing in (False, True):
+            planner = TerrainPathfinder(terrain, config=PathfinderConfig(enable_los_smoothing=smoothing))
+            detour = planner.plan_walk_path(start, goal, now_monotonic=6)
+            self.assertTrue(detour.reachable)
+            self.assertGreater(len(detour.waypoints), 2)
+            for a, b in zip(detour.waypoints, detour.waypoints[1:]):
+                self.assertTrue(terrain.is_line_of_sight_clear(a, b, now_monotonic=6))
+            self.assertEqual(planner.plan_walk_path(start, goal, now_monotonic=7).waypoints, [start, goal])
+
+    def test_subcell_obstacle_uses_actual_endpoints(self) -> None:
+        terrain = TerrainMap.create_passable_default(_make_region(50), cell_size_world=10)
+        planner = TerrainPathfinder(terrain)
+        terrain.add_dynamic_obstacle(DynamicObstacle(
+            'tiny', 'r1', WorldCoord('r1', 6, 2), radius_world=1, is_hard_block=True,
+        ))
+        start = WorldCoord('r1', 1, 2)
+        # 同一格中没有可供 A* 展开的边，不能把碰撞的直线当作可达路线。
+        self.assertFalse(planner.plan_walk_path(start, WorldCoord('r1', 9, 2)).reachable)
+        goal = WorldCoord('r1', 18, 2)
+        for a, b in ((start, goal), (goal, start)):
+            detour = planner.plan_walk_path(a, b)
+            self.assertTrue(detour.reachable)
+            self.assertGreater(len(detour.waypoints), 2)
+            self.assertTrue(all(terrain.is_line_of_sight_clear(p, q)
+                                for p, q in zip(detour.waypoints, detour.waypoints[1:])))
+
+    def test_detour_through_partial_edge_cells_stays_on_map(self) -> None:
+        for size in (41, 44, 45, 47, 50):
+            for vertical in (True, False):
+                with self.subTest(size=size, vertical=vertical):
+                    terrain = TerrainMap.create_passable_default(_make_region(size), cell_size_world=10)
+                    if vertical:
+                        terrain.set_rect_terrain(2, 0, 2, 3, TerrainType.CLIFF_IMPASSABLE)
+                        goal = terrain.grid_to_world(3, 0)
+                    else:
+                        terrain.set_rect_terrain(0, 2, 3, 2, TerrainType.CLIFF_IMPASSABLE)
+                        goal = terrain.grid_to_world(0, 3)
+                    corner = terrain.grid_to_world(4, 4)
+                    self.assertEqual((corner.x, corner.y), ((40 + size) / 2,) * 2)
+                    self.assertEqual(terrain.world_to_grid(corner), (4, 4))
+                    route = TerrainPathfinder(terrain).plan_walk_path(terrain.grid_to_world(0, 0), goal)
+                    self.assertTrue(route.reachable)
+                    self.assertTrue(all(terrain.is_passable(wp) for wp in route.waypoints))
+                    self.assertTrue(all(terrain.is_line_of_sight_clear(a, b)
+                                        for a, b in zip(route.waypoints, route.waypoints[1:])))
 
     def test_hybrid_teleport_routing_and_fallbacks(self) -> None:
         region = _make_region(600.0)

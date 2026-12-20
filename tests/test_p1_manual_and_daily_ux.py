@@ -117,6 +117,7 @@ function runScenario(opts) {
     area: makeEl('area'),
     cues: makeEl('cues'),
     replayFile: makeEl('replayFile'),
+    replayReset: makeEl('replayReset', {hidden:true}),
     replayVideo: makeEl('replayVideo'),
     replayState: makeEl('replayState'),
     wardrobe: makeEl('wardrobe'),
@@ -245,6 +246,45 @@ s1.els.list.dispatch('click', {
 });
 if (s1.els.area.value !== '蜗牛农场') throw new Error('Preview button did not switch area');
 if (s1.store.get('nikki-pursuit-area-BV1YRkDzdEbM') !== '蜗牛农场') throw new Error('Preview click did not persist area');
+
+// Selecting another file must detach the old clip, including when validation fails.
+const local = runScenario({});
+const {replayFile:file,replayVideo:video,replayState:state,replayReset:reset,cues}=local.els;
+let created=0, released=0, stops=0, prevented=0;
+local.ctx.URL=class extends URL {
+  static createObjectURL() { return 'blob:local-'+(++created); }
+  static revokeObjectURL() { released++; }
+};
+video.pause=()=>{stops++};
+video.load=()=>{};
+function selectClip(name, duration) {
+  file.files=[{name}];
+  file.onchange();
+  if (video.onloadedmetadata) {
+    video.currentSrc=video.src;
+    video.duration=duration;
+    video.onloadedmetadata();
+  }
+}
+const correct='BV1mBDYBAELq_p16.mp4';
+selectClip(correct,120);
+if (video.hidden || video.currentTime!==14) throw Error('Cannot load synthetic local replay');
+const obsolete = video.ontimeupdate;
+selectClip('wrong.mp4',120);
+obsolete();
+if (!video.hidden || !state.textContent.includes('当前分区需要') || released!==1 || !stops) throw Error('Old video survived replacement');
+const fakeLink={getAttribute:()=> 'https://www.bilibili.com/video/BV1mBDYBAELq/?p=16&t=16'};
+cues.onclick({target:{closest:()=>fakeLink},preventDefault:()=>{prevented++}});
+if (prevented!==1) throw Error('Bad local file opened network link');
+selectClip(correct,8);
+if (!video.hidden || !state.textContent.includes('时长不足')) throw Error('Accepted too short video');
+selectClip(correct,120);
+reset.onclick();
+if (!reset.hidden || !video.hidden || released!==3) throw Error('Reset did not release the clip');
+selectClip(correct,120);
+local.els.area.value='落石谷';
+local.els.area.onchange();
+if (created!==released) throw Error('Old area clip not released');
 
 // 2. Corrupted JSON read recovers persistent=true when setItem succeeds + restores saved area
 const s2 = runScenario({

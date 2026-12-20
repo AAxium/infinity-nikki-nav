@@ -4,6 +4,17 @@
 
 优先使用 **1920×1080（1K）游戏客户区**，保持游戏界面缩放不变。心愿识别、追寻标定、回放及采集回执可直接使用 1080p 客户区原图。已有 960×540 配置可继续离线使用。实机心愿要求 1920×1080 客户区，积分、体力、可选库存及消费数字需使用 1080p 原图重新标定，框坐标仍用 960×540。追寻和自动采集要求客户区为 16:9 且至少 960×540。已通过合成画面测试，尚待国服实机验证。
 
+## 离线地图与回放
+
+使用下方安装步骤准备 Python 3.12 环境后，在项目根目录运行以下命令。已有导出的 HTML 时，可直接用浏览器打开，无需安装依赖。
+
+```sh
+python start_nav.py --check-maps --learned-json examples/offline_world.json
+python start_gui.py --offline-preview
+```
+
+第一条命令只读检查地图和示例点。第二条打开本机页面，可在五个站点间比较绕障路线、播放模拟记录和查看 17 区相对轨迹。导出单文件用 `python start_nav.py --offline-preview cache/navigation.html`，文件名须未被占用。详见[离线预览说明](docs/offline_preview.md)。
+
 ## 安装
 
 使用 Python 3.12。在项目根目录打开 PowerShell，创建独立环境。桌面入口需要 Python 自带的 Tcl/Tk。
