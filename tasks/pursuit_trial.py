@@ -15,6 +15,7 @@ class Node:
     label: str
     landmark: tuple[int, int, int, int]
     count: int = 0
+    terrain: tuple[int, int, int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -36,9 +37,14 @@ NODES = {
     },
     'valley': {
         'takeoff': Node('落石谷起跳点', (353, 101, 89, 60)),
-        'net': Node('织梦网', (376, 46, 179, 78)),
+        'net': Node('织梦网前的矮石', (376, 46, 179, 78)),
         'platform': Node('落石谷高台', (461, 117, 75, 42), 1),
         'three': Node('第一组三颗', (84, 180, 54, 13), 3),
+    },
+    # 同为三颗时，尚未转向的高台与已对准灰石的画面不同。不能直接接续。
+    'valley-ridge': {
+        'aligned': Node('已对准灰石上的三颗结晶', (526, 60, 123, 40), 3, (519, 150, 162, 64)),
+        'six': Node('岩台六颗', (84, 180, 54, 13), 6),
     },
 }
 LEGS = {
@@ -47,10 +53,12 @@ LEGS = {
     'fence': Leg('lamp', 'W', 1.55),
     'takeoff': Leg('net', 'W', 1.2, 'jump'),
     'platform': Leg('three', 'W', 1.2),
+    'aligned': Leg('six', 'W', 1.2, 'jump'),
 }
 OBJECTIVE = (77, 141, 130, 29)
 TOTAL = (490, 104, 20, 14)
 DIGIT = (478, 104, 10, 14)
+FIRST_DIGIT = (121, 182, 8, 10)
 MAP = (59, 23, 67, 62)
 INVITE = (327, 253, 66, 18)
 LOCAL = Path('cache/pursuit-local')
@@ -68,7 +76,10 @@ def regions(name):
     if name == 'invite':
         return (INVITE,)
     node = next(nodes[name] for nodes in NODES.values() if name in nodes)
-    return OBJECTIVE, TOTAL, DIGIT, MAP, node.landmark
+    boxes = (OBJECTIVE, TOTAL, DIGIT, MAP, node.landmark)
+    if name in NODES['valley-ridge']:
+        boxes += (FIRST_DIGIT,)
+    return boxes + ((node.terrain,) if node.terrain else ())
 
 
 class TrialViews:
@@ -85,6 +96,11 @@ class TrialViews:
                 required.add('invite')
             if required.intersection(refs) and not required.issubset(refs):
                 raise ValueError(f'{area} 试跑标定图不完整')
+        if 'aligned' in refs:
+            if 'three' not in refs or _similar(refs['aligned'], refs['three'], DIGIT) < .89:
+                raise ValueError('灰石试跑需要同一分区已确认的三颗模板')
+            if _similar(refs['aligned'], refs['six'], DIGIT) >= .89:
+                raise ValueError('灰石试跑的三颗、六颗模板无法区分')
         for name, frame in refs.items():
             for x, y, w, h in regions(name):
                 if frame[y:y+h, x:x+w].std(axis=(0, 1)).max() < 10:
@@ -125,6 +141,8 @@ class TrialViews:
             ref = self.refs[name]
             if (_similar(frame, ref, DIGIT) >= .89
                     and _similar(frame, ref, MAP) >= .85
+                    and (name not in NODES['valley-ridge'] or _similar(frame, ref, FIRST_DIGIT) >= .90)
+                    and (not node.terrain or _similar(frame, ref, node.terrain, 8) >= .78)
                     and _similar(frame, ref, node.landmark, 8) >= .78):
                 hits.append(name)
         if len(hits) > 1:

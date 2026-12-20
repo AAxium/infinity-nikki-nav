@@ -10,8 +10,9 @@ import numpy as np
 
 from start_flow import Live
 from start_gui import run_pursuit_session
-from tasks.pursuit_trial import DIGIT, INVITE, NODES, OBJECTIVE, TOTAL, TrialViews, run_trial
-from tools.calibrate_trial import build, extract
+from tasks.pursuit_trial import DIGIT, FIRST_DIGIT, INVITE, MAP, NODES, OBJECTIVE, TOTAL, TrialViews, run_trial
+from tools.calibrate_trial import add_ridge, build, extract
+from tools.replay_valley import counter_frames
 
 
 class Device:
@@ -64,6 +65,7 @@ class TrialTest(unittest.TestCase):
                 if node.count == 0:
                     copy_box(frame, hud, DIGIT)
                 cls.frames[name] = frame
+        copy_box(cls.frames['aligned'], cls.frames['three'], DIGIT)
         cls.frames['invite'] = hud
         cls.refs = {name: extract(name, f) for name, f in cls.frames.items()}
         cls.views = TrialViews(cls.refs)
@@ -97,6 +99,40 @@ class TrialTest(unittest.TestCase):
         self.assertEqual(self.device.events, [('jump', 'W'), 'release'])
         self.run_frames('platform', 'platform', 'three', 'three', 'three')
         self.assertEqual(self.device.events, [('move', 'W'), 'release'])
+
+    def test_ridge_requires_aligned_start_and_stops_at_six(self):
+        self.run_frames('three', 'three')
+        self.assertEqual(self.device.events, [])
+        with self.assertRaisesRegex(ValueError, '两帧'):
+            self.run_frames('aligned', 'three')
+        self.assertEqual(self.device.events, [])
+        result = self.run_frames('aligned', 'aligned', 'six', 'six', 'six')
+        self.assertIn('岩台六颗', result)
+        self.assertEqual(self.device.events, [('jump', 'W'), 'release'])
+
+    def test_ridge_requires_both_counters_map_crystals_and_terrain(self):
+        node = NODES['valley-ridge']['aligned']
+        for box in (DIGIT, FIRST_DIGIT, MAP, node.landmark, node.terrain):
+            with self.subTest(box=box):
+                frame = self.frames['aligned'].copy()
+                copy_box(frame, self.frames['six'], box)
+                with self.assertRaisesRegex(ValueError, '未匹配'):
+                    self.run_frames(frame)
+                self.assertEqual(self.device.events, [])
+
+    def test_ridge_total_alone_releases_but_does_not_confirm(self):
+        wrong = self.frames['six'].copy()
+        copy_box(wrong, self.frames['aligned'], FIRST_DIGIT)
+        with self.assertRaisesRegex(TimeoutError, '岩台六颗'):
+            self.run_frames('aligned', 'aligned', *([wrong] * 55))
+        self.assertEqual(self.device.events, [('jump', 'W'), 'release'])
+        self.assertLess(self.device.clock, 1.5)
+
+    def test_ridge_rejects_disconnected_or_ambiguous_templates(self):
+        with self.assertRaisesRegex(ValueError, '三颗模板'):
+            TrialViews({n: self.refs[n] for n in ('aligned', 'six')})
+        with self.assertRaisesRegex(ValueError, '无法区分'):
+            TrialViews(dict(self.refs, six=self.refs['aligned']))
 
     def test_unknown_screen_neither_sent_nor_saved(self):
         with self.assertRaisesRegex(ValueError, '追寻任务栏'):
@@ -174,6 +210,23 @@ class TrialTest(unittest.TestCase):
         views = TrialViews.load(folder)
         self.assertEqual(views.identify(self.frames['takeoff']), 'takeoff')
         self.assertFalse(views.refs['net'][475:].any())
+        self.assertIsNone(views.identify(self.frames['aligned']))
+        names = ('takeoff', 'platform', 'side', 'aligned', 'fence', 'slope', 'six', 'lamp', 'net', 'invite')
+        anchors = [(i, self.frames[names[n]]) for n, i in counter_frames().items()]
+        with (patch('tools.replay_valley.read_video', return_value=anchors),
+              patch('tools.calibrate_trial.load_reference', side_effect=self.frames.get)):
+            with self.assertRaisesRegex(ValueError, '重合'):
+                add_ridge(folder, 'three', 'six', None)
+            with self.assertRaisesRegex(ValueError, '3 颗'):
+                add_ridge(folder, 'six', 'aligned', None)
+            self.assertFalse((folder / 'valley-ridge').exists())
+            add_ridge(folder, 'aligned', 'six', None)
+            with self.assertRaisesRegex(ValueError, '不能覆盖'):
+                add_ridge(folder, 'aligned', 'six', None)
+        extended = TrialViews.load(folder)
+        self.assertEqual(extended.identify(self.frames['aligned']), 'aligned')
+        self.assertEqual(extended.identify(self.frames['six']), 'six')
+        self.assertFalse(extended.refs['aligned'][475:].any())
 
     def test_gui_session_connects_once_and_honors_countdown_stop(self):
         messages = SimpleQueue()

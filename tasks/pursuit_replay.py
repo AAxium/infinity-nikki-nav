@@ -140,14 +140,18 @@ class CounterReader:
                           for k, v in templates.items()}
         self.previous = None
 
-    def read(self, patch):
+    def classify(self, patch):
+        """单帧读数只用于校验标定素材。跟跑进度必须通过 read 连续确认。"""
         gray = counter_detail(patch)
         scores = sorted(((float(cv2.matchTemplate(gray, template, cv2.TM_CCOEFF_NORMED).max()), k)
                          for k, template in self.templates.items()), reverse=True)
         best, count = scores[0]
         if best < 0.84 or best - scores[1][0] < 0.04:
-            self.previous = None
             return None
+        return count
+
+    def read(self, patch):
+        count = self.classify(patch)
         previous, self.previous = self.previous, count
         return count if count == previous else None
 
