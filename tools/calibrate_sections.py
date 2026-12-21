@@ -19,6 +19,17 @@ from tasks.visual_flow import Markers
 from tools.record_pursuit import write_json
 
 
+# 仅对应 BV1mBDYBAELq 原片。时间使用原片秒数，区间右端不含。
+# 这些线索仍在复核页显示，不能当成主动输入导入路线。
+EXCLUDED_VIDEO_WINDOWS = {
+    6: ((10.3, 10.7, '织梦网弹升'), (16.0, 16.3, '下灰石转向'),
+        (17.7, 18.0, '沿坡跑向蓝花'), (85.8, 86.1, '织梦网弹升')),
+    9: ((4052 / 30, 4352 / 30, '提前展示的后段插片'),),
+    12: ((125.3, 125.6, '地面踢击'), (137.1, 137.2, '站在浮云上')),
+    16: ((27.6, 27.7, '站立切换按键栏'), (33.1, 33.2, '已落地沿屋脊跑动')),
+}
+
+
 def add_video_steps(spec, evidence, links):
     """只把人工复核的事件落到本机地标。视频不提供键位、鼠标量或按住时长。"""
     area = spec['area']
@@ -45,6 +56,12 @@ def add_video_steps(spec, evidence, links):
         if (not math.isfinite(event['start']) or event['start'] < 0
                 or event['start'] <= previous.get((i, path), -1)):
             raise ValueError('同一路径的动作须按原片时间递增')
+        end = event.get('end', event['start'])
+        if not math.isfinite(end) or end < event['start']:
+            raise ValueError('动作结束时间无效')
+        for begin, stop, reason in EXCLUDED_VIDEO_WINDOWS.get(part, ()):
+            if event['start'] < stop and end >= begin:
+                raise ValueError(f'P{part} 事件 {n} 与{reason}重合，不能作为主动输入')
         previous[i, path] = event['start']
         step = dict(action=action, before=[first], after=[last], timeout=1.2,
                     evidence=dict(source=evidence['source'], id=n, second=event['start'], kind=event['kind']))

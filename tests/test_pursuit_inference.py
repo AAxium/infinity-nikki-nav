@@ -105,6 +105,30 @@ class ImportTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 add_video_steps(deepcopy(self.spec), evidence, links)
 
+    def test_confirmed_passive_motion_cutaways_and_hud_flashes_are_not_inputs(self):
+        for area, part, start, end, kind in [
+                ('落石谷', 6, 10.3, 10.6, 'rise'), ('落石谷', 6, 85.8, 86, 'rise'),
+                ('落石谷', 6, 16, 16.2, 'rise'), ('落石谷', 6, 17.7, 17.9, 'rise'),
+                ('布灵村', 9, 135, 135.1, 'rise'), ('布灵村', 9, 141.2, 141.4, 'rise'),
+                ('迷雾森林', 12, 125.3, 125.3, 'jump'), ('迷雾森林', 12, 125.5, 125.5, 'jump'),
+                ('迷雾森林', 12, 137.1, 137.1, 'jump'), ('蒂多尼村', 16, 27.6, 27.6, 'jump'),
+                ('蒂多尼村', 16, 33.1, 33.1, 'jump')]:
+            with self.subTest(area=area, t=start):
+                spec = dict(deepcopy(self.spec), area=area)
+                evidence = dict(draft=True, area=area, source=f'BV1mBDYBAELq_p{part}.mp4',
+                                events=[dict(id=1, kind=kind, start=start, end=end)])
+                with self.assertRaisesRegex(ValueError, '不能作为主动输入'):
+                    add_video_steps(spec, evidence, [self.jump])
+                self.assertEqual(spec['sections'][0]['steps'], [])
+
+    def test_video_exclusions_are_source_specific_and_end_at_cut_back(self):
+        spec = dict(deepcopy(self.spec), area='布灵村')
+        evidence = dict(self.evidence, area=spec['area'], source='BV1mBDYBAELq_p9.mp4',
+                        events=[dict(id=1, kind='rise', start=10.3),
+                                dict(id=2, kind='rise', start=4352 / 30)])
+        add_video_steps(spec, evidence, [self.jump, (1, 'steps', 'rock', 'end', 2, 'jump', 'W')])
+        self.assertEqual(len(spec['sections'][0]['steps']), 2)
+
     def test_calibration_extra_zero_and_blocked_screen(self):
         rng = np.random.default_rng(19)
         f = rng.integers(0, 90, (540, 960, 3), np.uint8)

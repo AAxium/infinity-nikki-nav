@@ -35,10 +35,11 @@ GATES = {
     '蓝花前': (6, 549),
     '九颗': (9, None),
 }
-# wait 表示等待原片显示下一地标，不推算转向鼠标量。
+# 等待原片显示下一地标。触网后由织梦网弹升，转向也没有实测鼠标量。
+CAMERA_TARGETS = {'左转对准岩台', '沿星光左转'}
 LEGS = (
     ('jump', '矮平石', 1.5), ('jump', '织梦网前', 1.5),
-    ('jump', '高台', 2.8), ('move', '三颗', 1.0),
+    ('wait', '高台', 2.8), ('move', '三颗', 1.0),
     ('wait', '左转对准岩台', 1.4), ('jump', '灰石', 2.0),
     ('move', '六颗', 1.1), ('wait', '沿星光左转', 2.5),
     ('move', '蓝花前', 1.1), ('jump', '九颗', 1.6),
@@ -146,8 +147,9 @@ def verify(samples, refs):
     gates = []
     for step in compile_steps(steps, markers, {}):
         execute([step], markers, device, log=lambda _: None)
-        gates.append(dict(target=step['after'][0], frame=device.index, second=round(device.now(), 3),
-                          camera_unverified=step['action'] == 'wait'))
+        target = step['after'][0]
+        gates.append(dict(target=target, frame=device.index, second=round(device.now(), 3),
+                          action=step['action'], camera_unverified=target in CAMERA_TARGETS))
     return dict(simulation=True, area='落石谷', readings=device.readings, gates=gates,
                 proposed_inputs=device.actions)
 

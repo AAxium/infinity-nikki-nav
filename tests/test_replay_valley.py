@@ -25,8 +25,18 @@ class ValleyReplayTest(unittest.TestCase):
         self.assertEqual([r['target'] for r in result['gates']], list(GATES)[1:])
         turns = [g['target'] for g in result['gates'] if g['camera_unverified']]
         self.assertEqual(turns, ['左转对准岩台', '沿星光左转'])
-        self.assertEqual(len(result['proposed_inputs']), 8)
-        self.assertFalse(any(a['target'] in turns for a in result['proposed_inputs']))
+        waits = [g['target'] for g in result['gates'] if g['action'] == 'wait']
+        self.assertEqual(waits, ['高台', *turns])
+        self.assertEqual([a['target'] for a in result['proposed_inputs']],
+                         ['矮平石', '织梦网前', '三颗', '灰石', '六颗', '蓝花前', '九颗'])
+
+    def test_bounce_still_needs_the_platform_before_collecting(self):
+        other = self.samples[0].scene
+        for sample in self.samples:
+            if np.array_equal(sample.scene, self.refs[GATES['高台'][1]][0]):
+                sample.scene = other
+        with self.assertRaises((ValueError, TimeoutError)):
+            verify(self.samples, self.refs)
 
     def test_scene_and_map_must_match_on_a_different_frame(self):
         check = Evidence(self.refs)
