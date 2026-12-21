@@ -13,6 +13,7 @@ from start_gui import run_pursuit_session
 from tasks.pursuit_trial import DIGIT, FIRST_DIGIT, INVITE, MAP, NODES, OBJECTIVE, TOTAL, TrialViews, run_trial
 from tools.calibrate_trial import add_ridge, build, extract
 from tools.replay_valley import counter_frames
+from tests.test_pursuit_camera import RidgeSimulator, make_map
 
 
 class Device:
@@ -109,6 +110,49 @@ class TrialTest(unittest.TestCase):
         result = self.run_frames('aligned', 'aligned', 'six', 'six', 'six')
         self.assertIn('岩台六颗', result)
         self.assertEqual(self.device.events, [('jump', 'W'), 'release'])
+
+    def ridge_scenes(self):
+        frames = {k: v.copy() for k, v in self.frames.items()}
+        copy_box(frames['three'], make_map(114, (2, 4)), MAP)
+        copy_box(frames['aligned'], make_map(65), MAP)
+        views = TrialViews({k: extract(k, f) for k, f in frames.items()})
+        return views, frames
+
+    def test_chain_only_runs_in_explicit_ridge_mode(self):
+        views, frames = self.ridge_scenes()
+        device = RidgeSimulator(frames)
+        result = run_trial(views, device, lambda _: None, self.root, ridge=True)
+        self.assertIn('岩台六颗', result)
+        actions = [step['action'] for step in device.events]
+        self.assertEqual(actions[0], 'move')
+        self.assertIn('turn', actions)
+        self.assertEqual(actions[-2:], ['move', 'jump'])
+        self.assertFalse(device.walking)
+        for start in ('three', 'aligned', 'six'):
+            device = RidgeSimulator(frames, start)
+            result = run_trial(views, device, lambda _: None, self.root, ridge=True)
+            self.assertIn('岩台六颗', result)
+            self.assertEqual(sum(s['action'] == 'jump' for s in device.events), int(start != 'six'))
+        device = RidgeSimulator(frames)
+        result = run_trial(views, device, lambda _: None, self.root)
+        self.assertIn('第一组三颗', result)
+        self.assertEqual(len(device.events), 1)
+
+    def test_ridge_aborts_on_interruption_before_walking(self):
+        views, frames = self.ridge_scenes()
+        for box, expected in [(INVITE, '联机邀请'), (DIGIT, '计数意外归零'), (FIRST_DIGIT, '三颗计数'),
+                              (MAP, '小地图地标')]:
+            with self.subTest(box=box):
+                blocked = frames['three'].copy()
+                copy_box(blocked, frames['invite'], box)
+                device = RidgeSimulator(frames, 'three', blocked)
+                with self.assertRaisesRegex(ValueError, expected):
+                    run_trial(views, device, lambda _: None, self.root, ridge=True)
+                self.assertEqual([event['action'] for event in device.events], ['turn'])
+        device = RidgeSimulator(frames, 'takeoff')
+        with self.assertRaisesRegex(ValueError, '起点'):
+            run_trial(views, device, lambda _: None, self.root, ridge=True)
+        self.assertFalse(device.events)
 
     def test_ridge_requires_both_counters_map_crystals_and_terrain(self):
         node = NODES['valley-ridge']['aligned']
@@ -245,6 +289,9 @@ class TrialTest(unittest.TestCase):
             run_pursuit_session(None, stop, messages, 'trial')
             live.assert_called_once()
             trial.assert_called_once_with(self.views, live.return_value, messages.put)
+            trial.reset_mock()
+            run_pursuit_session(None, stop, messages, 'ridge')
+            trial.assert_called_once_with(self.views, live.return_value, messages.put, ridge=True)
             self.assertIsNone(messages.get_nowait())
 
     def test_release_error_is_fatal(self):

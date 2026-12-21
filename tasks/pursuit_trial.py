@@ -8,6 +8,7 @@ import time
 import cv2
 
 from core.reference_frame import load_reference
+from tasks.pursuit_camera import RidgeControl
 
 
 @dataclass(frozen=True)
@@ -213,7 +214,44 @@ class Trial:
             previous = seen
         raise TimeoutError(f'未确认{goal}，已松键')
 
-    def run(self):
+    def run_ridge(self, name):
+        if name not in ('platform', 'three', 'aligned', 'six'):
+            raise ValueError('落石谷连跑需要高台一颗、三颗或已对准灰石的起点')
+        if name == 'six':
+            return '已在岩台六颗，停止连跑'
+        refs = self.views.refs
+        if 'aligned' not in refs:
+            raise ValueError('落石谷连跑需要灰石标定图')
+        controller = RidgeControl(refs['three'], refs['aligned'])
+        if name == 'platform':
+            self.travel('platform', LEGS['platform'])
+            name = 'three'
+
+        def observe():
+            seen = self.observe('motion', 'three')
+            frame = self.samples['motion']
+            if seen not in (None, 'three', 'aligned'):
+                raise ValueError('高台位置异常')
+            if not any(_similar(frame, refs[key], DIGIT) >= .89
+                       and _similar(frame, refs[key], FIRST_DIGIT) >= .90
+                       for key in ('three', 'aligned')):
+                raise ValueError('高台三颗计数不一致')
+            return controller.read(frame, seen == 'aligned')
+
+        if name == 'three':
+            controller.align(self.device, observe, self.note)
+        else:
+            for _ in range(2):
+                self.device.pause()
+                pose = observe()
+                if (not pose.aligned or abs(pose.angle - controller.target) > 5
+                        or abs(controller.check_path(pose)) > 1):
+                    raise ValueError('起跳朝向或位置不稳定')
+        self.samples = {'start': self.samples['motion']}
+        self.travel('aligned', LEGS['aligned'])
+        return '落石谷连跑已确认岩台六颗，停止'
+
+    def run(self, *, ridge=False):
         first = self.observe('start')
         if first is None:
             raise ValueError('未匹配试跑起点，请核对位置、朝向和计数')
@@ -222,6 +260,8 @@ class Trial:
             raise ValueError('两帧位置不一致')
         name = first
         self.note('定位到' + self.views.nodes[name].label)
+        if ridge:
+            return self.run_ridge(name)
         while name in LEGS:
             leg = LEGS[name]
             if 'settled' in self.samples:
@@ -244,12 +284,12 @@ class Trial:
                     (folder / f'{phase}.png').write_bytes(data.tobytes())
 
 
-def run_trial(views, device, log, root=RUNS):
+def run_trial(views, device, log, root=RUNS, *, ridge=False):
     trial = Trial(views, device, log)
     stopped = True
     try:
         try:
-            result = trial.run()
+            result = trial.run(ridge=ridge)
         finally:
             device.release()
         trial.note(result)

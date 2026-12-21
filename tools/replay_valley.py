@@ -12,7 +12,9 @@ import numpy as np
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from core.vision.heading import angular_diff_deg
 from tasks.pursuit import KNOWLEDGE
+from tasks.pursuit_camera import GUIDE, view_angle
 from tasks.pursuit_replay import CounterReader, MAP_LAYOUTS, counter_patch, map_signature, signature
 from tasks.visual_flow import compile_steps, execute
 from tools.record_pursuit import write_json
@@ -154,6 +156,25 @@ def verify(samples, refs):
                 proposed_inputs=device.actions)
 
 
+def measure_turns(gates, angles):
+    """复核原片镜头的转向。不能把视频角度直接用作客户端鼠标位移。"""
+    turns = []
+    for previous, gate in zip(gates, gates[1:]):
+        if not gate['camera_unverified']:
+            continue
+        start, end = previous['frame'], gate['frame']
+        valid = [(i, angles[i]) for i in range(start, end+1) if angles[i] is not None]
+        if (len(valid) < max(6, .65 * (end-start+1)) or valid[0][0] > start+3
+                or valid[-1][0] < end-3):
+            raise ValueError(f"{gate['target']} 的视野扇形证据不足")
+        changes = [angular_diff_deg(b, a) for (_, a), (_, b) in zip(valid, valid[1:])]
+        if not -135 <= sum(changes) <= -30 or sum(d for d in changes if d > 0) > 15:
+            raise ValueError(f"{gate['target']} 与原片左转不一致")
+        turns.append(dict(target=gate['target'], first_frame=valid[0][0], last_frame=valid[-1][0],
+                          samples=len(valid), left_degrees=-sum(changes)))
+    return turns
+
+
 def run(path):
     anchors = counter_frames()
     scenes = {i for _, i in GATES.values() if i is not None}
@@ -161,10 +182,17 @@ def run(path):
     reader = CounterReader({n: counter_patch(frames[i]) for n, i in anchors.items()})
     refs = {i: (signature(frames[i]), map_signature(frames[i], MAP_LAYOUTS[0])) for i in scenes}
     source = read_video(path, range(FIRST, anchors[9]+1))
+    angles = {}
+
+    def samples():
+        for i, f in source:
+            angles[i] = view_angle(f, GUIDE)
+            yield Sample(i, reader.read(counter_patch(f)), signature(f), map_signature(f, MAP_LAYOUTS[0]))
+
     try:
-        samples = (Sample(i, reader.read(counter_patch(f)), signature(f), map_signature(f, MAP_LAYOUTS[0]))
-                   for i, f in source)
-        return verify(samples, refs)
+        result = verify(samples(), refs)
+        result['guide_turns'] = measure_turns(result['gates'], angles)
+        return result
     finally:
         source.close()
 

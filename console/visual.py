@@ -496,7 +496,7 @@ class OceanPage(tk.Canvas):
 class Navigation(OceanPage):
     hints = (
         '填写今日心愿，计算达到满奖所需的时间和体力。',
-        '本地试跑会自动移动，仅支持蒂多尼村和落石谷已标定短段。',
+        '落石谷连跑从高台一颗或三颗启动，自动转向、前进和跳跃至六颗。',
         '将向游戏发送键鼠输入。按键采集须标定拾取回执才能计数。',
     )
     row_step = (-12, 82)
@@ -522,12 +522,13 @@ class Navigation(OceanPage):
         self.options = ttk.Button(self, text='设置', command=self.toggle_settings, cursor='hand2')
         self.preview = ttk.Button(self, text='地图与回放', command=self.open_preview, cursor='hand2')
         self.plan = ttk.Button(self, text='进入心愿规划', style='Action.TButton', command=lambda: self.switch(1), cursor='hand2')
-        self.guide = ttk.Button(self, text='跟跑手册', style='TButton', cursor='hand2')
+        self.guide = ttk.Button(self, text='跟跑手册', style='Route.Tool.TButton', cursor='hand2')
         self.pursue = ttk.Button(self, text='执行标定路线', style='Route.Action.TButton', cursor='hand2')
         self.prepare = ttk.Button(self, text='预选能力', style='Route.Action.TButton', cursor='hand2')
-        self.record_route = ttk.Button(self, text='只读录制', cursor='hand2')
-        self.sections = ttk.Button(self, text='分段补跑', cursor='hand2')
+        self.record_route = ttk.Button(self, text='只读录制', style='Route.Tool.TButton', cursor='hand2')
+        self.sections = ttk.Button(self, text='分段补跑', style='Route.Tool.TButton', cursor='hand2')
         self.trial = ttk.Button(self, text='本地试跑', style='Route.Action.TButton', cursor='hand2')
+        self.ridge = ttk.Button(self, text='落石谷连跑', style='Route.Tool.TButton', cursor='hand2')
         self.routes = {key: ttk.Button(self, text=name, style='Guide.TButton', cursor='hand2')
                        for key, name, _ in self.paths}
         self.bind('<Up>', lambda _: self.choose((self.mode.get() - 1) % len(self.modes)))
@@ -542,7 +543,7 @@ class Navigation(OceanPage):
         state = 'disabled' if running else 'normal'
         for widget in (self.goal, self.trace_box, self.start, self.options, self.calibrate, self.preview,
                        self.guide, self.prepare, self.pursue, self.trial, self.record_route,
-                       self.sections, self.plan, *self.routes.values()):
+                       self.sections, self.ridge, self.plan, *self.routes.values()):
             widget.configure(state=state)
         self.tabs.tab(1, state=state)
         self.cancel.configure(state='normal' if running else 'disabled')
@@ -833,15 +834,19 @@ class Navigation(OceanPage):
         if not daily:
             ttk.Style(self).configure('Route.Action.TButton', width=0, padding=(5, 5),
                                       font=(FONT, -max(14, round(18 * self.s)), 'bold'))
+            ttk.Style(self).configure('Route.Tool.TButton', width=0, padding=(3, 4),
+                                      font=(FONT, -max(13, round(16 * self.s))))
             self.place_control(self.prepare, x, y + 510, 126, 56)
             self.place_control(self.pursue, x + 138, y + 510, 164, 56)
             self.place_control(self.trial, x + 314, y + 510, 136, 56)
-            self.place_control(self.cancel if self.running else self.guide, x + 320, y + 586, 130, 46)
             if self.running:
+                self.place_control(self.cancel, x + 320, y + 586, 130, 46)
                 self.text(x, y + 610, '5 秒内切回游戏  ·  F12 / End 急停', 14, MUTED, False)
             else:
-                self.place_control(self.record_route, x, y + 586, 144, 46)
-                self.place_control(self.sections, x + 156, y + 586, 152, 46)
+                self.place_control(self.record_route, x, y + 586, 102, 46)
+                self.place_control(self.sections, x + 110, y + 586, 102, 46)
+                self.place_control(self.ridge, x + 220, y + 586, 120, 46)
+                self.place_control(self.guide, x + 348, y + 586, 102, 46)
             return
         button = self.plan
         self.poly(BERRY, x + 10, y + 522, x + 451, y + 522, x + 436, y + 582, x - 5, y + 582)

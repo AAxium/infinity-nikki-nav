@@ -68,11 +68,14 @@ class OceanMenuTest(unittest.TestCase):
         for geometry in ['920x590', '1160x720']:
             self.root.geometry(geometry)
             self.root.update()
-            buttons = [nav.record_route, nav.sections, nav.guide]
+            buttons = [nav.record_route, nav.sections, nav.ridge, nav.guide]
             boxes = [nav.bbox(f'control-{id(widget)}') for widget in buttons]
             self.assertTrue(all(boxes))
+            for button in buttons:
+                self.assertGreaterEqual(button.winfo_width(), button.winfo_reqwidth())
             self.assertLess(boxes[0][2], boxes[1][0])
             self.assertLess(boxes[1][2], boxes[2][0])
+            self.assertLess(boxes[2][2], boxes[3][0])
             self.assertLessEqual(boxes[0][3], nav.winfo_height())
         nav.set_running(True)
         self.root.update()

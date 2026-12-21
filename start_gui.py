@@ -455,7 +455,7 @@ def run_session(
 
 
 def run_pursuit_session(profile, stop, messages, mode):
-    label = {'prepare': '预选', 'route': '路线', 'trial': '试跑',
+    label = {'prepare': '预选', 'route': '路线', 'trial': '试跑', 'ridge': '落石谷连跑',
              'record': '录制', 'sections': '分段补跑'}[mode]
     try:
         from core.input_ctrl import GameWindowLocator, Win32BitBltCapture
@@ -465,7 +465,7 @@ def run_pursuit_session(profile, stop, messages, mode):
         from tasks.pursuit_trial import TrialViews, run_trial
         from tasks.visual_flow import load_profile
 
-        if mode == 'trial':
+        if mode in ('trial', 'ridge'):
             views = TrialViews.load()
         elif mode != 'record':
             config, markers = load_profile(profile)
@@ -486,6 +486,9 @@ def run_pursuit_session(profile, stop, messages, mode):
                 record(dest, capture, guard, area, region, seconds, stop, messages.put)
                 return
             device = Live(capture, guard, stop)
+            if mode == 'ridge':
+                run_trial(views, device, messages.put, ridge=True)
+                return
             if mode == 'trial':
                 run_trial(views, device, messages.put)
                 return
@@ -743,6 +746,8 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
             prompt = '5 秒内切回挑战固定起点，将自动补跑。F12 / End 急停。'
         elif mode == 'trial':
             prompt = '5 秒内切回追寻挑战，确认位置后自动移动。F12 / End 急停。'
+        elif mode == 'ridge':
+            prompt = '5 秒内切回落石谷高台，自动转向、前进和跳跃至六颗。F12 / End 急停。'
         else:
             title = '选择标定文件，5 秒后执行游戏路线' if mode == 'route' else '选择追寻标定文件，5 秒后预选能力'
             profile = filedialog.askopenfilename(title=title, filetypes=[('JSON', '*.json')])
@@ -772,6 +777,7 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
     panel.prepare.configure(command=prepare)
     panel.pursue.configure(command=lambda: prepare('route'))
     panel.trial.configure(command=lambda: prepare('trial'))
+    panel.ridge.configure(command=lambda: prepare('ridge'))
     panel.record_route.configure(command=lambda: prepare('record'))
     panel.sections.configure(command=lambda: prepare('sections'))
     panel.cancel.configure(command=request_cancel)
