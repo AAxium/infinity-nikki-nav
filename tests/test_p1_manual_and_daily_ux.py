@@ -188,6 +188,10 @@ function runScenario(opts) {
 
 // 1. Default load: verify P16/P17 URLs, durations, nodes, conditional, search, preview button
 const s1 = runScenario({});
+if (s1.els.area.value !== '心愿洞窟') throw Error('Default route is not P3');
+const cave = runScenario({hash:'#cave',initialStorage:{'nikki-pursuit-area-BV1YRkDzdEbM':'落石谷'}});
+if (cave.els.area.value !== '心愿洞窟' || !cave.els.cues.innerHTML.includes('10 / 17 / 13') ||
+    !cave.els.replayState.textContent.includes('_p3.mp4')) throw Error('Cave shortcut mismatch');
 for (const option of Object.keys(vm.runInContext('knowledge.routes', s1.ctx))) {
   s1.els.area.value = option;
   s1.els.area.onchange();
@@ -248,7 +252,7 @@ if (s1.els.area.value !== '蜗牛农场') throw new Error('Preview button did no
 if (s1.store.get('nikki-pursuit-area-BV1YRkDzdEbM') !== '蜗牛农场') throw new Error('Preview click did not persist area');
 
 // Selecting another file must detach the old clip, including when validation fails.
-const local = runScenario({});
+const local = runScenario({hash:'#village'});
 const {replayFile:file,replayVideo:video,replayState:state,replayReset:reset,cues}=local.els;
 let created=0, released=0, stops=0, prevented=0;
 local.ctx.URL=class extends URL {

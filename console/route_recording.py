@@ -12,7 +12,8 @@ class RecordingDialog(simpledialog.Dialog):
         self.area = ttk.Combobox(master, values=list(ROUTES), state='readonly')
         self.region = ttk.Combobox(master, values=['只存画面，不生成坐标', *maps], state='readonly')
         self.seconds = ttk.Spinbox(master, from_=1, to=600, increment=10)
-        self.seconds.set('120')
+        self.area.set('心愿洞窟')
+        self.seconds.set('300')
         self.region.current(0)
         for i, (label, widget) in enumerate((('追寻分区', self.area), ('匹配底图', self.region),
                                             ('秒数 (1–600)', self.seconds))):

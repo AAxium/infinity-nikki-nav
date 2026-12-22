@@ -68,7 +68,8 @@ class OceanMenuTest(unittest.TestCase):
         for geometry in ['920x590', '1160x720']:
             self.root.geometry(geometry)
             self.root.update()
-            buttons = [nav.record_route, nav.sections, nav.ridge, nav.guide]
+            self.assertEqual(nav.paths[0][1], '心愿洞窟')
+            buttons = [nav.record_route, nav.sections, nav.cave, nav.guide]
             boxes = [nav.bbox(f'control-{id(widget)}') for widget in buttons]
             self.assertTrue(all(boxes))
             for button in buttons:

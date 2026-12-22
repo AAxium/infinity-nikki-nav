@@ -517,13 +517,49 @@
         "变小"
       ],
       "nodes": [],
+      "section_totals": [10, 17, 13],
       "segments": [
+        {
+          "second": 12,
+          "action": "进入洞道",
+          "note": "沿洞口斜坡进入，先核对第一组 3 颗。第一段共 10 颗。",
+          "conditional": false,
+          "landmark": "洞口斜坡"
+        },
+        {
+          "second": 28,
+          "action": "左转",
+          "note": "转向噗灵所在的石道，先收左边的结晶，到 6 颗再去找黄色垂绳。",
+          "conditional": false,
+          "landmark": "石道转角"
+        },
         {
           "second": 31,
           "action": "变大",
           "note": "可选，方便控制收集范围。",
           "conditional": true,
           "landmark": "变大准备"
+        },
+        {
+          "second": 51,
+          "action": "变小",
+          "note": "确认变小能力已装备，切换后沿黄色垂绳爬升。注意避开绳上的尖刺。",
+          "conditional": false,
+          "landmark": "第一段垂绳"
+        },
+        {
+          "second": 67,
+          "action": "攀爬",
+          "note": "沿第二根绳上行，抵达岩壁转角后向左看，收至 10/40。",
+          "conditional": false,
+          "landmark": "第二段垂绳"
+        },
+        {
+          "second": 96,
+          "action": "核对进度",
+          "note": "第一段应为 10/10。第二段共 17 颗，从这里进入水上路线。",
+          "conditional": false,
+          "landmark": "灯笼旁第二锚点"
         },
         {
           "second": 118,
@@ -533,9 +569,16 @@
           "landmark": "小船落点"
         },
         {
+          "second": 131,
+          "action": "跳跃",
+          "note": "小船一组收至 14 颗，经过荷叶收至 17 颗。跳上岩岸后左转。",
+          "conditional": false,
+          "landmark": "荷叶与岩岸"
+        },
+        {
           "second": 144,
           "action": "变小",
-          "note": "切换后再进小洞，出来时原路返回。",
+          "note": "切换后进小洞收齐 4 颗，累计到 21/40 再折返。",
           "conditional": false,
           "landmark": "小洞入口"
         },
@@ -547,11 +590,53 @@
           "landmark": "出洞返程"
         },
         {
+          "second": 185,
+          "action": "漂浮",
+          "note": "从岩缝边缘起跳，漂浮到对面岩台，收至 24 颗。",
+          "conditional": false,
+          "landmark": "断岩缺口"
+        },
+        {
+          "second": 193,
+          "action": "漂浮",
+          "note": "别漏掉水潭边的三颗，核对总数 27/40、第二段 17/17。",
+          "conditional": false,
+          "landmark": "小水潭"
+        },
+        {
+          "second": 197,
+          "action": "变小",
+          "note": "沿黄色垂绳爬进发光洞道。第三段共 13 颗，经过锚点时累计仍为 27 颗。",
+          "conditional": false,
+          "landmark": "第三段垂绳"
+        },
+        {
+          "second": 217,
+          "action": "借云弹起",
+          "note": "经粉云前往炮台，途中收至 30/40。确认这三颗后再进大炮。",
+          "conditional": false,
+          "landmark": "粉云与炮台"
+        },
+        {
           "second": 229,
           "action": "大炮",
-          "note": "确认发射方向再移动。",
+          "note": "按炮口方向发射。飞行中计数栏暂时消失，等重新出现后核对 34/40，再沿岩壁收至 37/40。",
           "conditional": false,
           "landmark": "大炮发射口"
+        },
+        {
+          "second": 245,
+          "action": "跨越荷叶",
+          "note": "从浅水区跃上荷叶，再从岩边跳上高岩，沿瀑布边往金色光圈走。",
+          "conditional": false,
+          "landmark": "浅水岩岸"
+        },
+        {
+          "second": 253,
+          "action": "核对进度",
+          "note": "收最后三颗。确认第三段 13/13、总数 40/40 后再离开调查。",
+          "conditional": false,
+          "landmark": "终点光圈"
         }
       ],
       "replay": {
@@ -617,16 +702,16 @@
           {
             "first": 28,
             "last": 30,
-            "near": 202.8,
-            "observed": 222.0,
-            "scene": "发光洞道"
+            "near": 224.2,
+            "observed": 226.0,
+            "scene": "粉云至大炮前"
           },
           {
             "first": 31,
             "last": 34,
-            "near": 224.2,
-            "observed": 238.0,
-            "scene": "大炮前"
+            "near": 235.6,
+            "observed": 237.0,
+            "scene": "大炮发射后"
           },
           {
             "first": 35,

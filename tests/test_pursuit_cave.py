@@ -1,0 +1,110 @@
+from pathlib import Path
+from queue import SimpleQueue
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import numpy as np
+
+from start_gui import run_pursuit_session
+from tasks.pursuit_cave import AREA, COUNTS, GROUPS, ROUTE, CaveProgress, anchors, follow
+from tools.calibrate_sections import add_video_steps
+from tools.replay_cave import run
+
+
+class CaveTest(unittest.TestCase):
+    def setUp(self):
+        rng = np.random.default_rng(423)
+        self.counters = rng.integers(0, 255, (len(COUNTS), 45, 80, 3), dtype=np.uint8)
+        self.panels = rng.integers(0, 255, (len(COUNTS), 73, 86, 3), dtype=np.uint8)
+        self.guide = CaveProgress(self.counters, self.panels)
+
+    def see(self, count, timestamp, panel=None):
+        return self.guide.observe(self.counters[COUNTS.index(count)],
+                                  self.panels[COUNTS.index(count if panel is None else panel)], timestamp)
+
+    def test_all_twelve_groups_are_confirmed_before_finish(self):
+        self.assertEqual(ROUTE['section_totals'], [10, 17, 13])
+        self.assertEqual(COUNTS, (0, 3, 6, 10, 14, 17, 21, 24, 27, 30, 34, 37, 40))
+        self.assertEqual(anchors()[9], 226 * 30)
+        self.assertEqual(anchors()[10], 237 * 30)
+        self.assertGreater(GROUPS[9]['near'], 235)
+        for i, count in enumerate(COUNTS):
+            self.assertIsNone(self.see(count, i))
+            message = self.see(count, i + .1)
+            self.assertIn(f'{count}/40', message)
+            if i < len(GROUPS):
+                self.assertIn(GROUPS[i]['scene'], message)
+        self.assertIsNone(self.see(40, 13))
+
+    def test_no_progress_on_skip_mismatch_same_frame_or_delayed_receipt(self):
+        for n, t, panel in ((3, 0, 3), (3, .1, 3), (0, .2, 0), (0, .3, 3),
+                            (0, .4, 0), (0, .4, 0), (0, 2, 0)):
+            self.assertIsNone(self.see(n, t, panel))
+        self.assertIn('洞口斜坡', self.see(0, 2.1))
+        for i in range(5):
+            self.assertIsNone(self.see(6, 2.2 + .1*i))
+        self.assertIsNone(self.see(3, 2.8))
+        self.assertIn('石道', self.see(3, 2.9))
+
+    def test_conflicting_or_outdated_templates_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'cave.npz'
+            with self.assertRaisesRegex(ValueError, '缺少'):
+                CaveProgress.load(path)
+            np.savez(path, counters=self.counters, panels=self.panels, frames=anchors()[::-1])
+            with self.assertRaisesRegex(ValueError, '更新'):
+                CaveProgress.load(path)
+            self.counters[9] = self.counters[8]
+            with self.assertRaisesRegex(ValueError, '冲突'):
+                CaveProgress(self.counters, self.panels)
+
+    def test_gui_does_not_connect_input_devices_or_run_a_valley_route(self):
+        messages, stop = SimpleQueue(), Mock()
+        stop.wait.return_value = False
+        with (patch('sys.platform', 'win32'), patch('core.safety.SafetyGuard') as guard,
+              patch('core.input_ctrl.GameWindowLocator'), patch('core.input_ctrl.Win32BitBltCapture'),
+              patch('start_flow.Live') as live, patch('tasks.pursuit_trial.run_trial') as valley,
+              patch.object(CaveProgress, 'load', return_value=self.guide), patch('tasks.pursuit_cave.follow') as watch):
+            guard.return_value.__enter__.return_value.is_stopped = False
+            run_pursuit_session(None, stop, messages, 'cave')
+            watch.assert_called_once()
+            live.assert_not_called()
+            valley.assert_not_called()
+
+    def test_focus_loss_and_stop_cancel_before_capture(self):
+        capture, guard, stop = Mock(), Mock(), Mock()
+        guard.is_stopped = False
+        guard.poll_once.return_value = False
+        stop.is_set.return_value = True
+        with self.assertRaisesRegex(RuntimeError, '已停止'):
+            follow(self.guide, capture, guard, stop, Mock())
+        stop.is_set.return_value = False
+        capture.locator.locate.return_value.is_foreground = False
+        with self.assertRaisesRegex(RuntimeError, '失焦'):
+            follow(self.guide, capture, guard, stop, Mock())
+        capture.capture.assert_not_called()
+
+    def test_wrong_video_does_not_create_templates(self):
+        with patch('tools.replay_cave.cv2.VideoCapture') as cap:
+            cap.return_value.isOpened.return_value = True
+            with self.assertRaisesRegex(ValueError, 'P3'):
+                run(Path('BV1mBDYBAELq_p4.mp4'))
+            cap.return_value.release.assert_called_once()
+
+    def test_ropes_and_ground_motion_cannot_become_jump_commands(self):
+        import json
+        events = json.loads(Path('routes/pursuit_cues.json').read_text('utf8'))[AREA]['events']
+        allowed = []
+        for i, (kind, start, end) in enumerate(events, 1):
+            spec = dict(area=AREA, landmarks=['a', 'b'], sections=[{'steps': []}])
+            report = dict(draft=True, area=AREA, source='BV1mBDYBAELq_p3.mp4',
+                          events=[dict(id=1, kind=kind, start=start, end=end)])
+            try:
+                add_video_steps(spec, report, [(1, 'steps', 'a', 'b', 1, 'jump', 'W')])
+            except ValueError as exc:
+                self.assertIn('不能作为主动输入', str(exc))
+                self.assertFalse(spec['sections'][0]['steps'])
+            else:
+                allowed.append(i)
+        self.assertEqual(allowed, [10, 13, 14, 16, 22])

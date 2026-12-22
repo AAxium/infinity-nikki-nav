@@ -479,6 +479,7 @@ $('swap').onclick=()=>{
 };
 $('blocked').onchange=()=>selectMode('plan');
 data.areas.forEach((area,i)=>$('region').add(new Option(area.name,i)));
+$('region').selectedIndex=Math.max(0,data.areas.findIndex(a=>a.name==='心愿洞窟'));
 $('region').onchange=()=>selectMode('area');
 $('cueFilter').onchange=()=>{listMarks();renderArea()};
 $('segment').onchange=()=>seek(Number($('segment').value));

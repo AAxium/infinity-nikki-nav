@@ -113,6 +113,7 @@ class Option{constructor(text,value){this.text=text;this.value=String(value)}}
 document.getElementById('payload').textContent=html.split('id="payload">')[1].split('</script>')[0];
 const script=html.split('<script>')[1].split('</script>')[0];
 eval(script+`
+assert.equal(data.areas[$('region').selectedIndex].name,'心愿洞窟');
 $('region').selectedIndex=data.areas.findIndex(a=>a.name==='落石谷');
 $('region').onchange();
 $('cueFilter').value='rise';$('cueFilter').onchange();

@@ -455,7 +455,7 @@ def run_session(
 
 
 def run_pursuit_session(profile, stop, messages, mode):
-    label = {'prepare': '预选', 'route': '路线', 'trial': '试跑', 'ridge': '落石谷连跑',
+    label = {'prepare': '预选', 'route': '路线', 'trial': '试跑', 'ridge': '落石谷连跑', 'cave': '洞窟跟跑',
              'record': '录制', 'sections': '分段补跑'}[mode]
     try:
         from core.input_ctrl import GameWindowLocator, Win32BitBltCapture
@@ -465,7 +465,10 @@ def run_pursuit_session(profile, stop, messages, mode):
         from tasks.pursuit_trial import TrialViews, run_trial
         from tasks.visual_flow import load_profile
 
-        if mode in ('trial', 'ridge'):
+        if mode == 'cave':
+            from tasks.pursuit_cave import CaveProgress, follow
+            cave = CaveProgress.load()
+        elif mode in ('trial', 'ridge'):
             views = TrialViews.load()
         elif mode != 'record':
             config, markers = load_profile(profile)
@@ -479,6 +482,9 @@ def run_pursuit_session(profile, stop, messages, mode):
         with SafetyGuard() as guard, Win32BitBltCapture(GameWindowLocator(), require_foreground=True) as capture:
             if stop.wait(5) or guard.is_stopped:
                 raise RuntimeError('已停止')
+            if mode == 'cave':
+                follow(cave, capture, guard, stop, messages.put)
+                return
             if mode == 'record':
                 from tools.record_pursuit import record
                 area, region, seconds = profile
@@ -744,6 +750,8 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
             if not profile:
                 return
             prompt = '5 秒内切回挑战固定起点，将自动补跑。F12 / End 急停。'
+        elif mode == 'cave':
+            prompt = '5 秒内切回心愿洞窟，保持 0/40。只读跟跑，不发按键。F12 / End 停止。'
         elif mode == 'trial':
             prompt = '5 秒内切回追寻挑战，确认位置后自动移动。F12 / End 急停。'
         elif mode == 'ridge':
@@ -771,13 +779,14 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
             root.destroy()
 
     guide_file = Path(__file__).resolve().parent / 'routes' / 'starlight_pursuit.html'
-    panel.guide.configure(command=lambda: webbrowser.open(guide_file.as_uri()))
+    panel.guide.configure(command=lambda: webbrowser.open(f'{guide_file.as_uri()}#cave'))
     for key, button in panel.routes.items():
         button.configure(command=lambda route=key: webbrowser.open(f'{guide_file.as_uri()}#{route}'))
     panel.prepare.configure(command=prepare)
     panel.pursue.configure(command=lambda: prepare('route'))
-    panel.trial.configure(command=lambda: prepare('trial'))
-    panel.ridge.configure(command=lambda: prepare('ridge'))
+    panel.trial_menu.add_command(label='已标定短段（自动移动）', command=lambda: prepare('trial'))
+    panel.trial_menu.add_command(label='落石谷连跑（自动转向）', command=lambda: prepare('ridge'))
+    panel.cave.configure(command=lambda: prepare('cave'))
     panel.record_route.configure(command=lambda: prepare('record'))
     panel.sections.configure(command=lambda: prepare('sections'))
     panel.cancel.configure(command=request_cancel)

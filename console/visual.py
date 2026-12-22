@@ -496,12 +496,12 @@ class OceanPage(tk.Canvas):
 class Navigation(OceanPage):
     hints = (
         '填写今日心愿，计算达到满奖所需的时间和体力。',
-        '落石谷连跑从高台一颗或三颗启动，自动转向、前进和跳跃至六颗。',
+        '心愿洞窟 · 10 / 17 / 13 颗。洞窟跟跑只读计数，从调查零颗开始。',
         '将向游戏发送键鼠输入。按键采集须标定拾取回执才能计数。',
     )
     row_step = (-12, 82)
     names = ('DAILY WISHES', 'STARLIGHT PURSUIT', 'AUTO COLLECT')
-    paths = (('village', '蒂多尼村', '弹床与屋顶'), ('crown', '表达之冠', '滑索与漂浮'), ('city', '万相境彩魇城', '云朵与跳跃'))
+    paths = (('cave', '心愿洞窟', '垂绳、小船与大炮'), ('village', '蒂多尼村', '弹床与屋顶'), ('crown', '表达之冠', '滑索与漂浮'))
 
     def __init__(self, tabs, modes):
         super().__init__(tabs, 0)
@@ -527,8 +527,10 @@ class Navigation(OceanPage):
         self.prepare = ttk.Button(self, text='预选能力', style='Route.Action.TButton', cursor='hand2')
         self.record_route = ttk.Button(self, text='只读录制', style='Route.Tool.TButton', cursor='hand2')
         self.sections = ttk.Button(self, text='分段补跑', style='Route.Tool.TButton', cursor='hand2')
-        self.trial = ttk.Button(self, text='本地试跑', style='Route.Action.TButton', cursor='hand2')
-        self.ridge = ttk.Button(self, text='落石谷连跑', style='Route.Tool.TButton', cursor='hand2')
+        self.trial = ttk.Menubutton(self, text='本地试跑', cursor='hand2')
+        self.trial_menu = tk.Menu(self.trial, tearoff=False)
+        self.trial.configure(menu=self.trial_menu)
+        self.cave = ttk.Button(self, text='洞窟跟跑', style='Route.Tool.TButton', cursor='hand2')
         self.routes = {key: ttk.Button(self, text=name, style='Guide.TButton', cursor='hand2')
                        for key, name, _ in self.paths}
         self.bind('<Up>', lambda _: self.choose((self.mode.get() - 1) % len(self.modes)))
@@ -543,7 +545,7 @@ class Navigation(OceanPage):
         state = 'disabled' if running else 'normal'
         for widget in (self.goal, self.trace_box, self.start, self.options, self.calibrate, self.preview,
                        self.guide, self.prepare, self.pursue, self.trial, self.record_route,
-                       self.sections, self.ridge, self.plan, *self.routes.values()):
+                       self.sections, self.cave, self.plan, *self.routes.values()):
             widget.configure(state=state)
         self.tabs.tab(1, state=state)
         self.cancel.configure(state='normal' if running else 'disabled')
@@ -845,7 +847,7 @@ class Navigation(OceanPage):
             else:
                 self.place_control(self.record_route, x, y + 586, 102, 46)
                 self.place_control(self.sections, x + 110, y + 586, 102, 46)
-                self.place_control(self.ridge, x + 220, y + 586, 120, 46)
+                self.place_control(self.cave, x + 220, y + 586, 120, 46)
                 self.place_control(self.guide, x + 348, y + 586, 102, 46)
             return
         button = self.plan
