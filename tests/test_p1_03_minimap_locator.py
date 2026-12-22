@@ -16,6 +16,7 @@ from pathlib import Path
 import sys
 import time
 import unittest
+from unittest.mock import patch as patched
 
 import cv2
 import numpy as np
@@ -153,6 +154,44 @@ class MinimapMotionEstimatorTest(unittest.TestCase):
         bad_cons, err_bad = est.check_displacement_consistency(25.0, -20.0, res)
         self.assertFalse(bad_cons)
         self.assertGreater(err_bad, 15.0)
+
+
+class CoarseSearchTest(unittest.TestCase):
+    def test_only_identical_coarse_inputs_reuse_search(self):
+        rng = np.random.default_rng(104)
+        locator = MinimapLocator(rng.integers(0, 255, (160, 160), np.uint8))
+        locator._map_coarse = cv2.resize(locator.map_gray, (80, 80))
+        image = locator._map_coarse[20:40, 30:50].copy()
+        mask = np.full_like(image, 255)
+        with patched.object(cv2, 'matchTemplate', wraps=cv2.matchTemplate) as match:
+            first = locator._coarse_peak(image, mask)
+            self.assertEqual(first[1], (30, 20))
+            self.assertEqual(locator._coarse_peak(image.copy(), mask.copy()), first)
+            self.assertEqual(match.call_count, 1)
+            image[0, 0] ^= 1
+            locator._coarse_peak(image, mask)
+            mask[-1, -1] = 0
+            locator._coarse_peak(image, mask)
+            locator._map_coarse = locator._map_coarse.copy()
+            locator._coarse_peak(image, mask)
+            locator.reset()
+            locator._coarse_peak(image, mask)
+            self.assertEqual(match.call_count, 5)
+
+    def test_repeated_coarse_peak_still_requires_new_full_resolution_match(self):
+        from types import SimpleNamespace
+        image = np.random.default_rng(204).integers(0, 255, (180, 180), np.uint8)
+        locator = MinimapLocator(image)
+        tile = image[50:90, 40:80].copy()
+        sample = SimpleNamespace(crop_gray=tile, terrain_mask=np.full_like(tile, 255))
+        with (patched.object(locator, '_ensure_map_features'),
+              patched.object(locator, '_local_template_match',
+                             side_effect=[(60, 70, .95), (None, None, 0)]) as refine,
+              patched.object(cv2, 'matchTemplate', wraps=cv2.matchTemplate) as match):
+            self.assertEqual(locator._global_resync(sample)[:2], (60, 70))
+            self.assertIsNone(locator._global_resync(sample)[0])
+            self.assertEqual(match.call_count, 1)
+            self.assertEqual(refine.call_count, 2)
 
 
 class MinimapLocatorTrajectoryBenchmarkTest(unittest.TestCase):

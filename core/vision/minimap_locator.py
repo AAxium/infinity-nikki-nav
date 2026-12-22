@@ -230,6 +230,7 @@ class MinimapLocator:
         self._map_kp = None
         self._map_desc = None
         self._map_coarse: Optional[np.ndarray] = None
+        self._coarse_peak_cache = None
 
         self._prev_patch: Optional[MinimapPatch] = None
         self._locked_scale: float = 1.0
@@ -244,6 +245,7 @@ class MinimapLocator:
         """清空全部跟踪与滤波状态（跨区域或重开任务时调用）。"""
         self._filter.reset()
         self._prev_patch = None
+        self._coarse_peak_cache = None
         self._locked_scale = 1.0
         self._consecutive_misses = 0
         self._frames_since_resync = 999
@@ -339,6 +341,18 @@ class MinimapLocator:
         det = self._build_detector(self.config.orb_map_features)
         self._map_kp, self._map_desc = det.detectAndCompute(self.map_gray, None)
 
+    def _coarse_peak(self, template: np.ndarray, mask: np.ndarray) -> tuple[float, tuple[int, int]]:
+        """同一底图只保留上次粗搜索的峰值。精配准仍使用当前帧的全分辨率画面。"""
+        key = (template.shape, template.dtype, template.tobytes(), mask.shape, mask.dtype, mask.tobytes())
+        cached = self._coarse_peak_cache
+        if cached is not None and cached[0] is self._map_coarse and cached[1] == key:
+            return cached[2]
+        scores = cv2.matchTemplate(self._map_coarse, template, cv2.TM_CCOEFF_NORMED, mask=mask)
+        np.nan_to_num(scores, copy=False, nan=-1.0, posinf=-1.0, neginf=-1.0)
+        _, peak, _, position = cv2.minMaxLoc(scores)
+        self._coarse_peak_cache = self._map_coarse, key, (peak, position)
+        return peak, position
+
     def _global_resync(
         self,
         patch: MinimapPatch,
@@ -413,9 +427,7 @@ class MinimapLocator:
                 tpl_c = cv2.resize(patch.crop_gray, (tw_c, th_c), interpolation=cv2.INTER_AREA)
                 msk_c = cv2.resize(patch.terrain_mask, (tw_c, th_c), interpolation=cv2.INTER_NEAREST)
                 try:
-                    res_c = cv2.matchTemplate(self._map_coarse, tpl_c, cv2.TM_CCOEFF_NORMED, mask=msk_c)
-                    res_c = np.nan_to_num(res_c, nan=-1.0, posinf=-1.0, neginf=-1.0)
-                    _mv, max_v, _ml, max_loc = cv2.minMaxLoc(res_c)
+                    max_v, max_loc = self._coarse_peak(tpl_c, msk_c)
                     if np.isfinite(max_v) and max_v >= 0.40:
                         cand_x = (float(max_loc[0]) + tw_c / 2.0) / sc
                         cand_y = (float(max_loc[1]) + th_c / 2.0) / sc
