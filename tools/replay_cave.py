@@ -27,7 +27,11 @@ def _verify(counters, panels, samples, fps, label):
     return readings
 
 
-def run(video, output=None, *, actions=False):
+def run(video, output=None, *, actions=False, bindings=None):
+    if bindings is not None:
+        from tools.cave_bindings import validate_bindings
+        validate_bindings(bindings)
+        actions = True
     if actions:
         from tasks.pursuit_cave_motion import CaveMotion
         from tools.cave_actions import action_report
@@ -71,7 +75,7 @@ def run(video, output=None, *, actions=False):
     scaled = _verify(counters, panels, normalized, fps, '960×540')
     report = dict(area=AREA, simulation=True, source=video.name, readings=readings, normalized=scaled)
     if actions:
-        report['actions'] = action_report(motion, readings, scaled)
+        report['actions'] = action_report(motion, readings, scaled, bindings)
     if output is not None:
         output.parent.mkdir(exist_ok=True, parents=True)
         with output.open('xb') as stream:
@@ -84,10 +88,12 @@ if __name__ == '__main__':
     parser.add_argument('video', type=Path)
     parser.add_argument('--report', type=Path)
     parser.add_argument('--actions', action='store_true', help='从小地图和场景推断片段并离线模拟按键')
+    parser.add_argument('--sim-bindings', type=Path, help='用指定的离线键位模拟能力、炮台交互和首次转向脉冲')
     parser.add_argument('--templates', type=Path, nargs='?', const=TEMPLATES)
     args = parser.parse_args()
     try:
-        result = run(args.video, args.templates, actions=args.actions)
+        bindings = json.loads(args.sim_bindings.read_text('utf-8-sig')) if args.sim_bindings else None
+        result = run(args.video, args.templates, actions=args.actions, bindings=bindings)
         if args.report:
             args.report.parent.mkdir(parents=True, exist_ok=True)
             write_json(args.report, result)

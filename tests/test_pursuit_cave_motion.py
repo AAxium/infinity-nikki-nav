@@ -72,6 +72,8 @@ class MotionTests(TestCase):
         shifted = np.roll(left, 5, axis=0)
         shifted[:, 48:72] = 0
         self.assertTrue(match_scene(shifted, left))
+        self.assertFalse(match_scene(shifted, left, aligned=True))
+        self.assertTrue(match_scene(np.roll(left, 1, axis=0), left, aligned=True))
         self.assertFalse(match_scene(right, left))
         self.assertFalse(match_scene(left, np.zeros_like(left)))
 

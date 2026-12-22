@@ -6,7 +6,7 @@
 |---|---|---|
 | 漂浮 · [轻盈泡泡](https://wiki.biligame.com/wxnn/套装轻盈泡泡) | [心愿洞窟 1:58](https://www.bilibili.com/video/BV1mBDYBAELq/?p=3&t=118) 去船上；[蜗牛农场 1:43](https://www.bilibili.com/video/BV1mBDYBAELq/?p=11&t=103) 收空中结晶 | 看下方落点，确认高处结晶已拿到再落地。 |
 | 飞花滑翔 · [飞花的追忆](https://wiki.biligame.com/wxnn/套装飞花的追忆) | 花田民居、[落石谷 0:57](https://www.bilibili.com/video/BV1mBDYBAELq/?p=6&t=57)、星空钓场、花焰群岛遗迹区、布灵村 | 看清风圈和风场。花焰群岛 [0:26](https://www.bilibili.com/video/BV1mBDYBAELq/?p=8&t=26) 借风场即可，[1:33](https://www.bilibili.com/video/BV1mBDYBAELq/?p=8&t=93) 才建议开飞花。 |
-| 变小 · [迷你星芒](https://wiki.biligame.com/wxnn/套装迷你星芒) | [心愿洞窟 2:24](https://www.bilibili.com/video/BV1mBDYBAELq/?p=3&t=144) 切换后进入小洞 | 先找准入口方向。开头 0:31 的变大只是辅助，不能照搬到洞口。 |
+| 变小 · [迷你星芒](https://wiki.biligame.com/wxnn/套装迷你星芒) | [心愿洞窟 2:24](https://www.bilibili.com/video/BV1mBDYBAELq/?p=3&t=144) 切换后进入小洞 | 0:31 的提示指解除变小、恢复原身。返程穿洞和到达炮台后还要再次变小。 |
 | 变大 · [森野茸裔](https://wiki.biligame.com/wxnn/套装森野茸裔) | 菇菇聚落开头；[迷雾森林 1:13](https://www.bilibili.com/video/BV1mBDYBAELq/?p=12&t=73) 拿高处结晶 | [1:58](https://www.bilibili.com/video/BV1mBDYBAELq/?p=12&t=118) 蹦床上保持变大，随后解除才会弹起。 |
 | 黏黏爪 · [掠影飞梭](https://wiki.biligame.com/wxnn/套装掠影飞梭) | [菇菇聚落 1:13](https://www.bilibili.com/video/BV1mBDYBAELq/?p=10&t=73) 拖拽；[蜗牛农场 0:15](https://www.bilibili.com/video/BV1mBDYBAELq/?p=11&t=15) 连续抓取 | 拖拽还需核对无限之心节点，教程指向第二个节点。没有瞄准点时先靠近，下一点出现后再接技能。 |
 

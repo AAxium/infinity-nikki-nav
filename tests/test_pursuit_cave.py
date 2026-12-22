@@ -35,6 +35,9 @@ class CaveTest(unittest.TestCase):
             self.assertIn(f'{count}/40', message)
             if i < len(GROUPS):
                 self.assertIn(GROUPS[i]['scene'], message)
+            if count == 30:
+                self.assertIn('先调查', message)
+                self.assertIn('到炮台后变小', message)
         self.assertIsNone(self.see(40, 13))
 
     def test_no_progress_on_skip_mismatch_same_frame_or_delayed_receipt(self):

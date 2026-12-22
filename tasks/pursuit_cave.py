@@ -16,6 +16,21 @@ REPLAY = ROUTE['replay']
 GROUPS = REPLAY['groups']
 COUNTS = (0, *(g['last'] for g in GROUPS))
 TEMPLATES = Path('cache/pursuit-local/cave-p3.npz')
+# 只在双帧计数通过后提示下一组。原片手柄图标不能代表本机能力已装备。
+HINTS = {
+    3: '沿斜坡进洞',
+    6: '变小穿树洞，出洞后向左收集',
+    10: '穿左边小洞，变小爬两根绳，注意避刺',
+    14: '过灯笼锚点，漂浮到船上',
+    17: '等船靠近，再跳向荷叶',
+    21: '上岸左转，变小穿洞再恢复',
+    24: '变小原路折返，出洞左转，恢复后漂浮过岩缝',
+    27: '漂浮到小水潭上方',
+    30: '变小爬绳，过锚点恢复，借粉云前进',
+    34: '到炮台后变小，先调查，看到发射提示再发射',
+    37: '沿岩壁收集，落地后恢复原身',
+    40: '过荷叶登上岩岸，沿瀑布去终点',
+}
 
 
 def anchors():
@@ -75,7 +90,8 @@ class CaveProgress:
         if self.milestones.expected is None:
             return '心愿洞窟 40/40，三段读数已核对。请在游戏内确认终点。'
         target = next(g for g in GROUPS if g['last'] == self.milestones.expected)
-        return f"心愿洞窟 {expected}/40 · 下一组 {target['first']}–{target['last']} · {target['scene']}"
+        return (f"心愿洞窟 {expected}/40 · 下一组 {target['first']}–{target['last']} · {target['scene']}\n"
+                + HINTS[target['last']])
 
 
 def follow(progress, capture, guard, stop, log):

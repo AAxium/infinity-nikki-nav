@@ -1,0 +1,11 @@
+{
+  "simulation": true,
+  "keys": {
+    "shrink": "3",
+    "restore": "3",
+    "glide": "SPACE",
+    "investigate": "F",
+    "fire": "E"
+  },
+  "pixels_per_degree": 2.0
+}

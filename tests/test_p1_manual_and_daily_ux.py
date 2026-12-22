@@ -196,6 +196,9 @@ if (!cave.els.cues.innerHTML.includes('模拟按键') || !cave.els.cues.innerHTM
 const hintAt = t => vm.runInContext("keyHint(knowledge.routes['心愿洞窟'].replay," + t + ")", cave.ctx);
 if (!hintAt(135.3).includes('点按 SPACE') || !hintAt(135.3).includes('533 毫秒')) throw Error('Jump duration mismatch');
 if (!hintAt(135.8).includes('无模拟') || !hintAt(233).includes('无模拟')) throw Error('Leaked input after release or across cannon');
+if (!hintAt(56).includes('攀爬第一根绳') || !hintAt(56).includes('模拟 W')) throw Error('Climb timing missing');
+if (!hintAt(118).includes('漂浮图标已点亮') || hintAt(116.1).includes('漂浮图标已点亮')) throw Error('Airborne and floating confused');
+if (!hintAt(231.3).includes('调查炮台') || !hintAt(234.7).includes('发射后核对')) throw Error('Cannon sequence missing');
 for (const option of Object.keys(vm.runInContext('knowledge.routes', s1.ctx))) {
   s1.els.area.value = option;
   s1.els.area.onchange();

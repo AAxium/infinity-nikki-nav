@@ -2,15 +2,17 @@
 from tasks.pursuit_cave import GROUPS, COUNTS
 from tasks.pursuit_cave_motion import SPECIAL, match_scene
 from tasks.visual_flow import compile_steps, execute
+from tools.cave_bindings import simulate_bindings
 
 
 class _Gates:
-    def __init__(self, before, after):
+    def __init__(self, before, after, aligned):
         self.regions = {'start': before, 'end': after}
+        self.aligned = aligned
 
     def matches(self, sample, name):
         scene, minimap = self.regions[name]
-        return sample[1] @ minimap >= .91 and match_scene(sample[0], scene)
+        return sample[1] @ minimap >= .91 and match_scene(sample[0], scene, aligned=self.aligned and name == 'end')
 
 
 class _Clip:
@@ -46,9 +48,15 @@ def simulate(samples, start, end, action, key):
     first, last = start*3, end*3
     if first not in samples or last not in samples:
         raise ValueError('缺少起止参考画面')
-    gates = _Gates(samples[first], samples[last])
+    # 仅看推断用的 10 Hz 参考帧。若终点地形在更早处已出现，要求精确对齐。
+    scene, minimap = samples[last]
+    aligned = action == 'climb' or any(
+        samples[i][1] @ minimap >= .90 and match_scene(samples[i][0], scene)
+        for i in range(first, last-3, 3) if i in samples)
+    gates = _Gates(samples[first], samples[last], aligned)
     device = _Clip(samples, first, last)
-    raw = dict(action=action, direction=key, before=['start'], after=['end'], timeout=2.0)
+    raw = dict(action='move' if action == 'climb' else action, direction=key,
+               before=['start'], after=['end'], timeout=2.)
     steps = compile_steps([raw], gates, {})
     execute(steps, gates, device, log=lambda _: None)
     if device.down != first+1 or not last-3 <= device.up <= last+1:
@@ -58,14 +66,21 @@ def simulate(samples, start, end, action, key):
                 direction=key, tap=steps[0].get('key'))
 
 
-def action_report(motion, readings, normalized):
+def action_report(motion, readings, normalized, bindings=None):
     if [r['count'] for r in readings] != list(COUNTS) or [r['count'] for r in normalized] != list(COUNTS):
         raise ValueError('两组读数必须按顺序核对到 40/40')
     verified = [dict(count=a['count'], frame=max(a['frame'], b['frame']))
                 for a, b in zip(readings, normalized)]
     moves, turns, pending = motion.infer(verified)
+    special = motion.hud.report(verified)
+    for climb in special['climbs']:
+        # 与平地相同，每段最长 1.8 秒。长攀爬在中间地标重新验收。
+        a, b = climb['start']//3, climb['end']//3
+        parts = (b-a+17)//18
+        for i in range(parts):
+            moves.append((a+(b-a)*i//parts, a+(b-a)*(i+1)//parts, 'climb', 'W'))
     clips, rejected = [], []
-    for start, end, action, key in moves:
+    for start, end, action, key in sorted(moves):
         group = next(g for g, reading in zip(GROUPS, verified[1:]) if reading['frame'] > start*3)
         row = dict(start=start/10, end=end/10, action=action, target=group['last'], scene=group['scene'])
         try:
@@ -83,7 +98,11 @@ def action_report(motion, readings, normalized):
     if cursor < verified[-1]['frame']:
         gaps.append([cursor, verified[-1]['frame']])
     timeline = [[c['press_frame'], c['release_frame'], c['direction'], c['tap']] for c in clips]
+    if bindings is not None:
+        arrived = {r['frame'] for rows in (readings, normalized) for r in rows if r['count'] == 34}
+        special['key_simulation'] = simulate_bindings(bindings, special, motion.hud.states, turns, arrived)
     return dict(draft=True, simulation=True, clips=clips, simulated_keys=timeline, rejected=rejected,
+                hud=special,
                 turns_unscaled=turns, pending_takeoffs=pending, uncovered_frames=gaps,
                 special=[dict(start=a/10, end=b/10, scene=name) for a, b, name in SPECIAL],
-                note='各段独立，仅代表同源画面复测。按键时长为模拟值。转向角未换算鼠标量，漂浮和变小未绑定。')
+                note='各段独立，仅代表同源画面复测。按键时长为模拟值。键位和转向参数由离线配置提供，未经实机验证。')

@@ -7,6 +7,7 @@ import numpy as np
 
 from core.vision.heading import angular_diff_deg
 from tasks.pursuit_cave import REPLAY
+from tasks.pursuit_cave_hud import CaveHUD
 from tasks.pursuit_inference import background_shift
 from tasks.pursuit_replay import map_signature
 
@@ -124,23 +125,30 @@ def landscape(frame):
     return cv2.resize(gray, (120, 60), interpolation=cv2.INTER_AREA)
 
 
-def match_scene(view, reference):
+def match_scene(view, reference, *, aligned=False):
     # 起跳时相邻帧地形也会移动。每块最多平移原片 30 px，避开中央角色和底部字幕。
-    scores = []
+    scores, offsets = [], []
     for x in (6, 30, 72, 96):
         for y in (8, 34):
             patch = reference[y:y+18, x:x+18]
             if patch.std() < 2.5:
                 continue
             search = view[y-6:y+24, x-6:x+24]
-            scores.append(float(cv2.matchTemplate(search, patch, cv2.TM_CCOEFF_NORMED).max()))
-    return len(scores) >= 4 and np.median(scores) >= .82
+            _, score, _, (u, v) = cv2.minMaxLoc(cv2.matchTemplate(search, patch, cv2.TM_CCOEFF_NORMED))
+            scores.append(score)
+            if score >= .78:
+                offsets.append((u-6)**2 + (v-6)**2)
+    if len(scores) < 4 or np.median(scores) < .82:
+        return False
+    # 同一段绳和近似岩壁可能提前匹配。另核对地形相对目标位置的偏差。
+    return not aligned or (len(offsets) >= 3 and np.median(offsets) <= 3)
 
 
 class CaveMotion:
     """每三帧用中间帧推断动作，其他两帧只供独立时间采样的画面核验。"""
 
     def __init__(self):
+        self.hud = CaveHUD()
         self.samples = {}
         self.maps = {}
         self.angles = {}
@@ -148,6 +156,7 @@ class CaveMotion:
         self.previous = None
 
     def read(self, index, frame):
+        self.hud.read(index, frame)
         self.samples[index] = landscape(frame), map_signature(frame, (80, 55, 45))
         if index % 3:
             return
