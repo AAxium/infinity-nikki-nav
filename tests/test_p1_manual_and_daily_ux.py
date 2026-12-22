@@ -192,6 +192,10 @@ if (s1.els.area.value !== '心愿洞窟') throw Error('Default route is not P3')
 const cave = runScenario({hash:'#cave',initialStorage:{'nikki-pursuit-area-BV1YRkDzdEbM':'落石谷'}});
 if (cave.els.area.value !== '心愿洞窟' || !cave.els.cues.innerHTML.includes('10 / 17 / 13') ||
     !cave.els.replayState.textContent.includes('_p3.mp4')) throw Error('Cave shortcut mismatch');
+if (!cave.els.cues.innerHTML.includes('模拟按键') || !cave.els.cues.innerHTML.includes('点按 SPACE')) throw Error('Missing cave simulation');
+const hintAt = t => vm.runInContext("keyHint(knowledge.routes['心愿洞窟'].replay," + t + ")", cave.ctx);
+if (!hintAt(135.3).includes('点按 SPACE') || !hintAt(135.3).includes('533 毫秒')) throw Error('Jump duration mismatch');
+if (!hintAt(135.8).includes('无模拟') || !hintAt(233).includes('无模拟')) throw Error('Leaked input after release or across cannon');
 for (const option of Object.keys(vm.runInContext('knowledge.routes', s1.ctx))) {
   s1.els.area.value = option;
   s1.els.area.onchange();

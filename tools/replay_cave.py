@@ -27,7 +27,11 @@ def _verify(counters, panels, samples, fps, label):
     return readings
 
 
-def run(video, output=None):
+def run(video, output=None, *, actions=False):
+    if actions:
+        from tasks.pursuit_cave_motion import CaveMotion
+        from tools.cave_actions import action_report
+        motion = CaveMotion()
     indexes = anchors()
     references, original, normalized = {}, {}, {}
     cap = cv2.VideoCapture(str(video))
@@ -41,11 +45,15 @@ def run(video, output=None):
         for i in range(indexes[-1] + 16):
             if not cap.grab():
                 raise ValueError(f'录像提前结束于第 {i} 帧')
-            if i < indexes[0] or (i not in indexes and i % 3 == 0):
+            if i < indexes[0] or (not actions and i not in indexes and i % 3 == 0):
                 continue
             ok, frame = cap.retrieve()
             if not ok:
                 raise ValueError(f'缺少第 {i} 帧')
+            if actions:
+                motion.read(i, frame)
+                if i % 3 == 0 and i not in indexes:
+                    continue
             # 三组不共用帧。另一路用客户端归一化尺寸，错开一帧检验读数的稳定性。
             if i in indexes:
                 samples = references
@@ -61,21 +69,25 @@ def run(video, output=None):
     panels = np.stack([references[i][1] for i in indexes])
     readings = _verify(counters, panels, original, fps, '原片')
     scaled = _verify(counters, panels, normalized, fps, '960×540')
+    report = dict(area=AREA, simulation=True, source=video.name, readings=readings, normalized=scaled)
+    if actions:
+        report['actions'] = action_report(motion, readings, scaled)
     if output is not None:
         output.parent.mkdir(exist_ok=True, parents=True)
         with output.open('xb') as stream:
             np.savez_compressed(stream, counters=counters, panels=panels, frames=indexes)
-    return dict(area=AREA, simulation=True, source=video.name, readings=readings, normalized=scaled)
+    return report
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('video', type=Path)
     parser.add_argument('--report', type=Path)
+    parser.add_argument('--actions', action='store_true', help='从小地图和场景推断片段并离线模拟按键')
     parser.add_argument('--templates', type=Path, nargs='?', const=TEMPLATES)
     args = parser.parse_args()
     try:
-        result = run(args.video, args.templates)
+        result = run(args.video, args.templates, actions=args.actions)
         if args.report:
             args.report.parent.mkdir(parents=True, exist_ok=True)
             write_json(args.report, result)
