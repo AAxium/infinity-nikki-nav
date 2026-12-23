@@ -30,14 +30,20 @@ def icon_states(hud):
     """同时检查 RB 图案与 A 键图案。漂浮可用时未必已开启，另验外圈相对亮度。"""
     rb = _scores(hud[:, 37:55, 12:31], [NORMAL-FIRST, SMALL-FIRST])
     # 变小后 A 键有上行、圆形和亮起的圆形图案，字幕和技能光效会短暂遮挡。
-    a = _scores(hud[:, 36:57, 83:106], [i-FIRST for i in (SMALL, CAT, CAT_LIT, FLOAT, AIR)])
+    a = _scores(hud[:, 36:57, 83:106], [i-FIRST for i in (SMALL, CAT, CAT_LIT, FLOAT, AIR, NORMAL)])
     small = (rb[:, 1] > .85) & (rb[:, 1]-rb[:, 0] > .14) & (a[:, :3].max(axis=1) > .62)
     normal = (rb[:, 0] > .83) & (rb[:, 0]-rb[:, 1] > .14)
-    available = normal & (a[:, 3:].max(axis=1) > .82)
+    available = normal & (a[:, 3:5].max(axis=1) > .82)
+    # P3 普通形态起跳后 RB 变暗，A 图标右侧的箭头先点亮，再换成空中图标。
+    white = np.percentile(hud[:, 37:55, 12:31], 92, axis=(1, 2))
+    arrow = np.percentile(hud[:, 40:55, 100:108], 80, axis=(1, 2))
     ring = hud[:, _INSIDE].mean(axis=1)
     glow = ring - hud[:, _OUTSIDE].mean(axis=1)
     return dict(small=small, normal=normal, floating=available & (ring > 101) & (glow > 21),
-                airborne=available & (glow < 12))
+                airborne=available & (glow < 12),
+                jump_ready=normal & (white > 190) & (a[:, 5] > .80) & (arrow < 175),
+                dim=white < 170, jump_arrow=(arrow > 205) & (a[:, 5] > .53),
+                air_icon=available, stable_air=available & np.r_[False, available[:-1]])
 
 
 def spans(mask, *, first=FIRST, minimum=6, join=0):
@@ -52,6 +58,29 @@ def spans(mask, *, first=FIRST, minimum=6, join=0):
             start = result.pop()[0]
         result.append((start, end))
     return result
+
+
+def jump_events(states):
+    """只记录普通形态的起跳线索。按顺序核对一秒内的 HUD，不从离地猜方向。"""
+    ready, dim = states['jump_ready'], states['dim']
+    events = []
+    for index in np.flatnonzero(ready[:-1] & dim[1:]) + 1:
+        j = int(index)
+        if j < 5 or j + 31 > len(ready) or not ready[j-4:j].all():
+            continue
+        if dim[j:j+12].sum() < 8 or states['normal'][j:j+12].sum() < 9:
+            continue
+        arrows = spans(states['jump_arrow'][j:j+13], first=j, minimum=3)
+        air = spans(states['air_icon'][j:j+31], first=j, minimum=3)
+        if not arrows or not air or air[0][0] < max(j+12, arrows[0][1]):
+            continue
+        start = FIRST+j
+        if events and start <= events[-1]['confirmed']:
+            continue
+        after = FIRST+air[0][0]
+        events.append(dict(action='jump', before=start-1, signal=start,
+                           arrow=FIRST+arrows[0][0], after=after, confirmed=after+2))
+    return events
 
 
 def transitions(states):
@@ -152,4 +181,4 @@ class CaveHUD:
             states[name][offset:offset+len(flags)] = flags
         self.states = states
         return dict(changes=changes, floating=floating, climbs=climbing(self.rope, states['small']),
-                    cannon=cannon)
+                    cannon=cannon, jumps=jump_events(states))

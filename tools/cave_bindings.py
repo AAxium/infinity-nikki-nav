@@ -42,7 +42,7 @@ class _StateMarkers:
 
 class _StateReplay:
     def __init__(self, event):
-        self.index = event['before']-4
+        self.index = event['before'] - (2 if event['action'] == 'jump' else 4)
         self.limit = event['confirmed']
         self.pressed = None
 
@@ -67,10 +67,12 @@ class _StateReplay:
 
 def simulate_event(markers, event, key):
     kind = event['action']
-    old, new = STATES[kind]
+    old, new = ('jump_ready', 'stable_air') if kind == 'jump' else STATES[kind]
     raw = dict(before=[old], after=[new], timeout=3)
     bindings = {}
-    if kind in ('shrink', 'restore'):
+    if kind == 'jump':
+        raw.update(action='jump')
+    elif kind in ('shrink', 'restore'):
         raw.update(action='ability', ability='变小', form=[old, new])
         bindings['变小'] = key
     elif kind == 'glide':
@@ -83,7 +85,27 @@ def simulate_event(markers, event, key):
     execute(steps, markers, device, log=lambda _: None)
     if device.pressed is None or device.index < event['after']:
         raise ValueError('特殊动作已经完成或过早命中')
-    return dict(action=kind, key=key, press_frame=device.pressed, receipt_frame=device.index)
+    return dict(action=kind, key=steps[0]['key'], press_frame=device.pressed, receipt_frame=device.index)
+
+
+def simulate_jumps(events, states, clips):
+    """SPACE 是模拟器内置的跳跃键。与起步前跳重合时沿用已有片段。"""
+    markers = _StateMarkers(states, set())
+    existing = [c['press_frame'] for c in clips if c['tap'] == 'SPACE']
+    taps, skipped = [], []
+    for event in events:
+        if any(abs(frame - event['signal']) <= 10 for frame in existing):
+            skipped.append(dict(**event, reason='已包含在前跳片段中'))
+            continue
+        try:
+            result = simulate_event(markers, event, None)
+            if result['press_frame'] > event['before'] or result['receipt_frame'] != event['confirmed']:
+                raise ValueError('未能按时核对起跳和空中图标')
+        except (ValueError, TimeoutError) as exc:
+            skipped.append(dict(**event, reason=str(exc)))
+        else:
+            taps.append(result)
+    return dict(taps=taps, skipped=skipped)
 
 
 def simulate_bindings(spec, special, states, turns, arrived):

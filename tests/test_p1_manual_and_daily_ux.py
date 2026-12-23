@@ -194,6 +194,10 @@ if (cave.els.area.value !== '心愿洞窟' || !cave.els.cues.innerHTML.includes(
     !cave.els.replayState.textContent.includes('_p3.mp4')) throw Error('Cave shortcut mismatch');
 if (!cave.els.cues.innerHTML.includes('模拟按键') || !cave.els.cues.innerHTML.includes('点按 SPACE')) throw Error('Missing cave simulation');
 const hintAt = t => vm.runInContext("keyHint(knowledge.routes['心愿洞窟'].replay," + t + ")", cave.ctx);
+if (!cave.els.cues.innerHTML.includes('补充起跳') || !hintAt(13.2).includes('391 帧模拟点按 SPACE 一次') ||
+    !hintAt(13.2).includes('模拟 W') || hintAt(13.9).includes('SPACE')) throw Error('First jump window mismatch');
+if (!hintAt(193.1).includes('点按 SPACE') || !hintAt(193.1).includes('无模拟方向键')) throw Error('Unknown direction guessed');
+if ((hintAt(185).match(/SPACE/g)||[]).length !== 1) throw Error('Duplicate jump');
 if (!hintAt(135.3).includes('点按 SPACE') || !hintAt(135.3).includes('533 毫秒')) throw Error('Jump duration mismatch');
 if (!hintAt(135.8).includes('无模拟') || !hintAt(233).includes('无模拟')) throw Error('Leaked input after release or across cannon');
 if (!hintAt(56).includes('攀爬第一根绳') || !hintAt(56).includes('模拟 W')) throw Error('Climb timing missing');

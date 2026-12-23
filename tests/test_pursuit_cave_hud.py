@@ -5,9 +5,9 @@ import numpy as np
 
 from tasks.pursuit_cave_hud import (
     FIRST, NORMAL, SMALL, CAT, CAT_LIT, FLOAT, AIR, CaveHUD, cannon_chain, climbing,
-    icon_states, rope_visible, spans, transitions,
+    icon_states, jump_events, rope_visible, spans, transitions,
 )
-from tools.cave_bindings import simulate_bindings, validate_bindings
+from tools.cave_bindings import simulate_bindings, simulate_jumps, validate_bindings
 
 
 class CaveHudTest(unittest.TestCase):
@@ -16,11 +16,11 @@ class CaveHudTest(unittest.TestCase):
         frames = np.zeros((SMALL-FIRST+1, 73, 119), np.uint8)
         rng = np.random.default_rng(79)
         rb, mini = rng.integers(0, 255, (2, 18, 19), np.uint8)
-        a, b, c, d, lit = rng.integers(0, 255, (5, 21, 23), np.uint8)
+        a, b, c, d, lit, jump = rng.integers(0, 255, (6, 21, 23), np.uint8)
         for i, icon in ((NORMAL-FIRST, rb), (SMALL-FIRST, mini), (0, rb), (1, rb), (2, mini), (3, mini), (4, mini)):
             frames[i, 37:55, 12:31] = icon
         for i, icon in ((SMALL-FIRST, a), (CAT-FIRST, b), (FLOAT-FIRST, c), (AIR-FIRST, d),
-                        (CAT_LIT-FIRST, lit), (0, c), (1, c), (2, a), (3, c), (4, lit)):
+                        (NORMAL-FIRST, jump), (CAT_LIT-FIRST, lit), (0, c), (1, c), (2, a), (3, c), (4, lit)):
             frames[i, 36:57, 83:106] = icon
         y, x = np.mgrid[:73, :119]
         distance = np.hypot(x-94.7, y-46.5)
@@ -33,6 +33,46 @@ class CaveHudTest(unittest.TestCase):
         self.assertTrue(observed['small'][4])
         with self.assertRaisesRegex(ValueError, '不清晰'):
             icon_states(np.zeros_like(frames))
+
+    @staticmethod
+    def takeoff():
+        states = {name: np.zeros(50, bool) for name in
+                  ('jump_ready', 'dim', 'normal', 'jump_arrow', 'air_icon', 'stable_air')}
+        states['normal'][:] = True
+        states['jump_ready'][4:10] = True
+        states['dim'][10:23] = True
+        states['jump_arrow'][15:20] = True
+        states['air_icon'][27:30] = True
+        states['stable_air'][28:30] = True
+        return states
+
+    def test_jump_needs_ordered_ground_arrow_and_air_without_flicker(self):
+        states = self.takeoff()
+        self.assertEqual(jump_events(states), [dict(action='jump', before=369, signal=370,
+                                                    arrow=375, after=387, confirmed=389)])
+        for name in ('jump_ready', 'dim', 'normal', 'jump_arrow', 'air_icon'):
+            with self.subTest(missing=name):
+                broken = self.takeoff()
+                broken[name][:] = False
+                self.assertFalse(jump_events(broken))
+        states['air_icon'][29] = False
+        self.assertFalse(jump_events(states))
+        states['air_icon'][10:13] = True
+        self.assertFalse(jump_events(states))
+        self.assertFalse(jump_events({k: v[:30] for k, v in self.takeoff().items()}))
+
+    def test_jump_taps_require_receipt_and_do_not_duplicate_movement(self):
+        states = self.takeoff()
+        events = jump_events(states)
+        report = simulate_jumps(events, states, [dict(press_frame=365, tap=None)])
+        self.assertEqual(report['taps'], [dict(action='jump', key='SPACE', press_frame=369, receipt_frame=389)])
+        merged = simulate_jumps(events, states, [dict(press_frame=371, tap='SPACE')])
+        self.assertFalse(merged['taps'])
+        self.assertIn('前跳', merged['skipped'][0]['reason'])
+        states['stable_air'][29] = False
+        self.assertFalse(simulate_jumps(events, states, [])['taps'])
+        with self.assertRaises(ValueError):
+            validate_bindings(dict(simulation=True, keys={'jump': 'E'}))
 
     def test_no_repeat_without_prior_state_and_no_crossing_gaps(self):
         states = {name: np.zeros(120, bool) for name in ('normal', 'small', 'airborne', 'floating')}

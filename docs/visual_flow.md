@@ -30,13 +30,15 @@
 .venv\Scripts\python.exe tools/replay_cave.py cache/pursuit/BV1mBDYBAELq_p3.mp4 --actions --report cache/cave-actions.json
 ```
 
-工具先核对原尺寸和缩放后的 13 个计数检查点。每三帧取一帧，以小地图地形位移的反方向估计行进方向，减去视野扇形朝向，两个重叠时间窗一致才映射为单个方向键。转向、爬绳、乘船、变小、弹升和大炮段分开处理。只有手工复核的起跳窗口同时满足进度、连续上升和向前移动，才模拟一次空格。
+工具先核对原尺寸和缩放后的 13 个计数检查点。每三帧取一帧，以小地图地形位移的反方向估计行进方向，减去视野扇形朝向，两个重叠时间窗一致才映射为单个方向键。转向、爬绳、乘船、变小、弹升和大炮段分开处理。前跳组合键要求手工复核的起跳窗口同时满足进度、连续上升和向前移动。
 
 每段单独经过 `compile_steps` 和 `execute`。验证使用剩余帧，起点和终点各需连续两帧同时匹配地形与小地图。地标提前命中也会拒绝。视频不会响应按键，因此这里验证的是模拟操作的发起和停止条件，实机移动距离、落点和键位仍待标定。
 
 报告的 `actions.clips` 对应通过的独立片段，`hold_ms` 是方向键模拟按住时长，`tap` 为起步时的单次按键。方向键区间从 `press_frame` 开始，到 `release_frame` 前结束。55 个候选通过 46 个，包含 37 段移动、6 段攀爬和 3 个前跳。方向键合计覆盖 40.8 秒，约占两路计数均确认的 242.3 秒的 16.8%。小水潭方向仍不明确。空缺区间见 `uncovered_frames`，失败原因见 `rejected` 和 `pending_takeoffs`。
 
-复核后可将 `actions.simulated_keys` 与 `routes/pursuit.json` 中对应分区的 `replay.simulated_keys` 对照。手册使用该数组展示模拟片段，更新后运行 `python tools/sync_pursuit.py`。此数据不参与 F2 的前台输入。
+「补充起跳」单独标出手柄录像中从地面到空中的变化。普通形态下，先确认地面跳跃图标，再核对 RB 变暗、A 旁箭头点亮和连续三帧空中图标。17 处满足条件，其中 1 处与已有前跳重合，另外 16 处各模拟点按一次 SPACE。起点两次点按在第 391、444 帧。小水潭确认了起跳，未推算方向。点按不增加方向键覆盖时长。
+
+在 `actions.hud.jump_simulation` 查看点按和跳过原因。`actions.jump_windows` 每项为模拟点按帧与空中确认帧，两者之间无需按住。复核后将 `actions.simulated_keys` 和 `actions.jump_windows` 与 `routes/pursuit.json` 对应分区的 `replay` 同名数组对照，更新后运行 `python tools/sync_pursuit.py`。此数据不参与 F2 的前台输入。
 
 ### 特殊动作和示例键位
 
