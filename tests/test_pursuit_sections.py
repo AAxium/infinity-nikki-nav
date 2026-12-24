@@ -276,9 +276,10 @@ class NavigationTest(unittest.TestCase):
         self.assertFalse(self.device.sent)
 
     def test_independent_base_map_and_untrusted_heading(self):
-        v = RouteVision('breezy_meadow')
+        # 使用仓库自带的已标定底图，干净检出时不依赖额外同步的区域资源。
+        v = RouteVision('star_sea')
         with self.assertRaisesRegex(ValueError, '底图或坐标'):
-            GroundGuide(dict(region='breezy_meadow',signature='bad'))
+            GroundGuide(dict(region=v.region, signature='bad'))
         with self.assertRaises(ValueError):
             RouteVision('wishfield')
         r = Mock()
