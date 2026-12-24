@@ -29,8 +29,10 @@ class _Clip:
 
     def frame(self):
         self.index = next(self.frames, None)
+        if self.index is None:
+            raise ValueError('起点未连续确认' if self.down is None else '终点未连续确认')
         if self.index not in self.samples:
-            raise ValueError('缺帧或终点未连续确认')
+            raise ValueError(f'缺少第 {self.index} 帧')
         return self.samples[self.index]
 
     def send(self, step):
@@ -59,11 +61,45 @@ def simulate(samples, start, end, action, key):
                before=['start'], after=['end'], timeout=2.)
     steps = compile_steps([raw], gates, {})
     execute(steps, gates, device, log=lambda _: None)
-    if device.down != first+1 or not last-3 <= device.up <= last+1:
-        raise ValueError('起止地标提前或延后命中')
+    if device.down != first+1:
+        raise ValueError(f'起点未按时命中，按下帧 {device.down}，预期 {first+1}')
+    if not last-3 <= device.up <= last+1:
+        timing = '提前' if device.up < last-3 else '延后'
+        raise ValueError(f'终点{timing}命中，松开帧 {device.up}，预期 {last-3} 至 {last+1}')
     return dict(press_frame=device.down, release_frame=device.up,
                 hold_ms=round((device.up-device.down)*1000/30),
                 direction=key, tap=steps[0].get('key'))
+
+
+def verify_clips(samples, moves, verified):
+    """合并步行段未通过时，仅按原有的 6 个采样间隔拆回复测，不移动边界。"""
+    clips, rejected = [], []
+
+    def check(start, end, action, key):
+        group = next(g for g, reading in zip(GROUPS, verified[1:]) if reading['frame'] > start*3)
+        row = dict(start=start/10, end=end/10, action=action, target=group['last'], scene=group['scene'])
+        try:
+            command = simulate(samples, start, end, action, key)
+        except (TimeoutError, ValueError) as exc:
+            row['reason'] = str(exc)
+        else:
+            row.update(command)
+        return row
+
+    for start, end, action, key in sorted(moves):
+        row = check(start, end, action, key)
+        if 'reason' not in row:
+            clips.append(row)
+            continue
+        rejected.append(row)
+        # 只复查由相邻同方向步行窗口合成、且全段帧齐全的候选。
+        if (action == 'move' and end-start in (12, 18)
+                and all(i in samples for i in range(start*3-1, end*3+2))):
+            row['parts'] = [check(i, i+6, action, key) for i in range(start, end, 6)]
+            for part in row['parts']:
+                if 'reason' not in part:
+                    clips.append(dict(**part, split_from=row['start']))
+    return clips, rejected
 
 
 def action_report(motion, readings, normalized, bindings=None):
@@ -79,16 +115,7 @@ def action_report(motion, readings, normalized, bindings=None):
         parts = (b-a+17)//18
         for i in range(parts):
             moves.append((a+(b-a)*i//parts, a+(b-a)*(i+1)//parts, 'climb', 'W'))
-    clips, rejected = [], []
-    for start, end, action, key in sorted(moves):
-        group = next(g for g, reading in zip(GROUPS, verified[1:]) if reading['frame'] > start*3)
-        row = dict(start=start/10, end=end/10, action=action, target=group['last'], scene=group['scene'])
-        try:
-            command = simulate(motion.samples, start, end, action, key)
-        except (TimeoutError, ValueError) as exc:
-            rejected.append(dict(**row, reason=str(exc)))
-        else:
-            clips.append(dict(**row, **command))
+    clips, rejected = verify_clips(motion.samples, moves, verified)
     gaps = []
     cursor = verified[0]['frame']
     for clip in clips:

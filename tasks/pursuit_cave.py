@@ -19,17 +19,17 @@ TEMPLATES = Path('cache/pursuit-local/cave-p3.npz')
 # 只在双帧计数通过后提示下一组。原片手柄图标不能代表本机能力已装备。
 HINTS = {
     3: '跳上左侧粉色蘑菇旁的石沿，向右再跳，漂浮收前三颗',
-    6: '变小穿树洞，出洞后向左收集',
-    10: '穿左边小洞，变小爬两根绳，注意避刺',
-    14: '过灯笼锚点，漂浮到船上',
-    17: '等船靠近，再跳向荷叶',
-    21: '上岸左转，变小穿洞再恢复',
-    24: '变小原路折返，出洞左转，恢复后漂浮过岩缝',
-    27: '漂浮到小水潭上方',
-    30: '变小爬绳，过锚点恢复，借粉云前进',
-    34: '到炮台后变小，先调查，看到发射提示再发射',
-    37: '沿岩壁收集，落地后恢复原身',
-    40: '过荷叶登上岩岸，沿瀑布去终点',
+    6: '变小穿树洞，出洞左转，恢复原身后沿岩壁跳跃收集',
+    10: '变小穿左侧小洞后恢复。每根绳都先变小，避刺爬到顶再恢复，最后向左收集',
+    14: '变小穿过树根缺口后恢复，过灯笼锚点，起跳漂浮到小船上',
+    17: '落到小船后，跳向荷叶，漂浮收集',
+    21: '跳上岩岸左转，变小穿过低矮通道，到花丛恢复原身收齐四颗',
+    24: '变小原路折返，出洞左转并恢复原身，到断岩边再起跳漂浮到对面',
+    27: '起跳漂浮到小水潭边，收齐三颗，核对第二段 17/17',
+    30: '变小爬第三根绳，过锚点恢复，借粉云前进，收齐三颗再去炮台',
+    34: '漂浮到炮台后变小，先调查，看到发射提示后对准再发射，等计数重现',
+    37: '沿石壁收齐三颗，先确认累计 37/40',
+    40: '落地后恢复原身，跳过荷叶登上高岩，沿瀑布去金色光圈',
 }
 
 
@@ -66,7 +66,8 @@ class CaveProgress:
             return cls(refs['counters'], refs['panels'])
 
     def observe(self, counter, panel, timestamp):
-        if self.last is not None and (timestamp <= self.last or timestamp - self.last > .4):
+        # 30 fps 下恰好相隔 12 帧时，浮点相减可能得到 0.4000000000000057。
+        if self.last is not None and (timestamp <= self.last or timestamp - self.last > .4 + 1e-9):
             self.reader.previous = None
         if self.last is not None and timestamp <= self.last:
             return None
@@ -102,6 +103,7 @@ def follow(progress, capture, guard, stop, log):
     while time.monotonic() - started < 600:
         if stop.is_set() or guard.is_stopped or guard.poll_once() is True:
             raise RuntimeError('已停止')
+        sample_start = time.monotonic()
         window = capture.locator.locate(require_visible=True, allow_minimized=False)
         current = window.hwnd, window.pid, window.client_rect
         if not window.is_foreground or (identity is not None and identity != current):
@@ -119,5 +121,9 @@ def follow(progress, capture, guard, stop, log):
                 return
         if progress.milestones.confirmed is None and time.monotonic() - started > 20:
             raise TimeoutError('未识别洞窟起点的零颗和三段读数，已停止')
-        stop.wait(.08)
+        # 最后三颗的满数画面短。将截屏和识别耗时算入 100 ms 周期，不等待首个 40 才加速。
+        delay = .08
+        if progress.milestones.expected == 40:
+            delay = min(delay, max(.01, .10 - (time.monotonic() - sample_start)))
+        stop.wait(delay)
     raise TimeoutError('只读跟跑达到十分钟上限')

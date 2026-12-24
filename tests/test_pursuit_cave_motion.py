@@ -7,7 +7,7 @@ import numpy as np
 
 from tasks.pursuit_cave import COUNTS, REPLAY
 from tasks.pursuit_cave_motion import CaveMotion, SPECIAL, continuous, direction, flow, match_scene, turn, yaw
-from tools.cave_actions import action_report, simulate
+from tools.cave_actions import action_report, simulate, verify_clips
 
 
 class MotionTests(TestCase):
@@ -111,6 +111,37 @@ class MotionTests(TestCase):
         rows = [dict(count=n, frame=i*15) for i, n in enumerate(COUNTS)]
         with self.assertRaisesRegex(ValueError, '40/40'):
             action_report(CaveMotion(), rows, rows[:-1])
+
+    def test_rejected_walk_only_keeps_independently_verified_original_windows(self):
+        views = np.random.default_rng(811).integers(0, 255, (5, 60, 120), np.uint8)
+        start, mid, later, end, other = zip(views, np.eye(5))
+        frames = dict.fromkeys(range(29, 86), other)
+        for i, view in ((30, start), (48, mid), (66, later), (84, end)):
+            frames[i-1] = frames[i] = frames[i+1] = view
+        counts = [dict(count=n, frame=i*60) for i, n in enumerate(COUNTS)]
+        move = (10, 28, 'move', 'A')
+        clips, errors = verify_clips(frames, [move], counts)
+        self.assertEqual(len(clips), 1)
+        self.assertFalse(errors)
+        self.assertNotIn('split_from', clips[0])
+        # 中段和合并段都提前遇到终点，前后两个窗口仍可独立核对。
+        frames[52] = frames[53] = end
+        frames[55] = frames[56] = later
+        clips, errors = verify_clips(frames, [move], counts)
+        self.assertEqual([(c['press_frame'], c['release_frame'], c['target']) for c in clips],
+                         [(31, 49, 3), (67, 85, 6)])
+        self.assertTrue(all(c['direction'] == 'A' and c['split_from'] == 1 for c in clips))
+        self.assertIn('提前', errors[0]['reason'])
+        self.assertEqual(['reason' in r for r in errors[0]['parts']], [False, True, False])
+        for kind in ('jump', 'climb'):
+            clips, errors = verify_clips(frames, [(10, 28, kind, 'W')], counts)
+            self.assertFalse(clips)
+            self.assertNotIn('parts', errors[0])
+        del frames[46]
+        clips, errors = verify_clips(frames, [move], counts)
+        self.assertFalse(clips)
+        self.assertIn('缺少第 46 帧', errors[0]['reason'])
+        self.assertNotIn('parts', errors[0])
 
     def test_manual_only_lists_isolated_simulated_inputs(self):
         clips = REPLAY['simulated_keys']

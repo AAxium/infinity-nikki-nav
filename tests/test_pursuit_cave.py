@@ -38,6 +38,10 @@ class CaveTest(unittest.TestCase):
             if count == 30:
                 self.assertIn('先调查', message)
                 self.assertIn('到炮台后变小', message)
+            if count == 34:
+                self.assertNotIn('恢复原身', message)
+            if count == 37:
+                self.assertIn('落地后恢复原身', message)
         self.assertIsNone(self.see(40, 13))
 
     def test_no_progress_on_skip_mismatch_same_frame_or_delayed_receipt(self):
@@ -49,6 +53,14 @@ class CaveTest(unittest.TestCase):
             self.assertIsNone(self.see(6, 2.2 + .1*i))
         self.assertIsNone(self.see(3, 2.8))
         self.assertIn('石道', self.see(3, 2.9))
+
+    def test_finish_accepts_exactly_twelve_frames_but_rejects_a_longer_gap(self):
+        for count in COUNTS[:-1]:
+            self.assertTrue(self.guide.milestones.update(count))
+        self.assertIsNone(self.see(40, 7625/30))
+        self.assertIsNone(self.see(40, 7638/30))
+        self.assertEqual(self.guide.milestones.confirmed, 37)
+        self.assertIn('40/40', self.see(40, 7650/30))
 
     def test_conflicting_or_outdated_templates_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -88,6 +100,28 @@ class CaveTest(unittest.TestCase):
             follow(self.guide, capture, guard, stop, Mock())
         capture.capture.assert_not_called()
 
+    def test_tail_sampling_counts_capture_time_and_stays_interruptible(self):
+        for target, elapsed, delay in ((37, .065, .08), (40, .065, .035), (40, .2, .01)):
+            with self.subTest(target=target, elapsed=elapsed):
+                progress, capture, guard, stop = Mock(), Mock(), Mock(), Mock()
+                progress.milestones.expected = target
+                progress.observe.return_value = None
+                guard.is_stopped = False
+                guard.poll_once.return_value = False
+                stop.is_set.side_effect = [False, True]
+                window = capture.locator.locate.return_value
+                window.is_foreground = True
+                frame = capture.capture.return_value
+                frame.is_foreground = True
+                frame.client_rect = window.client_rect
+                frame.raw_size = (960, 540)
+                frame.norm_bgr = np.zeros((540, 960, 3), np.uint8)
+                with patch('tasks.pursuit_cave.time.monotonic', side_effect=[0, 0, 0, elapsed, 1]):
+                    with self.assertRaisesRegex(RuntimeError, '已停止'):
+                        follow(progress, capture, guard, stop, Mock())
+                self.assertAlmostEqual(stop.wait.call_args.args[0], delay)
+                capture.capture.assert_called_once()
+
     def test_wrong_video_does_not_create_templates(self):
         with patch('tools.replay_cave.cv2.VideoCapture') as cap:
             cap.return_value.isOpened.return_value = True
@@ -110,4 +144,5 @@ class CaveTest(unittest.TestCase):
                 self.assertFalse(spec['sections'][0]['steps'])
             else:
                 allowed.append(i)
-        self.assertEqual(allowed, [10, 13, 14, 16, 22])
+        # 14 紧随岩缝漂浮，不能重复起跳。21 的原候选与 HUD 起跳时间有冲突。
+        self.assertEqual(allowed, [10, 13, 16, 22])
