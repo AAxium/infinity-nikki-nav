@@ -117,6 +117,7 @@ function runScenario(opts) {
     area: makeEl('area'),
     cues: makeEl('cues'),
     replayFile: makeEl('replayFile'),
+    timingFilter: makeEl('timingFilter'),
     replayReset: makeEl('replayReset', {hidden:true}),
     replayVideo: makeEl('replayVideo'),
     replayState: makeEl('replayState'),
@@ -195,6 +196,14 @@ if (cave.els.area.value !== '心愿洞窟' || !cave.els.cues.innerHTML.includes(
 if (!cave.els.cues.innerHTML.includes('模拟按键') || !cave.els.cues.innerHTML.includes('点按 SPACE')) throw Error('Missing cave simulation');
 const hintAt = t => vm.runInContext("keyHint(knowledge.routes['心愿洞窟'].replay," + t + ")", cave.ctx);
 const frameHint = f => hintAt((f+0.5)/30);
+const timingRows=[...cave.els.cues.innerHTML.matchAll(/<tr data-check="(stable|review)">/g)].map(m=>({dataset:{check:m[1]}}));
+cave.els.cues.querySelectorAll=sel=>sel==='tr[data-check]'?timingRows:[];
+for (const [value,count] of [['stable',18],['review',42],['all',60]]) {
+  cave.els.timingFilter.value=value;
+  cave.els.timingFilter.onchange();
+  if(timingRows.filter(row=>!row.hidden).length!==count)throw Error('Wrong clip filter '+value);
+}
+if(!cave.els.cues.innerHTML.includes('片段外也命中终点') || !cave.els.cues.innerHTML.includes('起点过早'))throw Error('Missing timing warnings');
 if (!frameHint(3653).includes('船头等船') || frameHint(3652).includes('船头等船') ||
     !frameHint(3859).includes('准备下船') || frameHint(3859).includes('船头等船') ||
     !frameHint(6540).includes('随粉云') || !frameHint(6664).includes('接近织梦网') ||

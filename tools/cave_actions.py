@@ -47,8 +47,7 @@ class _Clip:
             self.up = self.index
 
 
-def simulate(samples, start, end, action, key):
-    first, last = start*3, end*3
+def clip_gates(samples, first, last, action):
     if first not in samples or last not in samples:
         raise ValueError('缺少起止参考画面')
     # 仅看推断用的 10 Hz 参考帧。若终点地形在更早处已出现，要求精确对齐。
@@ -56,7 +55,12 @@ def simulate(samples, start, end, action, key):
     aligned = action == 'climb' or any(
         samples[i][1] @ minimap >= .90 and match_scene(samples[i][0], scene)
         for i in range(first, last-3, 3) if i in samples)
-    gates = _Gates(samples[first], samples[last], aligned)
+    return _Gates(samples[first], samples[last], aligned)
+
+
+def simulate(samples, start, end, action, key):
+    first, last = start*3, end*3
+    gates = clip_gates(samples, first, last, action)
     device = _Clip(samples, first, last)
     raw = dict(action='move' if action in ('climb', 'passage') else action, direction=key,
                before=['start'], after=['end'], timeout=2.)

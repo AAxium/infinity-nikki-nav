@@ -56,6 +56,7 @@ def run(video, output=None, *, actions=False, bindings=None, sampling=False):
         from tasks.pursuit_cave_motion import CaveMotion
         from tools.cave_actions import action_report
         from tools.cave_directions import direction_report
+        from tools.cave_timing import timing_checks, timing_report
         motion = CaveMotion()
     indexes = anchors()
     references, original, normalized, sweep = {}, {}, {}, {}
@@ -107,6 +108,8 @@ def run(video, output=None, *, actions=False, bindings=None, sampling=False):
     if actions:
         report['actions'] = action_report(motion, readings, scaled, bindings)
         report['actions']['directions'] = direction_report(video, report['actions']['clips'])
+        report['actions']['timing'] = timing_report(motion.samples, report['actions']['clips'])
+        report['actions']['timing_checks'] = timing_checks(report['actions']['timing'])
     if sampling:
         report['sampling'] = sampling_report(counters, panels, sweep, fps)
     if output is not None:
