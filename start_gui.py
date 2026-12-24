@@ -494,9 +494,9 @@ def run_pursuit_session(profile, stop, messages, mode):
                 return
             if mode == 'record':
                 from tools.record_pursuit import record
-                area, region, seconds = profile
+                area, region, seconds, hz = (*profile, 5) if len(profile) == 3 else profile
                 dest = Path('cache/pursuit-recordings') / f'{area}-{time.time_ns()}'
-                record(dest, capture, guard, area, region, seconds, stop, messages.put)
+                record(dest, capture, guard, area, region, seconds, stop, messages.put, hz=hz)
                 return
             device = Live(capture, guard, stop)
             if mode == 'ridge':

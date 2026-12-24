@@ -37,7 +37,7 @@ def features(frame):
     return landscape(image), map_signature(image, (80, 55, 45))
 
 
-def _terrain(scenes):
+def terrain_vectors(scenes):
     # 每侧上下两块独立归一化，去掉中央角色、上方计数与底部字幕。纯色块不放大。
     sides = np.concatenate((scenes[:, 7:53, 6:48], scenes[:, 7:53, 72:114]), axis=2)
     blocks = sides.reshape(-1, 2, 23, 2, 42).transpose(0, 1, 3, 2, 4)
@@ -63,7 +63,7 @@ class CaveLandmarks:
                 or not np.isfinite(maps).all()
                 or not np.allclose(np.linalg.norm(maps, axis=1), 1, atol=.001)):
             raise ValueError('心愿洞窟地标模板尺寸或小地图特征错误')
-        self.vectors = _terrain(scenes)
+        self.vectors = terrain_vectors(scenes)
         if np.any(np.linalg.norm(self.vectors, axis=1) < .74):
             raise ValueError('心愿洞窟地标模板地形不清晰')
         self.maps = maps
@@ -87,7 +87,7 @@ class CaveLandmarks:
         near = np.flatnonzero(maps >= .91)
         if not near.size:
             return None
-        vector = _terrain(scene[None])[0]
+        vector = terrain_vectors(scene[None])[0]
         scores = np.einsum('ij,j->i', self.vectors[near], vector)
         valid = scores >= .74
         ids = near[valid]

@@ -208,12 +208,18 @@ for (const m of landmarks) {
 if (markAt(6937) || markAt(7067) || markAt(7092) || markAt(7634) ||
     vm.runInContext("landmarkHint(knowledge.routes['落石谷'].replay,382)",cave.ctx))
   throw Error('Landmark leaked past a track, count, or route');
-const timingRows=[...cave.els.cues.innerHTML.matchAll(/<tr data-check="(stable|review)">/g)].map(m=>({dataset:{check:m[1]}}));
+const timingRows=[...cave.els.cues.innerHTML.matchAll(/<tr data-check="(stable|review)" data-stream="(pass|unverified)">/g)].map(m=>({dataset:{check:m[1],stream:m[2]}}));
 cave.els.cues.querySelectorAll=sel=>sel==='tr[data-check]'?timingRows:[];
-for (const [value,count] of [['stable',18],['review',42],['all',60]]) {
+for (const [value,count] of [['stable',18],['review',42],['scan',26],['both',13],['conflict',5],['all',60]]) {
   cave.els.timingFilter.value=value;
   cave.els.timingFilter.onchange();
   if(timingRows.filter(row=>!row.hidden).length!==count)throw Error('Wrong clip filter '+value);
+}
+for (const [press,part,frame] of [[385,'地形或小地图失配',394],[1480,'双栏计数',1493],
+    [5233,'起止偏差',5236],[610,'四路整片通过',626]]) {
+  const detail=vm.runInContext("streamCheck(knowledge.routes['心愿洞窟'].replay,"+press+",String)",cave.ctx);
+  if(!detail.label.includes(part)||!detail.label.includes(String(frame))||
+     !cave.els.cues.innerHTML.includes('data-frame="'+frame+'"'))throw Error('Missing full recording evidence for '+press);
 }
 if(!cave.els.cues.innerHTML.includes('片段外也命中终点') || !cave.els.cues.innerHTML.includes('起点过早'))throw Error('Missing timing warnings');
 if (!frameHint(3653).includes('船头等船') || frameHint(3652).includes('船头等船') ||

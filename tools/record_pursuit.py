@@ -86,17 +86,32 @@ def export(path, area, samples, vision, **kwargs):
     return f"已录 {len(samples)} 帧，可信坐标 {result['trusted']} 帧，连续轨迹 {len(segments)} 段。草稿 {path}"
 
 
-def record(directory, capture, guard, area, region, seconds, stop=None, log=print):
+def record(directory, capture, guard, area, region, seconds, stop=None, log=print, *, hz=5):
     if area not in ROUTES or type(seconds) is not int or not 1 <= seconds <= 600:
         raise ValueError('需要选择分区，时间为 1 到 600 秒')
+    if type(hz) is not int or hz not in (5, 10):
+        raise ValueError('录制频率只支持每秒 5 或 10 帧')
     vision = RouteVision(region) if region else None
+    icons, forms = None, []
+    if area == '心愿洞窟':
+        from tasks.pursuit_cave_forms import SIDECAR, TEMPLATES, icon_image, load_icons, masked_digest, metadata
+        from tasks.pursuit_cave_hud import read_forms
+        if TEMPLATES.is_file():
+            try:
+                icons = load_icons(TEMPLATES)
+            except (ValueError, OSError) as exc:
+                log(f'形态模板不可用，继续遮挡录制  {exc}')
+        if icons is None:
+            log('缺少洞窟形态模板，录制保留遮挡，不能补判底部图标。')
+        else:
+            log('将记录原身、变小或未知，底部 65 行仍遮挡。')
     frames = directory / 'frames'
     directory.mkdir(parents=True, exist_ok=False)
     frames.mkdir()
     samples = []
     start = time.monotonic()
     identity = None
-    log('只读录制中，按 F12 或 End 结束并保留草稿')
+    log(f'只读录制中，目标每秒 {hz} 帧。按 F12 或 End 结束并保留草稿')
     try:
         while time.monotonic() - start < seconds:
             if guard.is_stopped or (stop and stop.is_set()):
@@ -114,19 +129,29 @@ def record(directory, capture, guard, area, region, seconds, stop=None, log=prin
             if guard.is_stopped or (stop and stop.is_set()):
                 break
             frame = packet.norm_bgr.copy()
+            if icons is not None:
+                form = read_forms(icons, icon_image(frame)[None])[0]
             frame[475:] = 0  # 与本地试跑一样遮去底部账号区
             name = f'{len(samples):05d}.png'
-            sample = describe_frame(frame, tick-start, name, vision)
+            stamp = getattr(packet, 'timestamp_monotonic', tick)
+            if (not math.isfinite(stamp) or stamp < start
+                    or (samples and stamp-start <= samples[-1]['seconds'])):
+                raise ValueError('截屏时间戳无效或未递增')
+            sample = describe_frame(frame, stamp-start, name, vision)
             ok, data = cv2.imencode('.png', frame, [cv2.IMWRITE_PNG_COMPRESSION, 2])
             if not ok:
                 raise ValueError('截图编码失败')
             with (frames / name).open('xb') as out:
                 out.write(data.tobytes())
+            if icons is not None:
+                forms.append(dict(file=name, seconds=sample['seconds'], form=form, digest=masked_digest(frame)))
             samples.append(sample)
-            guard.estop_event.wait(max(0., .2 - (time.monotonic() - tick)))
+            guard.estop_event.wait(max(0., 1/hz - (time.monotonic() - tick)))
     finally:
         if samples:
             write_json(frames / 'timestamps.json', [s['seconds'] for s in samples])
+            if icons is not None:
+                write_json(frames / SIDECAR, metadata(icons, forms))
             log(export(directory / 'draft.json', area, samples, vision))
     if not samples:
         raise ValueError('没有录到画面')
@@ -145,6 +170,7 @@ def main():
     parser.add_argument('--area', required=True, choices=ROUTES)
     parser.add_argument('--region', help='独立底图目录名，不填只收集标定画面')
     parser.add_argument('--seconds', type=int, default=120)
+    parser.add_argument('--hz', type=int, choices=(5, 10), help='录制目标帧率，默认每秒 5 帧')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--record', type=Path, help='前台只读录制到新目录')
     mode.add_argument('--frames', type=Path, help='重新分析带 timestamps.json 的 PNG 目录')
@@ -155,6 +181,8 @@ def main():
     args = parser.parse_args()
     try:
         if args.frames:
+            if args.hz is not None:
+                parser.error('重新分析沿用录制时间戳，不能指定 --hz')
             if not args.out:
                 parser.error('离线分析需要 --out')
             print(analyze(args.frames, args.out, args.area, args.region,
@@ -170,7 +198,7 @@ def main():
         print('请在 5 秒内切回游戏，手动跑图。按 F12 或 End 结束。', flush=True)
         with SafetyGuard() as guard, Win32BitBltCapture(GameWindowLocator(), require_foreground=True) as cap:
             if not guard.estop_event.wait(5):
-                record(args.record, cap, guard, args.area, args.region, args.seconds)
+                record(args.record, cap, guard, args.area, args.region, args.seconds, hz=args.hz or 5)
         return 0
     except (ValueError, RuntimeError, OSError, cv2.error) as exc:
         parser.error(str(exc))

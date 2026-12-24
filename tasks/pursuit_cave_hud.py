@@ -8,6 +8,7 @@ from tasks.pursuit_inference import background_shift
 # 帧号均从 0 开始。参考图仅从本机视频截取，不随报告输出。
 FIRST = 360
 NORMAL, SMALL, CAT, CAT_LIT, FLOAT, AIR = 1545, 4350, 1770, 1950, 3330, 3480
+FORM_REFS = (SMALL, CAT, CAT_LIT, FLOAT, AIR, NORMAL)
 PROMPT, FIRE = 6930, 6990
 ROPE_WINDOWS = ((1550, 1760), (1910, 2150), (5910, 6050))
 _Y, _X = np.mgrid[:73, :119]
@@ -26,13 +27,28 @@ def _scores(images, refs):
     return values @ values[refs].T
 
 
-def icon_states(hud):
-    """同时检查 RB 图案与 A 键图案。漂浮可用时未必已开启，另验外圈相对亮度。"""
-    rb = _scores(hud[:, 37:55, 12:31], [NORMAL-FIRST, SMALL-FIRST])
+def _forms(hud, refs):
+    rb = _scores(hud[:, 37:55, 12:31], [refs[-1], refs[0]])
     # 变小后 A 键有上行、圆形和亮起的圆形图案，字幕和技能光效会短暂遮挡。
-    a = _scores(hud[:, 36:57, 83:106], [i-FIRST for i in (SMALL, CAT, CAT_LIT, FLOAT, AIR, NORMAL)])
+    a = _scores(hud[:, 36:57, 83:106], refs)
     small = (rb[:, 1] > .85) & (rb[:, 1]-rb[:, 0] > .14) & (a[:, :3].max(axis=1) > .62)
     normal = (rb[:, 0] > .83) & (rb[:, 0]-rb[:, 1] > .14)
+    return normal, small, a
+
+
+def read_forms(references, observations):
+    """参考图与观察帧分开，支持任意时刻开始的手柄 HUD。图标模糊时保留空值。"""
+    n = len(FORM_REFS)
+    if (references.shape != (n, 73, 119) or observations.shape[1:] != (73, 119)
+            or references.dtype != np.uint8 or observations.dtype != np.uint8):
+        raise ValueError('P3 形态图标尺寸或类型错误')
+    normal, small, _ = _forms(np.concatenate((references, observations)), list(range(n)))
+    return ['normal' if a else 'small' if b else None for a, b in zip(normal[n:], small[n:])]
+
+
+def icon_states(hud):
+    """同时检查 RB 图案与 A 键图案。漂浮可用时未必已开启，另验外圈相对亮度。"""
+    normal, small, a = _forms(hud, [i-FIRST for i in FORM_REFS])
     available = normal & (a[:, 3:5].max(axis=1) > .82)
     # P3 普通形态起跳后 RB 变暗，A 图标右侧的箭头先点亮，再换成空中图标。
     white = np.percentile(hud[:, 37:55, 12:31], 92, axis=(1, 2))
