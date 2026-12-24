@@ -689,6 +689,14 @@ for(const [i,tab] of tabs.entries()){
  });
 }
 function followFragment(){
+ if(location.hash.startsWith('#area=')){
+  let name;
+  try{name=decodeURIComponent(location.hash.slice(6))}catch{return}
+  if(!hasRoute(name))return;
+  selectArea(name,true);
+  get('abilities').scrollIntoView();
+  return;
+ }
  if(location.hash==='#cave'){
   selectArea('心愿洞窟',true);
   get('abilities').scrollIntoView();

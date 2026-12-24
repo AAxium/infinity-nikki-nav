@@ -20,6 +20,56 @@ from start_nav import format_heartbeat_line, parse_goal_spec
 MODES = ('朝夕心愿', '星光追寻', '自动采集')
 DEMO = '离线模拟'
 
+TASK_LABELS = {
+    TaskState.IDLE: '等待启动',
+    TaskState.PRECHECK_SAFETY: '检查运行条件',
+    TaskState.LOCALIZING: '确认当前位置',
+    TaskState.EVALUATING_QUOTA: '核对剩余数量',
+    TaskState.PLANNING_TARGET: '选择下一个目标',
+    TaskState.PREPARING_TELEPORT: '准备传送',
+    TaskState.EXECUTING_TELEPORT: '正在传送',
+    TaskState.NAVIGATING: '前往目标',
+    TaskState.RECOVERING_STUCK: '尝试脱困',
+    TaskState.RECOVERING_LOCALIZATION: '重新定位',
+    TaskState.REPLANNING: '重新规划路线',
+    TaskState.APPROACHING_COLLECTIBLE: '接近采集点',
+    TaskState.VERIFYING_PRESENCE: '确认目标物品',
+    TaskState.INTERACTING_COLLECT: '等待拾取结果',
+    TaskState.CONFIRMING_COLLECTION: '确认采集数量',
+    TaskState.COMPLETED: '已完成',
+    TaskState.ABORTED_SAFE: '已停止',
+}
+STOP_HELP = {
+    'USER_STOP': '已按要求停止',
+    'DRY_RUN_LIMIT': '已达到模拟步数上限',
+    'NO_REACHABLE_TARGETS': '没有可到达的采集点。请核对材料编号和当前区域的点位。',
+    'window_unfocused_timeout': '游戏长时间不在前台。请切回游戏，保持窗口无遮挡后重试。',
+    'task_max_duration_exceeded': '运行时间达到上限。请核对剩余数量后再启动。',
+    'localization_lost_timeout': '无法确定位置。请检查小地图和区域底图是否匹配。',
+}
+
+
+def collection_progress(snap, *, trace_path=None, truncated=False):
+    """第一段为玩家提示，空行后的原始诊断信息可在桌面中展开。"""
+    done = sum(snap.collected_counts.values())
+    total = sum(snap.target_counts.values())
+    heading = f'{TASK_LABELS[snap.state]} · 已确认 {done}/{total}'
+    if snap.state == TaskState.ABORTED_SAFE:
+        if snap.exit_reason.startswith('estop:'):
+            heading += '\n已触发急停，请确认游戏状态后再启动。'
+        else:
+            heading += '\n' + STOP_HELP.get(snap.exit_reason, '请查看运行详情，核对停止原因。')
+    elif snap.state != TaskState.COMPLETED and snap.turn_hint:
+        heading += f' · {snap.turn_hint}'
+    if trace_path:
+        heading += f'\n轨迹文件  {trace_path}'
+        if truncated:
+            heading += '（达到大小上限）'
+    details = format_heartbeat_line(snap)
+    if snap.exit_reason:
+        details += '\n' + snap.exit_reason
+    return heading + '\n\n' + details
+
 
 def is_windows_admin() -> bool:
     """检查当前进程是否以 Windows 管理员权限运行（非 Windows 平台视为无需提权）。"""
@@ -84,7 +134,7 @@ def _inspect_live_nodes(
                 '',
                 {},
                 {},
-                f'实机资源库无法读取（{db_path}：{exc}），已中止启动。请检查数据库或切换“设置”使用离线模拟。',
+                f'实机资源库无法读取（{db_path}：{exc}），已中止启动。请检查数据库或切换“离线工具”使用离线模拟。',
             )
         finally:
             if conn is not None:
@@ -100,7 +150,7 @@ def _inspect_live_nodes(
                 '',
                 {},
                 {},
-                f'学习数据文件无法读取（{learned_world_json}：{exc}），已中止启动。请重新学习或切换“设置”使用离线模拟。',
+                f'学习数据文件无法读取（{learned_world_json}：{exc}），已中止启动。请重新学习或切换“离线工具”使用离线模拟。',
             )
         items = raw.get('resources') if isinstance(raw, dict) else None
         fallback_rid = str(raw.get('region_id') or '').strip() if isinstance(raw, dict) else ''
@@ -126,15 +176,24 @@ def _inspect_live_nodes(
             {},
             {},
             '未检测到实机资源库（缺少 data/nav.db 与 data/learned_world.json）。'
-            '请先同步或学习采集点，或点击右上角“设置”使用离线模拟。',
+            '请先同步或学习采集点，或点击右上角“离线工具”使用离线模拟。',
         )
     return (
         '',
         {},
         {},
         '实机资源库暂无采集点（0 个节点），无法启动实机采集。'
-        '请先导入或学习采集点，或点击右上角“设置”使用离线模拟。',
+        '请先导入或学习采集点，或点击右上角“离线工具”使用离线模拟。',
     )
+
+
+def list_live_materials(*, db_path=Path('data/nav.db'), learned_world_json=Path('data/learned_world.json')):
+    """只列出本机已有点位。资源库的详细报错交由启动前检查显示。"""
+    try:
+        _, _, regions, _ = _inspect_live_nodes(db_path, learned_world_json)
+    except OSError:
+        return ()
+    return tuple(sorted({name for materials in regions.values() for name in materials if name}))
 
 
 def summarize_live_db_status(
@@ -318,12 +377,12 @@ def preflight_live_collection(
     if detail:
         msg = (
             f'实机自检未通过：资源库中的区域均无可用非占位底图（{detail}）。'
-            '请同步有效区域底图，或点击右上角“设置”使用离线模拟。'
+            '请同步有效区域底图，或点击右上角“离线工具”使用离线模拟。'
         )
     else:
         msg = (
             '实机自检未通过：未找到带有效区域标识的采集点。'
-            '请先同步或学习区域数据，或点击右上角“设置”使用离线模拟。'
+            '请先同步或学习区域数据，或点击右上角“离线工具”使用离线模拟。'
         )
     return LivePreflightResult(
         ok=False,
@@ -357,11 +416,12 @@ def run_session(
             raise ValueError('请选择运行模式')
         targets = parse_goal_spec(goal)
         dry = mode == DEMO
+        label = '只读领航' if assist_mode and not dry else mode
         if not dry and sys.platform != 'win32':
             raise RuntimeError('实机模式需要 Windows')
         if dry:
             if stop.is_set():
-                messages.put(f'【{mode}】已取消\nUSER_STOP')
+                messages.put(f'【{label}】已取消\n\nUSER_STOP')
                 return
             config = AppRuntimeConfig(
                 dry_run=True,
@@ -376,7 +436,7 @@ def run_session(
             )
         else:
             if stop.is_set():
-                messages.put(f'【{mode}】已取消\nUSER_STOP')
+                messages.put(f'【{label}】已取消\n\nUSER_STOP')
                 return
             live_db = Path(db_path)
             live_learned = Path(learned_world_json) if learned_world_json is not None else None
@@ -394,7 +454,7 @@ def run_session(
                 messages.put(preflight.message)
                 return
             if stop.is_set():
-                messages.put(f'【{mode}】已取消\nUSER_STOP')
+                messages.put(f'【{label}】已取消\n\nUSER_STOP')
                 return
             messages.put(preflight.message)
             assert preflight.region_id is not None and preflight.map_dir is not None
@@ -415,7 +475,7 @@ def run_session(
             )
         with AutonomousCollectorApp(config) as app:
             if stop.is_set():
-                messages.put(f'【{mode}】已停止\nUSER_STOP')
+                messages.put(f'【{label}】已停止\n\nUSER_STOP')
                 return
             if not app.has_game_window():
                 raise RuntimeError('未找到游戏窗口，请登录并保持游戏在前台')
@@ -436,18 +496,14 @@ def run_session(
                     snap = app.tick(dt_sec=actual_dt)
                 ticks += 1
                 if ticks % 5 == 1:
-                    messages.put(format_heartbeat_line(snap))
+                    messages.put(collection_progress(snap))
                 if not dry:
                     elapsed = time.monotonic() - tick_start
                     remaining = max(0.0, target_dt - elapsed)
                     if remaining > 0.0:
                         stop.wait(remaining)
-            result = format_heartbeat_line(snap) + '\n' + snap.exit_reason
-            if app.trace_file_path:
-                result += f'\n轨迹文件  {app.trace_file_path}'
-                if app.trace_truncated:
-                    result += '（达到大小上限）'
-        messages.put(f'【{mode}】{result}')
+            result = collection_progress(snap, trace_path=app.trace_file_path, truncated=app.trace_truncated)
+        messages.put(f'【{label}】{result}')
     except Exception as exc:  # noqa: BLE001 - 后台线程须把异常转交给主窗口
         messages.put(f'运行失败  {exc}')
     finally:
@@ -551,6 +607,7 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
     import tkinter as tk
     import webbrowser
     from tkinter import filedialog, ttk
+    from urllib.parse import quote
 
     from console.daily import DailyPanel
 
@@ -563,90 +620,11 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
     root.geometry(f'{min(1160,root.winfo_screenwidth()-50)}x{min(720,root.winfo_screenheight()-70)}')
     tabs = ttk.Notebook(root)
     tabs.pack(fill='both', expand=True)
-    panel = Navigation(tabs, MODES)
-    panel.assist_mode = tk.BooleanVar(panel, value=initial_assist)
-    panel.assist_box = ttk.Checkbutton(
-        panel,
-        variable=panel.assist_mode,
-        text='  只读领航（零输入）',
-        cursor='hand2',
-    )
+    panel = Navigation(tabs, MODES, assist_mode=initial_assist, list_materials=list_live_materials)
     tabs.add(panel, text='星海导航')
     tabs.add(DailyPanel(tabs), text='朝夕心愿')
     root.bind('<Control-Tab>', lambda _: panel.switch(1 - tabs.index('current')))
     status = panel.status
-
-    assist_sync_job = None
-
-    def sync_assist_widget(*_):
-        nonlocal assist_sync_job
-        assist_sync_job = None
-        if not panel.winfo_exists():
-            return
-        panel.assist_box.configure(state='disabled' if panel.running else 'normal')
-        if not panel.settings and panel.mode.get() == 2 and hasattr(panel, 'origin'):
-            s = getattr(panel, 's', 1.0)
-            ox, oy = panel.origin
-            panel.assist_box.place(
-                x=round((ox + 830) * s),
-                y=round((oy + 433) * s),
-                width=round(256 * s),
-                height=round(36 * s),
-            )
-        else:
-            panel.assist_box.place_forget()
-
-    def schedule_assist_sync(*_):
-        nonlocal assist_sync_job
-        if not panel.winfo_exists():
-            return
-        if assist_sync_job is not None:
-            try:
-                panel.after_cancel(assist_sync_job)
-            except tk.TclError:
-                pass
-        assist_sync_job = panel.after_idle(sync_assist_widget)
-
-    def cancel_assist_sync(event):
-        nonlocal assist_sync_job
-        if event.widget is panel and assist_sync_job is not None:
-            try:
-                panel.after_cancel(assist_sync_job)
-            except tk.TclError:
-                pass
-            assist_sync_job = None
-
-    def on_assist_toggle(*_):
-        if panel.running or panel.settings or panel.mode.get() != 2:
-            return
-        db_summary = summarize_live_db_status()
-        suffix = f' · {db_summary}' if db_summary else ''
-        if panel.assist_mode.get():
-            status.set(f'只读领航模式：零键鼠注入，可直接使用 starlight_pursuit 点位{suffix}')
-        else:
-            status.set(panel.hints[2] + suffix)
-
-    panel.assist_mode.trace_add('write', on_assist_toggle)
-    panel.mode.trace_add('write', schedule_assist_sync)
-    panel.bind('<Configure>', schedule_assist_sync, add='+')
-    panel.bind('<Destroy>', cancel_assist_sync, add='+')
-
-    _orig_toggle_settings = panel.toggle_settings
-
-    def _wrapped_toggle_settings():
-        _orig_toggle_settings()
-        sync_assist_widget()
-
-    panel.toggle_settings = _wrapped_toggle_settings
-    panel.options.configure(command=_wrapped_toggle_settings)
-
-    _orig_set_running = panel.set_running
-
-    def _wrapped_set_running(running):
-        _orig_set_running(running)
-        sync_assist_widget()
-
-    panel.set_running = _wrapped_set_running
 
     def select_mode(event):
         return panel.activate_mode(int(event.keysym[-1]) - 1)
@@ -658,6 +636,7 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
     stop = Event()
     closing = False
     poll_job = None
+    pending_message = None
 
     def cancel_poll(*_):
         nonlocal poll_job
@@ -669,11 +648,10 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
             poll_job = None
 
     def poll():
-        nonlocal poll_job
+        nonlocal poll_job, pending_message
         poll_job = None
         if not root.winfo_exists():
             return
-        latest = None
         finished = False
         try:
             while True:
@@ -681,11 +659,17 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
                 if message is None:
                     finished = True
                     break
-                latest = message
+                pending_message = message
         except Empty:
             pass
-        if latest is not None:
-            status.set(latest)
+        # 停止期间保留提示。结果与结束信号可能分两次到达，不能丢掉录制文件位置。
+        if finished:
+            panel.readout.show_summary()
+        if pending_message is not None and (finished or not stop.is_set()):
+            status.set(pending_message)
+            pending_message = None
+        elif finished and stop.is_set():
+            status.set('已停止')
         if finished:
             if closing:
                 root.destroy()
@@ -699,34 +683,45 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
             return
         stop.set()
         panel.cancel.configure(state='disabled')
-        status.set('正在停止并释放按键…')
+        panel.itemconfigure('run-state', text='正在停止')
+        if panel.activity == 'record':
+            status.set('正在停止并保存录制…')
+        elif panel.activity in ('cave', 'assist', 'demo'):
+            status.set('正在停止…')
+        else:
+            status.set('正在停止并释放按键…')
 
     def launch():
         if panel.running or (not panel.settings and panel.mode.get() != 2):
             return
         preflight = None
-        assist_enabled = bool(panel.assist_mode.get()) and not panel.settings
+        assist_enabled = panel.assist_mode.get() and not panel.settings
+        goal = 'starlight_pursuit=2'
         if not panel.settings:
             try:
-                targets = parse_goal_spec(panel.goal.get())
+                goal = panel.goal_spec()
+                targets = parse_goal_spec(goal)
             except ValueError as exc:
-                status.set(str(exc))
+                if panel.multiple.get():
+                    status.set('批量目标格式有误。请用英文逗号分隔各项，例如 stardust=2,starlight_crystal=5。数量须为正整数。')
+                    panel.goal.focus_set()
+                else:
+                    status.set(str(exc))
                 return
             if 'starlight_pursuit' in targets and not assist_enabled:
                 if len(targets) != 1:
                     status.set('星光追寻请单独运行，不能与普通采集合并')
                     return
                 panel.choose(1)
-                status.set('请选“执行标定路线”，按追寻卡和拾取结果完成单条路线。')
+                status.set('星光追寻请先看分区攻略。已有实机标定文件时，选择“自动操作”再执行路线。')
                 return
             preflight = preflight_live_collection(targets, assist_mode=assist_enabled)
             if not preflight.ok:
                 status.set(preflight.message)
                 return
         mode = DEMO if panel.settings else MODES[2]
-        goal = 'starlight_pursuit=2' if panel.settings else panel.goal.get()
         stop.clear()
-        panel.set_running(True)
+        panel.set_running(True, 'demo' if panel.settings else ('assist' if assist_enabled else 'collect'))
         status.set(
             '正在加载地图和采集点…'
             if panel.settings or preflight is None
@@ -743,6 +738,8 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
 
     def prepare(mode='prepare'):
         if panel.running or panel.settings or panel.mode.get() != 1:
+            return
+        if panel.auto_pursuit.get() != (mode not in ('record', 'cave')):
             return
         profile = None
         if mode == 'record':
@@ -770,7 +767,7 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
                 return
             prompt = '请在 5 秒内切回游戏并显示追寻卡。F12 或 End 急停。'
         stop.clear()
-        panel.set_running(True)
+        panel.set_running(True, mode)
         status.set(prompt)
         Thread(target=run_pursuit_session, args=(profile, stop, messages, mode)).start()
         cancel_poll()
@@ -786,9 +783,20 @@ def main(argv: Sequence[str] | None = None, *, assist_mode: bool = False):
             root.destroy()
 
     guide_file = Path(__file__).resolve().parent / 'routes' / 'starlight_pursuit.html'
-    panel.guide.configure(command=lambda: webbrowser.open(f'{guide_file.as_uri()}#cave'))
-    for key, button in panel.routes.items():
-        button.configure(command=lambda route=key: webbrowser.open(f'{guide_file.as_uri()}#{route}'))
+
+    def open_guide():
+        if panel.running or panel.settings or panel.mode.get() != 1 or panel.auto_pursuit.get():
+            return
+        area = panel.area.get()
+        try:
+            if guide_file.is_file() and webbrowser.open(f'{guide_file.as_uri()}#area={quote(area)}'):
+                status.set(f'已在浏览器打开「{area}」攻略。实时跟跑仅支持心愿洞窟。')
+                return
+        except (OSError, webbrowser.Error):
+            pass
+        status.set(f'无法打开手册，请检查本地文件和默认浏览器。\n{guide_file}')
+
+    panel.guide.configure(command=open_guide)
     panel.prepare.configure(command=prepare)
     panel.pursue.configure(command=lambda: prepare('route'))
     panel.trial_menu.add_command(label='已标定短段（自动移动）', command=lambda: prepare('trial'))

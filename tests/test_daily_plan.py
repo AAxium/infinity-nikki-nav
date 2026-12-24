@@ -97,6 +97,7 @@ class DesktopTest(unittest.TestCase):
         import tkinter as tk
         from tkinter import ttk
 
+        from console.daily import DailyPanel
         from start_gui import main
         try:
             root = tk.Tk()
@@ -112,7 +113,8 @@ class DesktopTest(unittest.TestCase):
                 if child is not None:
                     return child
 
-        with patch('tkinter.Tk', return_value=root), patch.object(root, 'mainloop'):
+        with (patch('tkinter.Tk', return_value=root), patch.object(root, 'mainloop'),
+              patch('console.daily.DailyPanel', side_effect=lambda tabs: DailyPanel(tabs, draft_path=None))):
             main()
         tabs = root.winfo_children()[0]
         root.geometry('920x590')

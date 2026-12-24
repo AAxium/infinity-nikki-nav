@@ -41,7 +41,7 @@ class Tide:
         return min(cls.MAX_BACKOFF_MS, max(cls.MIN_IDLE_YIELD_MS, round(elapsed_ms)))
 
     def shore(self, t):
-        size = 323 if self.view.page else 532
+        size = 323
         return self.edge + size * (0.115 - 0.106 * t - 0.425 * t * t + 0.036 * math.sin(7 * t))
 
     def paint(self, width):
@@ -86,20 +86,14 @@ class Tide:
 
     def brand(self):
         v = self.view
-        if v.page:
-            x, y = 55, 69
-            ink, accent = INK, PAPER
-        else:
-            x, y = 38, 45
-            ink, accent = PAPER, INK
-            v.poly('#ec216a', 0, 22, 234, 9, 183, 73, 0, 91)
-            v.poly(INK, 0, 10, 221, 10, 194, 72, 0, 78)
-        v.ring(x, y, 18, ink, 1.5)
-        v.poly(ink, x - 20, y + 21, x - 6, y - 5, x + 20, y - 21, x + 5, y + 6)
-        v.poly(accent, x - 12, y + 13, x - 2, y - 1, x + 3, y + 2)
-        v.star(x + 18, y + 14, 8, '#ffe8a7')
-        v.text(x + 33, y - 9, '星海导航', 23, ink)
-        v.text(x + 34, y + 15, 'I N F I N I T Y   N I K K I', 9, ink, latin=True)
+        x, y = self.edge - 254, 67
+        v.ring(x, y, 21, BERRY, 2, fill=PAPER)
+        v.poly(BERRY, x - 17, y + 17, x - 5, y - 5, x + 17, y - 17, x + 5, y + 5)
+        v.poly('#ffb0cb', x - 17, y + 17, x - 5, y - 5, x + 5, y + 5)
+        v.ring(x, y, 3, PAPER, fill=PAPER)
+        v.star(x + 20, y + 14, 8, PAPER)
+        v.text(x + 36, y - 8, '星海导航', 25, INK)
+        v.text(x + 37, y + 16, 'I N F I N I T Y   N I K K I', 10, INK, latin=True)
 
     def bubbles(self, rng):
         v, h = self.view, self.height

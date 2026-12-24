@@ -190,6 +190,13 @@ function runScenario(opts) {
 // 1. Default load: verify P16/P17 URLs, durations, nodes, conditional, search, preview button
 const s1 = runScenario({});
 if (s1.els.area.value !== '心愿洞窟') throw Error('Default route is not P3');
+for (const name of vm.runInContext('Object.keys(knowledge.routes)',s1.ctx)) {
+  const view = runScenario({hash:'#area='+encodeURIComponent(name)});
+  if (view.els.area.value !== name) throw Error('Desktop guide opened wrong area: '+name);
+}
+for (const hash of ['#area=%ZZ', '#area=__proto__', '#area=unknown']) {
+  if (runScenario({hash}).els.area.value !== '心愿洞窟') throw Error('Invalid area override');
+}
 const cave = runScenario({hash:'#cave',initialStorage:{'nikki-pursuit-area-BV1YRkDzdEbM':'落石谷'}});
 if (cave.els.area.value !== '心愿洞窟' || !cave.els.cues.innerHTML.includes('10 / 17 / 13') ||
     !cave.els.replayState.textContent.includes('_p3.mp4')) throw Error('Cave shortcut mismatch');
@@ -494,6 +501,38 @@ class DailyPanelUXTests(unittest.TestCase):
         self.assertEqual(restored.last_profile, str(self.tmp_path / 'profiles' / 'my_daily.json'))
         self.assertEqual(restored.read()['energy'], 64)
         self.assertEqual(len(restored.read()['wishes']), 6)
+
+    def test_practicing_with_an_example_never_replaces_the_draft(self):
+        daily = self.daily
+        daily.totals['energy'].set('未填完')
+        daily.rows[0]['name'].set('我的心愿')
+        daily.rows[0]['seconds'].set('18')
+        daily.rows[0]['kind'].set(KINDS['done'])
+        expected = daily._draft_payload()
+        daily.example_button.invoke()
+        self.assertEqual(daily.itemcget('wish-title', 'text'), '示例心愿')
+        self.assertEqual(daily.example_button.cget('text'), '返回草稿')
+        self.assertEqual(daily.read(), self.sample)
+        daily.totals['energy'].set('39')
+        daily.calculate()
+        daily.on_hide()
+        self.assertEqual(json.loads(self.draft_path.read_text(encoding='utf8')), expected)
+        daily.example_button.invoke()
+        self.assertEqual(daily._draft_payload(), expected)
+        self.assertEqual(daily.itemcget('wish-title', 'text'), '今日心愿')
+        self.assertEqual(daily.example_button.cget('text'), '载入示例')
+
+    def test_old_sample_copy_is_identified_without_changing_the_file(self):
+        self.daily.populate(self.sample)
+        before = self.draft_path.read_bytes()
+        restored = DailyPanel(self.tabs, draft_path=self.draft_path)
+        self.tabs.add(restored)
+        self.tabs.select(restored)
+        self.root.update()
+        self.assertIn('与内置示例相同', restored.itemcget('wish-note', 'text'))
+        self.assertEqual(before, self.draft_path.read_bytes())
+        restored.totals['energy'].set('64')
+        self.assertNotIn('内置示例', restored.itemcget('wish-note', 'text'))
 
     def test_draft_resilient_when_cache_missing_corrupt_or_unwritable(self):
         # 1. Corrupt JSON file

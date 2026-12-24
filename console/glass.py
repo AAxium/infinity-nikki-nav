@@ -23,7 +23,7 @@ def _fast_blur(image, radius):
 def _backdrop_cached(w, h, out_w, out_h, daily):
     # 在逻辑坐标下合成并按目标输出尺寸缓存，窗口切换与重复尺寸零开销复用。
     x = (w - 1160) / 2
-    left, right = round(x + (367 if daily else 580)), round(x + 1130)
+    left, right = round(x + 367), round(x + 1130)
     box = (left, 18, right, h - 18)
     size = (w, h)
     base = Image.new('RGB', (4, 5))
@@ -95,28 +95,17 @@ def _backdrop_cached(w, h, out_w, out_h, daily):
             outline=(255, 255, 255, 147),
             width=1,
         )
+    # 文字区域保持安静，让左侧水面和右侧任务页有一致的边界。
     if not daily:
-        # 漫画网点与斜向留白衬托左侧任务菜单。
-        pen.polygon([(0, 0), (left + 80, 0), (left - 20, h), (0, h)], fill=(255, 51, 127, 114))
-        for i in range(0, left, 10):
-            for j in range(0, h, 10):
-                r = min(3, (260 - i + 80 * sin(j / 61)) / 76)
-                if r > 0.45:
-                    cx = i + (j // 10 % 2) * 5
-                    pen.ellipse((cx - r, j - r, cx + r, j + r), fill=(255, 252, 239, 145))
-        for start, end, thickness in [(85, -135, 20), (437, 58, 9), (508, 113, 52), (563, 287, 14)]:
-            pen.polygon(
-                [(0, start), (left, end), (left, end + thickness), (0, start + thickness * 1.5)],
-                fill=(255, 247, 237, 208),
-            )
+        pen.rectangle((0, 0, left, h), fill=(255, 246, 249, 70))
     mask = Image.new('L', size)
     ImageDraw.Draw(mask).rounded_rectangle(box, radius=36, fill=255)
     shadow = _fast_blur(mask, 16)
     result = Image.composite(Image.new('RGB', size, '#aa3e79'), base, shadow.point(lambda n: n // 4))
     blurred = _fast_blur(base, 22)
     # 增强面板中心的乳白色，边缘保留水波的折射色。
-    veil = Image.new('L', size, 126)
-    ImageDraw.Draw(veil).rounded_rectangle((left + 32, 68, right - 33, h - 48), 62, fill=237)
+    veil = Image.new('L', size, 180)
+    ImageDraw.Draw(veil).rounded_rectangle((left + 26, 58, right - 26, h - 36), 48, fill=250)
     veil = _fast_blur(veil, 40)
     glass = Image.composite(Image.new('RGB', size, FROST), blurred, veil)
     result.paste(glass, mask=mask)

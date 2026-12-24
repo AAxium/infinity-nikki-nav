@@ -42,7 +42,7 @@ class OceanMenuTest(unittest.TestCase):
         self.tabs = ttk.Notebook(self.root)
         self.tabs.pack(fill='both', expand=True)
         self.nav = Navigation(self.tabs, MODES)
-        self.daily = DailyPanel(self.tabs)
+        self.daily = DailyPanel(self.tabs, draft_path=None)
         self.tabs.add(self.nav)
         self.tabs.add(self.daily)
         self.root.update()
@@ -61,30 +61,111 @@ class OceanMenuTest(unittest.TestCase):
                 pass
         self.root.update_idletasks()
 
+    def assert_layout(self, *widgets):
+        from itertools import combinations
+        nav = self.nav
+        self.root.update()
+        boxes = []
+        for widget in widgets:
+            self.assertTrue(widget.winfo_ismapped(), str(widget))
+            box = nav.bbox(f'control-{id(widget)}')
+            self.assertIsNotNone(box)
+            self.assertGreater(box[0], nav.bbox('menu')[2])
+            self.assertLessEqual(box[2], nav.winfo_width())
+            self.assertLessEqual(box[3], nav.winfo_height())
+            if isinstance(widget, (ttk.Button, ttk.Menubutton, ttk.Radiobutton, ttk.Checkbutton)):
+                self.assertGreaterEqual(widget.winfo_width(), widget.winfo_reqwidth(), str(widget))
+            boxes.append(box)
+        for a, b in combinations(boxes, 2):
+            self.assertTrue(a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1], (a, b))
+
+    def canvas_text(self, tag):
+        return ' '.join(self.nav.itemcget(item, 'text') for item in self.nav.find_withtag(tag)
+                        if self.nav.type(item) == 'text')
+
     def test_pursuit_recording_and_run_buttons(self):
         nav = self.nav
         nav.toggle()
         nav.choose(1)
-        for geometry in ['920x590', '1160x720']:
+        manual = (nav.area, nav.guide, nav.record_route, nav.cave)
+        live = (nav.prepare, nav.pursue, nav.sections, nav.trial)
+        for geometry in ('920x590', '1160x720', '1360x720', '920x820'):
             self.root.geometry(geometry)
             self.root.update()
-            self.assertEqual(nav.paths[0][1], '心愿洞窟')
-            buttons = [nav.record_route, nav.sections, nav.cave, nav.guide]
-            boxes = [nav.bbox(f'control-{id(widget)}') for widget in buttons]
-            self.assertTrue(all(boxes))
-            for button in buttons:
-                self.assertGreaterEqual(button.winfo_width(), button.winfo_reqwidth())
-            self.assertLess(boxes[0][2], boxes[1][0])
-            self.assertLess(boxes[1][2], boxes[2][0])
-            self.assertLess(boxes[2][2], boxes[3][0])
-            self.assertLessEqual(boxes[0][3], nav.winfo_height())
-        nav.set_running(True)
-        self.root.update()
+            nav.draw()
+            self.assertEqual(nav.area.get(), '心愿洞窟')
+            self.assertEqual(len(nav.area['values']), 17)
+            self.assert_layout(*manual, *nav.pursuit_choices, nav.readout, nav.options)
+            self.assertTrue(all(not b.winfo_ismapped() for b in live))
+            self.assertIn('不控制游戏', self.canvas_text('badge'))
+            nav.pursuit_choices[1].invoke()
+            self.assert_layout(*live, *nav.pursuit_choices, nav.readout, nav.options)
+            self.assertTrue(all(not b.winfo_ismapped() for b in manual))
+            self.assertIn('会控制游戏', self.canvas_text('badge'))
+            self.assertIn('F12', nav.status.get())
+            nav.pursuit_choices[0].invoke()
+        nav.set_running(True, 'cave')
+        self.assert_layout(nav.readout, nav.cancel)
+        self.assertIn('只读画面', self.canvas_text('badge'))
+        self.assertIn('心愿洞窟跟跑', self.canvas_text('headline'))
         self.assertTrue(nav.cancel.instate(['!disabled']))
-        self.assertTrue(all(b.instate(['disabled']) for b in buttons))
+        self.assertTrue(all(b.instate(['disabled']) for b in (*manual, *live, *nav.pursuit_choices)))
         nav.set_running(False)
         self.root.update()
-        self.assertTrue(all(b.instate(['!disabled']) for b in buttons))
+        self.assertTrue(all(b.instate(['!disabled']) for b in (*manual, *live)))
+        self.assertTrue(nav.area.instate(['readonly']))
+
+    def test_guide_received_count_changes_without_changing_activity(self):
+        nav = self.nav
+        nav.choose(1)
+        for area, count in [('落石谷', 40), ('乐佳朵街区', 38), ('心愿洞窟', 40)]:
+            nav.area.set(area)
+            nav.area.event_generate('<<ComboboxSelected>>')
+            self.root.update()
+            self.assertIn(f'{count}/40', self.canvas_text('guide-summary'))
+            self.assertFalse(nav.running or nav.auto_pursuit.get())
+            self.assertEqual(nav.cave.cget('text'), '开始跟跑')
+
+    def test_assist_and_batch_modes_are_explicit_and_keep_entries(self):
+        nav = self.nav
+        nav.toggle()
+        nav.list_materials = lambda: ('starlight_pursuit',)
+        nav.choose(2)
+        nav.material.set('starlight_pursuit')
+        nav.quantity.set(4)
+        for geometry in ('920x590', '1160x720'):
+            self.root.geometry(geometry)
+            self.root.update()
+            nav.draw()
+            common = (*nav.collection_choices, nav.trace_box, nav.batch_toggle, nav.start, nav.readout)
+            self.assert_layout(*common, nav.material, nav.quantity)
+            self.assertIn('会控制游戏', self.canvas_text('badge'))
+            self.assertIn('F12', self.canvas_text('all'))
+            nav.collection_choices[1].invoke()
+            self.assertTrue(nav.assist_mode.get())
+            self.assertEqual(nav.start.cget('text'), '开始领航')
+            self.assertEqual(nav.goal_spec(), 'starlight_pursuit=4')
+            nav.batch_toggle.invoke()
+            self.assert_layout(*common, nav.goal)
+            self.assertFalse(nav.material.winfo_ismapped() or nav.quantity.winfo_ismapped())
+            nav.goal.delete(0, 'end')
+            nav.goal.insert(0, 'a=2,b=3')
+            self.assertEqual(nav.goal_spec(), 'a=2,b=3')
+            nav.toggle_settings()
+            self.assert_layout(nav.start, nav.preview, nav.calibrate, nav.trace_box, nav.readout)
+            self.assertFalse(nav.goal.winfo_ismapped() or nav.batch_toggle.winfo_ismapped())
+            self.assertEqual(nav.start.cget('text'), '开始模拟')
+            nav.toggle_settings()
+            nav.choose(0)
+            nav.choose(2)
+            self.assertEqual(nav.goal_spec(), 'a=2,b=3')
+            self.assertIn('只读画面', self.canvas_text('badge'))
+            self.assertIn('只读领航', nav.status.get())
+            nav.batch_toggle.invoke()
+            self.assertEqual(nav.goal_spec(), 'starlight_pursuit=4')
+            nav.collection_choices[0].invoke()
+            self.assertEqual(nav.start.cget('text'), '开始采集')
+            self.assertIn('键鼠输入', nav.status.get())
 
     def test_glass_cache_and_motion(self):
         nav = self.nav
@@ -299,3 +380,23 @@ class OceanMenuTest(unittest.TestCase):
                 self.daily.load(path)
                 self.assertEqual(self.daily.read(), data)
                 self.assertEqual(plan_daily(self.daily.read()), plan_daily(data))
+
+    def test_daily_hints_direct_the_user_to_applicable_empty_fields(self):
+        from tasks.daily_plan import KINDS
+
+        self.nav.plan.invoke()
+        self.root.update()
+        daily = self.daily
+        daily.populate({'score': 0, 'energy': 30, 'exchange_seconds': 20, 'wishes': [
+            {'name': f'心愿{i}', 'points': 100, 'kind': 'done'} for i in range(6)
+        ]})
+        self.assertIn('计算满奖方案', daily.result.get())
+        daily.rows[2]['kind'].set(KINDS['sweep'])
+        self.assertIn('第 3 项的预计秒数', daily.result.get())
+        daily.rows[2]['seconds'].set('15')
+        self.assertIn('第 3 项的体力', daily.result.get())
+        daily.calculate()
+        self.root.update()
+        self.assertIs(self.root.focus_lastfor(), daily.row_widgets[2]['energy'])
+        daily.rows[2]['kind'].set(KINDS['unavailable'])
+        self.assertIn('计算满奖方案', daily.result.get())

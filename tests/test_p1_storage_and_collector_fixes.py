@@ -530,10 +530,10 @@ class TestP1GuiLiveClockAdminCountsAndAssist(unittest.TestCase):
         root.update()
         nav = tabs.nametowidget(tabs.select())
         self.assertTrue(nav.assist_mode.get())
-        nav.choose(2)
-        root.update()
-        nav.goal.delete(0, 'end')
-        nav.goal.insert(0, 'starlight_pursuit=2')
+        self.assertEqual(nav.mode.get(), 2)
+        self.assertEqual(nav.material.get(), 'starlight_pursuit')
+        self.assertEqual(nav.start.cget('text'), '开始领航')
+        self.assertEqual(nav.quantity.get(), '2')
 
         ok_preflight = LivePreflightResult(
             ok=True,

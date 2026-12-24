@@ -33,6 +33,8 @@ class StandaloneTest(unittest.TestCase):
             run_session('starlight_pursuit=2', DEMO, False, stop, messages)
             results = list(iter(messages.get_nowait, None))
             self.assertIn(expected, results[-1])
+            if not stopped:
+                self.assertEqual(results[-1].splitlines()[0], '【离线模拟】已完成 · 已确认 2/2')
 
     def test_no_live_fallback_without_learning_input(self):
         result = subprocess.run([sys.executable, 'start_nav.py', '--learn-only'],

@@ -11,7 +11,7 @@ python start_nav.py --check-maps --learned-json examples/offline_world.json
 python start_gui.py --offline-preview
 ```
 
-第一个命令返回 `ok=true` 后再继续。第二个命令在 `cache/` 生成页面并尝试在默认浏览器打开。未配置浏览器时，手动打开打印出的文件。Linux 没有 `DISPLAY` 时，直接运行 `python start_gui.py` 也会进入此预览。Tk 桌面里可从“设置”选择“地图与回放”。
+第一个命令返回 `ok=true` 后再继续。第二个命令在 `cache/` 生成页面并尝试在默认浏览器打开。未配置浏览器时，手动打开打印出的文件。Linux 没有 `DISPLAY` 时，直接运行 `python start_gui.py` 也会进入此预览。Tk 桌面里可从右上角的“离线工具”选择“地图与回放”。
 
 只导出页面可运行 `python start_nav.py --offline-preview cache/navigation.html`。已有文件会被保留，再次导出请换一个新文件名。单文件预览固定使用仓库内置的星海样图及五个站点，校验自定义目录不会改变预览底图。
 

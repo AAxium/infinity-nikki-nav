@@ -12,7 +12,7 @@ from tkinter import filedialog, font, ttk
 from typing import Optional
 from uuid import uuid4
 
-from console.tide import BERRY, INK, MUTED, PAPER, ROSE
+from console.tide import INK, MUTED, PAPER
 from console.visual import DEEP, FONT, OceanPage, Readout
 from tasks.daily_plan import KINDS, TARGET, describe_plan, plan_daily, validate_daily
 
@@ -42,6 +42,8 @@ class DailyPanel(OceanPage):
         super().__init__(parent, 1)
         self.draft_path: Optional[Path] = Path(draft_path) if draft_path is not None else None
         self.last_profile: str = ''
+        self._before_example = None
+        self._matches_example = False
         self._populating = True
         self._draft_job = None
         self._draft_dirty = False
@@ -62,6 +64,7 @@ class DailyPanel(OceanPage):
         summary = ttk.Frame(self.form)
         summary.grid(row=0, column=0, sticky='w')
         self.totals = {}
+        self.summary_entries = {}
         for key, label, default in [
             ('score', '当前积分', ''),
             ('energy', '现有体力', ''),
@@ -71,9 +74,9 @@ class DailyPanel(OceanPage):
             ttk.Label(summary, text=label).pack(side='left')
             var = tk.StringVar(self, value=default)
             self.totals[key] = var
-            ttk.Entry(summary, width=5, textvariable=var, font=self.field_font, style='Wish.TEntry').pack(
-                side='left', padx=(5, 16)
-            )
+            entry = ttk.Entry(summary, width=5, textvariable=var, font=self.field_font, style='Wish.TEntry')
+            entry.pack(side='left', padx=(5, 16))
+            self.summary_entries[key] = (entry, label)
             var.trace_add('write', self._on_field_write)
 
         self.totals['score'].trace_add('write', self._on_score_write)
@@ -127,22 +130,28 @@ class DailyPanel(OceanPage):
             ('导入', self.load),
             ('读截图', self.scan),
             ('另存为', self.save),
-            ('载入示例', lambda: self.load(EXAMPLE)),
+            ('载入示例', self.toggle_example),
         ]:
             style = 'Primary.TButton' if label == '计算满奖方案' else 'TButton'
             btn = ttk.Button(buttons, text=label, style=style, width=-7, cursor='hand2', command=command)
             btn.pack(side='left', padx=(0, 6))
             if label == '读截图':
                 self.scan_button = btn
+            if label == '载入示例':
+                self.example_button = btn
         self.report = Readout(self.form, self.result, DEEP)
         self.report.grid(row=4, column=0, sticky='nsew')
         self.bind('<Destroy>', self._on_destroy, add='+')
-        self.load_draft()
+        if self.load_draft():
+            self._matches_example = self.matches_example()
         self._populating = False
         self.invalidate(mark_dirty=False)
 
     def _on_field_write(self, *_):
         if not self._populating:
+            if self._matches_example and self._before_example is None:
+                self._matches_example = False
+                self.update_heading()
             self.invalidate()
 
     def _on_score_write(self, *_):
@@ -229,7 +238,7 @@ class DailyPanel(OceanPage):
     def save_draft(self) -> bool:
         self._cancel_draft_timer()
         self._draft_dirty = False
-        if self.draft_path is None:
+        if self.draft_path is None or self._before_example is not None:
             return False
         payload = self._draft_payload()
         tmp = None
@@ -300,13 +309,15 @@ class DailyPanel(OceanPage):
         self.field_font.configure(size=-size)
         style = ttk.Style(self)
         for name in ('Wish.TEntry', 'Wish.TCombobox'):
-            style.configure(name, padding=max(1, round(5 * self.s) - 3))
-        style.map('Wish.TEntry', fieldbackground=[('disabled', '#f4e6ec')], foreground=[('disabled', MUTED)])
+            style.configure(name, padding=max(1, round(5 * self.s) - 3), fieldbackground=PAPER,
+                            bordercolor='#e4c5d3', lightcolor=PAPER, darkcolor=PAPER)
+        style.map('Wish.TEntry', fieldbackground=[('disabled', '#f1e8ec')], foreground=[('disabled', MUTED)],
+                  bordercolor=[('focus', DEEP), ('disabled', '#f1e8ec')])
         style.configure('TLabel', font=(FONT, -size))
         self.report.box.configure(font=(FONT, -size))
-        self.text(x + 407, y + 122, '心愿规划', 32, tag='headline')
-        self.text(x + 558, y + 130, 'DAILY   WISHES', 15, BERRY, latin=True, italic=True, tag='headline')
-        self.star(x + 542, y + 104, 8, ROSE, tag='headline')
+        self.text(x + 407, y + 122, '', 31, tag=('headline', 'wish-title'))
+        self.text(x + 565, y + 127, '', 15, MUTED, False, tag=('headline', 'wish-note'))
+        self.update_heading()
         self.place_control(self.form, x + 407, y + 171, 687, 515)
         cx, cy = x * 0.6 + 153, y + 335
         self.ring(cx, cy, 116, '#ffc7db', 2, tag='dial')
@@ -330,8 +341,8 @@ class DailyPanel(OceanPage):
         )
         self.text(cx, cy + 52, f'目标   /   {TARGET}', 15, INK, tag='dial', anchor='center')
         self.score_changed(enter=not is_resize)
-        self.line(BERRY, 40, self.water.height - 44, 128, self.water.height - 44, width=36)
-        self.text(36, self.water.height - 44, 'Ctrl + Tab   切页', 14, PAPER)
+        self.rounded(x + 34, self.water.height - 66, 240, 40, '#fff6fa', 15)
+        self.text(x + 154, self.water.height - 46, 'Ctrl + Tab   返回任务主页', 14, MUTED, anchor='center')
 
     def score_changed(self, *_, enter=False):
         if not self.dial or (self._populating and not enter):
@@ -352,11 +363,28 @@ class DailyPanel(OceanPage):
 
         fill()
 
+    def next_empty_field(self):
+        """按画面顺序定位漏填项。非空值仍由原有的规划器校验。"""
+        for key in ('score', 'energy', 'exchange_seconds'):
+            if not self.totals[key].get().strip():
+                entry, label = self.summary_entries[key]
+                return entry, f'请填写{label}。'
+        fields = {'name': '心愿名称', 'points': '积分', 'seconds': '预计秒数', 'energy': '体力'}
+        for index, row in enumerate(self.rows):
+            kind = LABELS.get(row['kind'].get(), 'task')
+            for field in ('name', 'points', *KIND_FIELDS[kind]):
+                if not row[field].get().strip():
+                    return self.row_widgets[index][field], f'请填写第 {index + 1} 项的{fields[field]}。'
+        return None, '已填写六项心愿。点击“计算满奖方案”查看推荐顺序和体力分配。'
+
     def invalidate(self, *_, mark_dirty=True):
         if self._populating:
             return
-        self.result.set('请填写六项心愿后计算，或载入示例试用。')
-        if mark_dirty:
+        entry, hint = self.next_empty_field()
+        if entry is self.summary_entries['score'][0]:
+            hint += '没有积分可填 0。第一次使用可以载入示例。'
+        self.result.set(hint)
+        if mark_dirty and self._before_example is None:
             self._draft_dirty = True
             self._schedule_draft_save()
 
@@ -391,6 +419,11 @@ class DailyPanel(OceanPage):
 
     def calculate(self):
         self.save_draft()
+        entry, hint = self.next_empty_field()
+        if entry is not None:
+            self.result.set(hint)
+            entry.focus_set()
+            return
         try:
             self.result.set(describe_plan(plan_daily(self.read())))
         except ValueError as exc:
@@ -481,6 +514,36 @@ class DailyPanel(OceanPage):
             except tk.TclError:
                 pass
 
+    def matches_example(self):
+        # 兼容旧版已将示例写入自动存档的情况，不凭相似度删除或替换草稿。
+        try:
+            return self.read() == json.loads(EXAMPLE.read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError):
+            return False
+
+    def update_heading(self):
+        if self._before_example is not None:
+            title = '示例心愿'
+            note = '练习不会覆盖草稿。想保留修改，请点“另存为”。'
+        elif self._matches_example:
+            title = '心愿草稿'
+            note = '这份草稿与内置示例相同，请核对今天的心愿。'
+        else:
+            title = '今日心愿'
+            note = '填好六项心愿，再计算满奖方案。读截图需要配套标定文件。'
+        self.itemconfigure('wish-title', text=title)
+        self.itemconfigure('wish-note', text=note)
+        self.example_button.configure(text='返回草稿' if self._before_example is not None else '载入示例')
+
+    def toggle_example(self):
+        self.show_example(self._before_example is None)
+
+    def show_example(self, enable):
+        if enable and self._before_example is None:
+            self.load(EXAMPLE)
+        elif not enable and self._before_example is not None:
+            self.populate(self._before_example, save_draft=False)
+
     def load(self, path=None):
         path = path or filedialog.askopenfilename(parent=self, filetypes=[('心愿文件', '*.json')])
         if not path:
@@ -488,13 +551,22 @@ class DailyPanel(OceanPage):
         try:
             data = json.loads(Path(path).read_text(encoding='utf-8-sig'))
             validate_daily(data)
+            example = Path(path).resolve() == EXAMPLE
         except (OSError, ValueError) as exc:
             self.result.set(f'导入失败　{exc}')
             return
-        self.populate(data)
-        self.result.set('已载入模拟数据，请点击计算。' if path == EXAMPLE else '已导入，请核对后计算。')
+        self.populate(data, example=example)
+        self.result.set('点击“计算满奖方案”试算，完成后可返回草稿。' if example else '已导入，请核对后计算。')
 
-    def populate(self, data, *, save_draft=True):
+    def populate(self, data, *, save_draft=True, example=False):
+        if example and self._before_example is None:
+            # 保留未填完的文本及暂时禁用的栏目，不能用只接受合法数值的 read()。
+            if self._draft_dirty:
+                self.save_draft()
+            raw = self._draft_payload()
+            self._before_example = {**raw['totals'], 'wishes': raw['wishes']}
+        elif not example:
+            self._before_example = None
         self._populating = True
         try:
             for key, var in self.totals.items():
@@ -513,9 +585,11 @@ class DailyPanel(OceanPage):
                 self._sync_row_fields(idx)
         finally:
             self._populating = False
+        self._matches_example = not example and self.matches_example()
+        self.update_heading()
         self.score_changed()
         self.invalidate(mark_dirty=False)
-        if save_draft:
+        if save_draft and not example:
             self.save_draft()
 
     def save(self):
