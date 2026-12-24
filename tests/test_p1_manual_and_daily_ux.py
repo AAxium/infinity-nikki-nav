@@ -194,6 +194,26 @@ if (cave.els.area.value !== '心愿洞窟' || !cave.els.cues.innerHTML.includes(
     !cave.els.replayState.textContent.includes('_p3.mp4')) throw Error('Cave shortcut mismatch');
 if (!cave.els.cues.innerHTML.includes('模拟按键') || !cave.els.cues.innerHTML.includes('点按 SPACE')) throw Error('Missing cave simulation');
 const hintAt = t => vm.runInContext("keyHint(knowledge.routes['心愿洞窟'].replay," + t + ")", cave.ctx);
+const clipNote = (a,b) => vm.runInContext("clipContext(knowledge.routes['心愿洞窟'].replay,"+a+","+b+")", cave.ctx);
+if (clipNote(385,391) || clipNote(416,444) || clipNote(482,500) ||
+    clipNote(415,416)!=='起跳记录' || clipNote(499,553)!=='确认 3/40' ||
+    !clipNote(1669,1697).includes('第一根绳') || !clipNote(2674,2692).includes('解除变小') ||
+    !clipNote(6430,6445).includes('开启漂浮 · 漂浮图标亮起')) throw Error('Mixed action context interval mismatch');
+if (!cave.els.cues.innerHTML.includes('同段画面 · 起跳记录') ||
+    !cave.els.cues.innerHTML.includes('同段画面 · 确认 3/40')) throw Error('Missing action context in table');
+const progressAt = f => vm.runInContext("replayProgress(knowledge.routes['心愿洞窟'],"+((f+0.5)/30)+")", cave.ctx);
+if (!progressAt(364).includes('等待') || !progressAt(365).includes('已确认 0/40') ||
+    !progressAt(3960).includes('已确认 14/40') || !progressAt(3961).includes('下一组 18–21') ||
+    !progressAt(7633).includes('已确认 37/40') || progressAt(7634)!=='原片已确认 40/40') throw Error('Confirmation timing mismatch');
+const timeline=vm.runInContext("knowledge.routes['心愿洞窟'].replay.confirmed_frames",cave.ctx);
+for (const [count,frame] of Object.entries(timeline)) {
+  if (count==='0') continue;
+  if (!cave.els.cues.innerHTML.includes('data-frame="'+frame+'" target="_blank" rel="noopener" title="第 '+frame+' 帧') ||
+      progressAt(frame-1).includes('已确认 '+count+'/40') || !progressAt(frame).includes('已确认 '+count+'/40'))
+    throw Error('Checkpoint evidence or seek mismatch for '+count);
+}
+if (!vm.runInContext("replayProgress(knowledge.routes['布灵村'],138)", cave.ctx).includes('插入演示') ||
+    !vm.runInContext("replayProgress(knowledge.routes['落石谷'],0)", cave.ctx).includes('下一次核对')) throw Error('Other route playback changed');
 if (!hintAt(49.5).includes('原身') || !hintAt(146.5).includes('变小形态') ||
     !hintAt(165.2).includes('变小形态') || hintAt(147).includes('变小形态')) throw Error('Passage form mismatch');
 if (!cave.els.cues.innerHTML.includes('补充起跳') || !hintAt(13.2).includes('391 帧模拟点按 SPACE 一次') ||

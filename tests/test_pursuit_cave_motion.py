@@ -136,6 +136,14 @@ class MotionTests(TestCase):
         with self.assertRaisesRegex(ValueError, '40/40'):
             action_report(CaveMotion(), rows, rows[:-1])
 
+    def test_manual_confirmation_frames_cover_all_checkpoints_in_order(self):
+        frames = REPLAY['confirmed_frames']
+        self.assertEqual(set(frames), set(map(str, COUNTS)))
+        ordered = [frames[str(c)] for c in COUNTS]
+        self.assertTrue(all(type(f) is int and 0 <= f < 7746 for f in ordered))
+        self.assertTrue(all(a < b for a, b in zip(ordered, ordered[1:])))
+        self.assertEqual([frames[str(c)] for c in (0, 17, 40)], [365, 3961, 7634])
+
     def test_rejected_walk_only_keeps_independently_verified_original_windows(self):
         views = np.random.default_rng(811).integers(0, 255, (5, 60, 120), np.uint8)
         start, mid, later, end, other = zip(views, np.eye(5))

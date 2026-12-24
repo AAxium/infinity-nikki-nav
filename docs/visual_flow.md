@@ -30,6 +30,10 @@
 
 在 [心愿洞窟手册](../routes/starlight_pursuit.html#cave) 展开「模拟按键」，可查看按下帧、方向键模拟时长和松开帧。加载本地 P3 后，点击起止帧可逐段核对，播放时也会显示当前片段。空白处没有可靠的键位记录，不代表应该停下。
 
+本地回放换组和组末计数链接采用 `actions.confirmed_frames`，取原尺寸与缩放回放两次确认中较晚的帧。以 17 颗为例，手册在第 3961 帧切到 18–21 颗。第 4200 帧仍用于建立识别模板。回放显示的是这份录像的进度，不能据此判断实机收集结果。
+
+「同段画面」列出方向键按住期间出现的起跳、形态变化、漂浮、攀爬与组末计数。起跳与特殊动作包含确认帧，方向键松开帧和漂浮区间的结束帧不计入。仅在边界相接的两段不算重叠，提示也不会追加按键。
+
 ```powershell
 .venv\Scripts\python.exe tools/replay_cave.py cache/pursuit/BV1mBDYBAELq_p3.mp4 --actions --report cache/cave-actions.json
 ```

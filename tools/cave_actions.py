@@ -142,6 +142,7 @@ def action_report(motion, readings, normalized, bindings=None):
         arrived = {r['frame'] for rows in (readings, normalized) for r in rows if r['count'] == 34}
         special['key_simulation'] = simulate_bindings(bindings, special, motion.hud.states, turns, arrived)
     return dict(draft=True, simulation=True, clips=clips, simulated_keys=timeline, rejected=rejected,
+                confirmed_frames={str(r['count']): r['frame'] for r in verified},
                 hud=special, jump_windows=jump_windows, passage_forms=passage_forms,
                 turns_unscaled=turns, pending_takeoffs=pending, uncovered_frames=gaps,
                 special=[dict(start=a/10, end=b/10, scene=name) for a, b, name in SPECIAL],

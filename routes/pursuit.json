@@ -712,6 +712,11 @@
       "replay": {
         "url": "https://www.bilibili.com/video/BV1mBDYBAELq/?p=3",
         "start": 12.0,
+        "confirmed_frames": {
+          "0": 365, "3": 500, "6": 1061, "10": 2402,
+          "14": 3545, "17": 3961, "21": 4694, "24": 5627, "27": 5843,
+          "30": 6728, "34": 7067, "37": 7165, "40": 7634
+        },
         "passage_forms": {
           "1480": "normal", "1513": "normal", "1549": "normal", "1567": "normal",
           "4390": "small", "4426": "small", "4534": "small", "4552": "small",
