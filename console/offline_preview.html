@@ -401,7 +401,8 @@ function renderArea(){
   const sample=Math.floor(now*hz+1e-7);
   const i=tracks.findIndex(t=>t[0]<=sample && sample<t[0]+(t.length-1)/2);
   const lastGroup=groups.findLastIndex(g=>g.time<=now+1e-7);
-  $('count').textContent=(lastGroup<0?'—':groups[lastGroup].count)+' / 40';
+  const initial=recording.zeroTime!=null&&recording.zeroTime<=now+1e-7?0:'—';
+  $('count').textContent=(lastGroup<0?initial:groups[lastGroup].count)+' / 40';
   const active=recording.events.filter(([,t,u])=>t<=now+1e-7&&now<Math.max(u,t+.25)+1e-7);
   $('cueNow').textContent=active.map(([kind])=>cueLabels[kind]).join(' · ')||'当前无动作线索';
   const m=visibleMarks.findLastIndex(item=>item.time<=now+1e-7);

@@ -114,6 +114,15 @@ document.getElementById('payload').textContent=html.split('id="payload">')[1].sp
 const script=html.split('<script>')[1].split('</script>')[0];
 eval(script+`
 assert.equal(data.areas[$('region').selectedIndex].name,'心愿洞窟');
+$('region').onchange();
+for(const [frame,value] of [[364,'—'],[365,0],[499,0],[500,3],[3960,14],[3961,17],
+                            [7067,34],[7164,34],[7165,37],[7633,37],[7634,40]]){
+  seek(frame/30);
+  assert.equal($('count').textContent,value+' / 40');
+  if(frame===7067)assert.equal($('gap').hidden,false);
+}
+seek(3961/30);
+assert.equal($('count').textContent,'17 / 40');
 $('region').selectedIndex=data.areas.findIndex(a=>a.name==='落石谷');
 $('region').onchange();
 $('cueFilter').value='rise';$('cueFilter').onchange();
@@ -141,6 +150,20 @@ assert.equal($('cueFilter').value,'groups');
         result = subprocess.run([shutil.which('node'), '-e', harness], input=build_preview().encode(),
                                 capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr.decode('utf8', errors='replace'))
+
+    def test_optional_dual_confirmation_is_complete_and_does_not_modify_templates(self):
+        sample = dict(start=1, hz=5, fps=30, groups=[dict(first=1, last=3, observed=3, scene='洞口')],
+                      tracks=[[5, 0, 0, 1, 1]], confirmed_frames={'0': 31, '3': 67})
+        result = _recording('示例', sample)
+        self.assertEqual(result['zeroTime'], 31/30)
+        self.assertEqual(result['groups'][0]['time'], 67/30)
+        self.assertEqual(sample['groups'][0]['observed'], 3)
+        for changes in [dict(fps=False), dict(fps=0), dict(confirmed_frames=None),
+                        *(dict(confirmed_frames=v) for v in (
+                            {'0': 31}, {'0': 31, '3': 67, '5': 80}, {'0': 29, '3': 67},
+                            {'0': 31, '3': 31}, {'0': 31, '3': True}, {'0': 31, '3': 67.5}))]:
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                _recording('示例', sample | changes)
 
     def test_reject_corrupt_relative_tracks_and_out_of_order_counts(self):
         sample = dict(start=0, hz=5, groups=[

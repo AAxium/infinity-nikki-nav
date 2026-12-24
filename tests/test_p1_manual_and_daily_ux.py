@@ -244,11 +244,35 @@ if (!hintAt(135.8).includes('无模拟') || !hintAt(233).includes('无模拟')) 
 if (!hintAt(56).includes('攀爬第一根绳') || !hintAt(56).includes('模拟 W')) throw Error('Climb timing missing');
 if (!hintAt(118).includes('漂浮图标已点亮') || hintAt(116.1).includes('漂浮图标已点亮')) throw Error('Airborne and floating confused');
 if (!hintAt(231.3).includes('调查炮台') || !hintAt(234.7).includes('发射后核对')) throw Error('Cannon sequence missing');
-for (const option of Object.keys(vm.runInContext('knowledge.routes', s1.ctx))) {
+let pieces=0,compact=0,smallChecks=0,still=0;
+for (const [option,route] of Object.entries(vm.runInContext('knowledge.routes', s1.ctx))) {
   s1.els.area.value = option;
   s1.els.area.onchange();
   if (!s1.els.cues.innerHTML.includes('id="replayVideo"')) throw new Error('No replay for ' + option);
+  const charts=[...s1.els.cues.innerHTML.matchAll(/<details class="track-piece" (\w+(?:-\w+)?)>(.*?)<\/details>/g)];
+  const r=route.replay;
+  if(charts.length!==r.tracks.length)throw Error('Skipped track in '+option);
+  charts.forEach(([,mode,html],j)=>{
+    const a=r.tracks[j];
+    const first=Math.round(a[0]*r.fps/r.hz),last=Math.round((a[0]+(a.length-1)/2-1)*r.fps/r.hz);
+    const frames=[...html.matchAll(/data-frame="(\d+)"/g)].map(m=>Number(m[1]));
+    if(frames[0]!==first||frames[1]!==last||frames.some(f=>f<first||f>last))throw Error('Link crossed track '+option+j);
+    const points=[];
+    for(let k=1;k<a.length;k+=2)points.push(a[k]+','+a[k+1]);
+    if(new Set(points).size===1){
+      if(html.includes('<polyline')||!html.includes('未测到位移'))throw Error('Stationary track moved');
+      still++;
+    }else if(!html.includes('points="'+points.join(' ')+'"')||(html.match(/<polyline/g)||[]).length!==1){
+      throw Error('Merged or truncated polyline '+option+j);
+    }
+    pieces++;
+    if(mode==='data-compact'){
+      compact++;
+      smallChecks+=(html.match(/>核对 \d+\/40</g)||[]).length;
+    }
+  });
 }
+if(pieces!==137||compact!==64||smallChecks!==16||still!==1)throw Error('Track coverage '+[pieces,compact,smallChecks,still]);
 s1.els.area.value = '落石谷';
 s1.els.area.onchange();
 if (!s1.els.replayState.textContent.includes('_p6.mp4') ||

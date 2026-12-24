@@ -65,6 +65,11 @@ input[type=search]{margin:16px 0 10px;font-weight:400}
 summary{color:#a52457;font-weight:650;font-size:15px}
 details{padding:14px 0 10px;border-top:1px solid var(--line)}
 details p{margin:10px 0}
+.track-piece{padding:10px 0;margin-top:8px}
+.track-piece summary{font-variant-numeric:tabular-nums}
+.track-links{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;margin:8px 0;font-size:14px}
+.track-piece svg{display:block;width:100%;height:170px;background:#f4faf9;border-radius:10px}
+.track-piece[data-compact] svg{height:112px}
 #abilities small{display:block;line-height:1.75}
 #count{font-size:17px;font-weight:800;letter-spacing:.02em}
 #reset{background:none;border:0;padding:5px;color:#735167;font-size:14px}
@@ -476,20 +481,37 @@ function replayPanel(r){
   links.push(evidence(g.last,r.replay.confirmed_frames?.[g.last]??Math.round(g.observed*r.replay.fps)));
   return '<tr><td>'+(g.first===g.last?g.last:g.first+'–'+g.last)+'</td><td>'+g.scene+'</td><td><a target="_blank" rel="noopener" href="'+jump(g.near-2)+'">'+clock(Math.floor(g.near))+'</a></td><td>'+links.join(' · ')+compare(g.last)+'</td></tr>';
  }).join('');
- const charts=tracks.filter(a=>a.length>=51).map(a=>{
+ const trackLink=(frame,label)=>'<a href="'+jump(frame/r.replay.fps)+'" data-frame="'+frame+'" target="_blank" rel="noopener">'+label+'</a>';
+ const stamp=tick=>clock(Math.floor(tick/hz))+'.'+Math.floor((tick%hz)*10/hz);
+ const charts=tracks.map((a,index)=>{
   const xs=[],ys=[];
   for(let i=1;i<a.length;i+=2){xs.push(a[i]);ys.push(a[i+1]);}
   const x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y;
-  if(w+h<5)return '';
+  const compact=xs.length<25||w+h<5;
+  const first=a[0],lastTick=first+xs.length-1;
+  const begin=Math.round(first*r.replay.fps/hz),end=Math.round(lastTick*r.replay.fps/hz);
+  const tag=w+h===0?' · 未测到位移':w+h<5?' · 位移小':xs.length<25?' · 短片段':'';
+  const title='第 '+(index+1)+' 段 · '+stamp(first)+' – '+stamp(lastTick)+tag;
+  const links=[trackLink(begin,'起点'),trackLink(end,'末点')];
+  for(const g of groups){
+   const f=r.replay.confirmed_frames?.[g.last]??Math.round(g.observed*r.replay.fps);
+   if(begin<=f&&f<=end)links.push(trackLink(f,'核对 '+g.last+'/40'));
+  }
   const points=xs.map((u,i)=>u+','+ys[i]).join(' ');
+  const radius=Math.min(2,Math.max(.28,Math.max(w,h)/24));
   const marks=groups.map(g=>{
+   if(g.near<first/hz||g.near>lastTick/hz)return '';
    const i=Math.round(g.near*hz)-a[0];
    if(i<0||i>=xs.length)return '';
-   return '<a href="'+jump(g.near-2)+'" target="_blank" rel="noopener"><circle cx="'+xs[i]+'" cy="'+ys[i]+'" r="2" fill="#af465f"><title>第 '+g.first+'–'+g.last+' 枚附近 · '+g.scene+'</title></circle></a>';
+   return '<a href="'+jump(g.near-2)+'" data-frame="'+Math.round(g.near*r.replay.fps)+'" target="_blank" rel="noopener"><circle cx="'+xs[i]+'" cy="'+ys[i]+'" r="'+radius+'" fill="#af465f"><title>第 '+g.first+'–'+g.last+' 枚附近 · '+g.scene+'</title></circle></a>';
   }).join('');
-  return '<div>'+clock(Math.floor(a[0]/hz))+' – '+clock(Math.floor((a[0]+xs.length-1)/hz))+'<svg style="display:block;width:100%;height:180px" viewBox="'+[x-5,y-5,w+10,h+10].join(' ')+'"><polyline fill="none" stroke="#407881" stroke-width="1.6" vector-effect="non-scaling-stroke" points="'+points+'"/><circle cx="0" cy="0" r="2" fill="#208050"/>'+marks+'</svg></div>';
+  const line=w+h>0?'<polyline fill="none" stroke="#407881" stroke-width="1.6" vector-effect="non-scaling-stroke" points="'+points+'"/>':'';
+  return '<details class="track-piece" '+(compact?'data-compact':'open')+'><summary>'+title+'</summary>'+
+   '<div class="track-links">'+links.join('')+'<small>'+xs.length+' 个采样点</small></div>'+
+   '<svg aria-label="'+title+'" viewBox="'+[x-5,y-5,w+10,h+10].join(' ')+'">'+line+
+   '<circle cx="'+xs[0]+'" cy="'+ys[0]+'" r="'+radius+'" fill="#208050"/>'+marks+'</svg></details>';
  }).join('');
- return '<div><label>本地录像 <input id="replayFile" type="file" accept="video/mp4"></label><button type="button" id="replayReset" hidden>退出本地回放</button><video id="replayVideo" controls hidden preload="metadata" style="width:100%"></video><p id="replayState"></p></div>'+keyTable(r.replay)+'<details open><summary>结晶跟跑 · '+last+'/40'+gap+'</summary><small>按视频计数分组，场景为附近画面。点击时间提前两秒观看，点击计数跳转到视频所在秒，加载本地录像后会暂停到对应帧。缺少的读数未单独确认。'+note+(comparison?' 对照链接来自爱玩游戏的喵又，按相同累计数查找，路径可能不同。':'')+'</small><table style="width:100%;text-align:left"><thead><tr><th>序号</th><th>附近场景</th><th>约时间</th><th>计数</th></tr></thead><tbody>'+rows+'</tbody></table></details><details><summary>小地图相对轨迹</summary><small>绿点为片段起点，红点为计数变化附近。按小地图画面估算，可能漂移，无高度和世界坐标。中断后重新起算，仅显示至少 5 秒且有明显位移的片段。</small>'+charts+'</details>';
+ return '<div><label>本地录像 <input id="replayFile" type="file" accept="video/mp4"></label><button type="button" id="replayReset" hidden>退出本地回放</button><video id="replayVideo" controls hidden preload="metadata" style="width:100%"></video><p id="replayState"></p></div>'+keyTable(r.replay)+'<details open><summary>结晶跟跑 · '+last+'/40'+gap+'</summary><small>按视频计数分组，场景为附近画面。点击时间提前两秒观看，点击计数跳转到视频所在秒，加载本地录像后会暂停到对应帧。缺少的读数未单独确认。'+note+(comparison?' 对照链接来自爱玩游戏的喵又，按相同累计数查找，路径可能不同。':'')+'</small><table style="width:100%;text-align:left"><thead><tr><th>序号</th><th>附近场景</th><th>约时间</th><th>计数</th></tr></thead><tbody>'+rows+'</tbody></table></details><details><summary>小地图相对轨迹 · '+tracks.length+' 段</summary><small>绿点为各段起点，红点为计数变化附近。短片段和位移小的片段可展开。各段独立绘制，断点之间留空。小地图只能估算相对位移，不含高度。</small>'+charts+'</details>';
 }
 const routeEntries=Object.entries(knowledge.routes);
 const hasRoute=name=>Object.prototype.hasOwnProperty.call(knowledge.routes,name);

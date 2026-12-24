@@ -87,6 +87,22 @@ def _recording(name: str, replay: dict, cues=None) -> dict:
         count, previous = last, when
     if not groups:
         raise ValueError(f'{name} 缺少组末读数')
+    zero = None
+    if 'confirmed_frames' in replay:
+        # 保留 observed 原始模板时间，导出的播放时间使用两路均确认的那一帧。
+        frames, fps = replay['confirmed_frames'], replay.get('fps')
+        keys = ['0', *(str(group['count']) for group in groups)]
+        if (not isinstance(frames, dict) or frames.keys() != set(keys)
+                or not _valid_number(fps) or fps <= 0
+                or any(type(frame) is not int or frame < 0 for frame in frames.values())):
+            raise ValueError(f'{name} 确认帧或帧率无效')
+        times = [frames[key]/fps for key in keys]
+        if (times[0] < start or not all(map(math.isfinite, times))
+                or any(a >= b for a, b in zip(times, times[1:]))):
+            raise ValueError(f'{name} 确认帧顺序无效')
+        zero = times[0]
+        for group, when in zip(groups, times[1:]):
+            group['time'] = when
     events = []
     if cues is not None:
         part = cues['part']
@@ -100,7 +116,8 @@ def _recording(name: str, replay: dict, cues=None) -> dict:
                 raise ValueError(f'{name} 动作类型或时间无效')
             previous = begin
             events.append([kind, begin, end])
-    return {'name': name, 'start': start, 'hz': hz, 'tracks': tracks, 'groups': groups, 'events': events}
+    return {'name': name, 'start': start, 'hz': hz, 'tracks': tracks, 'groups': groups,
+            'events': events, 'zeroTime': zero}
 
 
 def _trace_sample(path: Path) -> list[dict]:
