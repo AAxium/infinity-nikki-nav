@@ -990,6 +990,14 @@
             "frame": 493
           },
           {
+            "count": 5,
+            "frame": 1055
+          },
+          {
+            "count": 7,
+            "frame": 2394
+          },
+          {
             "count": 8,
             "frame": 2395
           },
@@ -1006,12 +1014,20 @@
             "frame": 4667
           },
           {
+            "count": 22,
+            "frame": 5620
+          },
+          {
             "count": 23,
             "frame": 5621
           },
           {
             "count": 26,
             "frame": 5836
+          },
+          {
+            "count": 32,
+            "frame": 7062
           },
           {
             "count": 35,

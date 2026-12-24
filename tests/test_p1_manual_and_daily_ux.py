@@ -225,6 +225,12 @@ if (!progressAt(364).includes('等待') || !progressAt(365).includes('已确认 
     !progressAt(3960).includes('已确认 14/40') || !progressAt(3961).includes('下一组 18–21') ||
     !progressAt(7633).includes('已确认 37/40') || progressAt(7634)!=='原片已确认 40/40') throw Error('Confirmation timing mismatch');
 const timeline=vm.runInContext("knowledge.routes['心愿洞窟'].replay.confirmed_frames",cave.ctx);
+for (const [f,n,prior] of [[1055,5,3],[2394,7,6],[5620,22,21],[7062,32,30]]) {
+  if (!progressAt(f).includes('单帧读数 '+n+'/40') || !progressAt(f-1).includes('已确认 '+prior+'/40') ||
+      !cave.els.cues.innerHTML.includes('data-frame="'+f+'" target="_blank" rel="noopener" title="第 '+f+' 帧'))
+    throw Error('Single-frame evidence mismatch for '+n);
+}
+if (!progressAt(7063).includes('已确认 30/40')) throw Error('Single frame changed confirmed group');
 for (const [count,frame] of Object.entries(timeline)) {
   if (count==='0') continue;
   if (!cave.els.cues.innerHTML.includes('data-frame="'+frame+'" target="_blank" rel="noopener" title="第 '+frame+' 帧') ||
