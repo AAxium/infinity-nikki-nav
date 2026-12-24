@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 
 from tasks.pursuit_cave import COUNTS, REPLAY
+from tasks.pursuit_cave_hud import FIRST
 from tasks.pursuit_cave_motion import CaveMotion, SPECIAL, continuous, direction, flow, match_scene, turn, yaw
 from tools.cave_actions import action_report, simulate, verify_clips
 
@@ -66,6 +67,29 @@ class MotionTests(TestCase):
             del motion.maps[1550]
             with self.assertRaisesRegex(ValueError, '不完整'):
                 motion.infer(seen)
+
+    def test_passage_requires_local_form_receipt_and_stable_progress(self):
+        motion = CaveMotion()
+        states = motion.hud.states = {k: np.zeros(7000, bool) for k in ('normal', 'small', 'air_icon')}
+        states['small'][4389-FIRST:4408-FIRST] = True
+        counts = [dict(count=17, frame=3961), dict(count=21, frame=4694)]
+        change = dict(action='shrink', before=4309, confirmed=4329)
+        with patch.object(motion, 'movement', return_value='W') as key:
+            self.assertEqual(motion.passages(counts, [change]), [(1463, 1469, 'passage', 'W')])
+            self.assertFalse(motion.passages(counts, []))
+            self.assertFalse(motion.passages(counts, [dict(change, before=3900)]))
+            self.assertFalse(motion.passages(counts, [dict(change, confirmed=4389)]))
+            self.assertFalse(motion.passages(counts, [change, dict(action='restore', before=4400, confirmed=4420)]))
+            self.assertFalse(motion.passages([counts[0], dict(count=21, frame=4407)], [change]))
+            self.assertFalse(motion.passages([dict(count=17, frame=4390), counts[1]], [change]))
+            states['air_icon'][4399-FIRST] = True
+            self.assertFalse(motion.passages(counts, [change]))
+            states['air_icon'][:] = False
+            key.return_value = 'A'
+            self.assertFalse(motion.passages(counts, [change]))
+            key.return_value = 'W'
+            states['small'][4399-FIRST] = False
+            self.assertFalse(motion.passages(counts, [change]))
 
     def test_landmarks_can_shift_but_must_be_distinct(self):
         left, right, _ = np.random.default_rng(23).integers(0, 255, (3, 60, 120), np.uint8)

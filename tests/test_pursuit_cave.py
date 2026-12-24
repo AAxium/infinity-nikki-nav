@@ -9,7 +9,7 @@ import numpy as np
 from start_gui import run_pursuit_session
 from tasks.pursuit_cave import AREA, COUNTS, GROUPS, ROUTE, CaveProgress, anchors, follow
 from tools.calibrate_sections import add_video_steps
-from tools.replay_cave import run
+from tools.replay_cave import run, sampling_report
 
 
 class CaveTest(unittest.TestCase):
@@ -121,6 +121,26 @@ class CaveTest(unittest.TestCase):
                         follow(progress, capture, guard, stop, Mock())
                 self.assertAlmostEqual(stop.wait.call_args.args[0], delay)
                 capture.capture.assert_called_once()
+
+    def test_sampling_excludes_reference_frames_and_preserves_clock_across_gaps(self):
+        # 360 是模板帧。相位 0 只有 363 一帧，不能借用模板或其他相位的读数。
+        data = {i: (self.counters[0], self.panels[0]) for i in (360, 361, 362, 363, 364, 377)}
+        rows = sampling_report(self.counters, self.panels, data, 30, strides=(3,))
+        self.assertEqual([r['phase'] for r in rows], [0, 1, 2])
+        self.assertEqual([r['confirmed'] for r in rows], [None, 0, None])
+        self.assertEqual([r['missing'] for r in rows], [0, 3, 0])
+        self.assertEqual(rows[1]['frames'], [364])
+
+    def test_sampling_keeps_the_last_part_of_the_recording(self):
+        data = {}
+        for i, count in enumerate(COUNTS):
+            first = 7663 if count == 40 else 361 + 540*i
+            for j in (first, first+3):
+                data[j] = (self.counters[i], self.panels[i])
+        rows = sampling_report(self.counters, self.panels, data, 30, strides=(3,))
+        self.assertEqual(rows[1]['confirmed'], 40)
+        self.assertIsNone(rows[1]['missing'])
+        self.assertEqual(rows[1]['frames'][-1], 7666)
 
     def test_wrong_video_does_not_create_templates(self):
         with patch('tools.replay_cave.cv2.VideoCapture') as cap:

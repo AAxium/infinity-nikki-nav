@@ -7,7 +7,7 @@ import numpy as np
 
 from core.vision.heading import angular_diff_deg
 from tasks.pursuit_cave import REPLAY
-from tasks.pursuit_cave_hud import CaveHUD
+from tasks.pursuit_cave_hud import FIRST, CaveHUD
 from tasks.pursuit_inference import background_shift
 from tasks.pursuit_replay import map_signature
 
@@ -29,6 +29,15 @@ SPECIAL = (
 # 仅在已抽查地形的起跳前沿重新核验光流和计数。上升单独不能证明按键。
 TAKEOFFS = {1352: (17, '荷叶上岸'), 1848: (21, '跨岩缝'),
             1930: (24, '小水潭'), 2488: (37, '浅水岩岸')}
+
+# 仅在核过地面、形态和计数的局部区间重新估计前进，单位 0.1 秒。
+# 这些区间仍排除在通用步行推断之外，尤其不能把绳上的运动当成平跑。
+PASSAGES = (
+    (480, 530, 6, 'restore'),     # 从树洞出来到第一根绳前
+    (1430, 1560, 17, 'shrink'),   # 变小穿过两处矮洞进花丛
+    (1620, 1660, 21, 'shrink'),   # 从花丛原路穿出
+    (2060, 2100, 27, 'restore'),  # 第三根绳后经过锚点
+)
 
 
 def continuous(start, end):
@@ -176,6 +185,34 @@ class CaveMotion:
         angles = [self.angles[t] for t in range(start, end+1)]
         motions = [flow(self.maps[a], self.maps[b]) for a, b in [(start, end), (start+1, end-1)]]
         return direction(angles, motions)
+
+    def passages(self, readings, changes):
+        """每窗须在本段形态切换确认后开始。保留原窗口，不合并或跨越变身。"""
+        forms = [e for e in changes if e['action'] in ('restore', 'shrink')]
+        counts = {a['count']: (a['frame'], b['frame']) for a, b in zip(readings, readings[1:])}
+        states = self.hud.states
+        moves = []
+        for left, right, count, change in PASSAGES:
+            if count not in counts:
+                continue
+            since, until = counts[count]
+            state = 'small' if change == 'shrink' else 'normal'
+            start = left
+            while start + 6 <= right:
+                end = start + 6
+                first, last = start * 3, end * 3
+                latest = next((e for e in reversed(forms) if e['before'] <= last), None)
+                region = slice(first-FIRST, last-FIRST+1)
+                if (latest and latest['action'] == change and latest['before'] >= left*3
+                        and latest['confirmed'] < first and since <= first and last < until
+                        and continuous(start, end) and last-FIRST < len(states[state])
+                        and states[state][region].all() and not states['air_icon'][region].any()
+                        and self.movement(start, end) == 'W'):
+                    moves.append((start, end, 'passage', 'W'))
+                    start = end
+                else:
+                    start += 1
+        return moves
 
     def infer(self, readings):
         moves, turns, pending = [], [], []

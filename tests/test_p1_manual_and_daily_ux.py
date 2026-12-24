@@ -194,6 +194,8 @@ if (cave.els.area.value !== '心愿洞窟' || !cave.els.cues.innerHTML.includes(
     !cave.els.replayState.textContent.includes('_p3.mp4')) throw Error('Cave shortcut mismatch');
 if (!cave.els.cues.innerHTML.includes('模拟按键') || !cave.els.cues.innerHTML.includes('点按 SPACE')) throw Error('Missing cave simulation');
 const hintAt = t => vm.runInContext("keyHint(knowledge.routes['心愿洞窟'].replay," + t + ")", cave.ctx);
+if (!hintAt(49.5).includes('原身') || !hintAt(146.5).includes('变小形态') ||
+    !hintAt(165.2).includes('变小形态') || hintAt(147).includes('变小形态')) throw Error('Passage form mismatch');
 if (!cave.els.cues.innerHTML.includes('补充起跳') || !hintAt(13.2).includes('391 帧模拟点按 SPACE 一次') ||
     !hintAt(13.2).includes('模拟 W') || hintAt(13.9).includes('SPACE')) throw Error('First jump window mismatch');
 if (!hintAt(193.1).includes('点按 SPACE') || !hintAt(193.1).includes('无模拟方向键')) throw Error('Unknown direction guessed');

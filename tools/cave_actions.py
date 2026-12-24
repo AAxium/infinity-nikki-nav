@@ -57,7 +57,7 @@ def simulate(samples, start, end, action, key):
         for i in range(first, last-3, 3) if i in samples)
     gates = _Gates(samples[first], samples[last], aligned)
     device = _Clip(samples, first, last)
-    raw = dict(action='move' if action == 'climb' else action, direction=key,
+    raw = dict(action='move' if action in ('climb', 'passage') else action, direction=key,
                before=['start'], after=['end'], timeout=2.)
     steps = compile_steps([raw], gates, {})
     execute(steps, gates, device, log=lambda _: None)
@@ -109,6 +109,7 @@ def action_report(motion, readings, normalized, bindings=None):
                 for a, b in zip(readings, normalized)]
     moves, turns, pending = motion.infer(verified)
     special = motion.hud.report(verified)
+    moves.extend(motion.passages(verified, special['changes']))
     for climb in special['climbs']:
         # 与平地相同，每段最长 1.8 秒。长攀爬在中间地标重新验收。
         a, b = climb['start']//3, climb['end']//3
@@ -116,6 +117,15 @@ def action_report(motion, readings, normalized, bindings=None):
         for i in range(parts):
             moves.append((a+(b-a)*i//parts, a+(b-a)*(i+1)//parts, 'climb', 'W'))
     clips, rejected = verify_clips(motion.samples, moves, verified)
+    passage_forms = {}
+    for clip in clips:
+        if clip['action'] == 'passage':
+            frame = clip['press_frame']
+            receipt = next(e for e in reversed(special['changes'])
+                           if e['confirmed'] < frame and e['action'] in ('shrink', 'restore'))
+            clip['form_confirmed'] = receipt['confirmed']
+            clip['form'] = 'small' if receipt['action'] == 'shrink' else 'normal'
+            passage_forms[str(frame)] = clip['form']
     gaps = []
     cursor = verified[0]['frame']
     for clip in clips:
@@ -132,7 +142,7 @@ def action_report(motion, readings, normalized, bindings=None):
         arrived = {r['frame'] for rows in (readings, normalized) for r in rows if r['count'] == 34}
         special['key_simulation'] = simulate_bindings(bindings, special, motion.hud.states, turns, arrived)
     return dict(draft=True, simulation=True, clips=clips, simulated_keys=timeline, rejected=rejected,
-                hud=special, jump_windows=jump_windows,
+                hud=special, jump_windows=jump_windows, passage_forms=passage_forms,
                 turns_unscaled=turns, pending_takeoffs=pending, uncovered_frames=gaps,
                 special=[dict(start=a/10, end=b/10, scene=name) for a, b, name in SPECIAL],
                 note='各段独立，仅代表同源画面复测。按键时长为模拟值。键位和转向参数由离线配置提供，未经实机验证。')
