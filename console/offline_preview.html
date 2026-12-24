@@ -72,10 +72,12 @@ label select{color:var(--ink);font-size:15px}
 #fileError{color:#b21b47;overflow-wrap:anywhere;font-size:14px}
 #marks{max-height:188px;overflow-y:auto;margin-top:10px;display:grid;gap:6px}
 #marks button{display:grid;grid-template-columns:63px 1fr auto;align-items:center;gap:5px;text-align:left;font-size:13px;font-weight:500;padding:6px 9px;min-height:36px}
-#cueNow{font-size:14px;color:#176965;min-height:1.5em;margin:0 0 12px;font-variant-numeric:tabular-nums}
+#cueNow{font-size:14px;color:#176965;line-height:1.55;min-height:3.1em;margin:0 0 12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #marks button[aria-current=true]{background:#fff0f6;color:#a72459;border-color:#edb4c9}
 #marks time{font-variant-numeric:tabular-nums}
 #marks strong{color:var(--rose)}
+#marks small{display:block;color:#176965;font-size:12px;line-height:1.6;font-variant-numeric:tabular-nums}
+#marks small[data-state="相悖"],#marks small[data-state="插片"]{color:#95541e}
 #countNote{font-size:13px;margin:2px 0 10px;color:#a72459}
 footer{color:var(--muted);padding:24px 0 32px;font-size:13px;line-height:1.8}
 @media(max-width:1040px){
@@ -181,10 +183,10 @@ footer{color:var(--muted);padding:24px 0 32px;font-size:13px;line-height:1.8}
    <label>跳到片段<select id="segment"></select></label>
    <div class="stat">已记录的组末计数<strong id="count"></strong></div>
    <p id="countNote"></p>
-   <label>时间线<select id="cueFilter" aria-label="筛选计数或动作线索"></select></label>
+   <label>时间线<select id="cueFilter" aria-label="筛选计数、动作线索或复核结果"></select></label>
    <p id="cueNow"></p>
    <div id="marks"></div>
-   <p class="box">点击时间跳转。上升可能来自跳跃、弹床或镜头移动。图标给出候选动作，计数只按组末读数更新。轨迹各段独立缩放，空档不补点。</p>
+   <p class="box">点击时间跳转。「可见」表示复核表记录了相应画面，弹床也会使角色上升。「相悖」表示画面不支持推测的动作。箭头两侧为复核窗口前后读数，仅供对照。主计数只按组末更新，插片和缺失轨迹不补线。</p>
   </section>
  </aside>
  </div>
@@ -344,14 +346,24 @@ function showTrace(){
 }
 
 const cueLabels={jump:'跳跃图标闪光',rise:'画面上升',glide:'飞花滑翔'};
-let visibleMarks=[];
+const reviewFilters={
+  visible:['复核可见',r=>r.verdict==='可见'],
+  disputed:['复核相悖',r=>r.verdict==='相悖'],
+  untracked:['缺完整轨迹',r=>r.track===null],
+  insert:['后段插片',r=>r.insert]
+};
+let visibleMarks=[],eventMarks=[],chosenMark=null;
+function reviewText(r){
+  const context=r.insert?'后段插片':r.track===null?'缺轨迹':'轨迹 '+r.track;
+  return r.verdict+' · '+r.before+' → '+r.after+' 颗 · '+context;
+}
 function listMarks(){
+  chosenMark=null;
   const kind=$('cueFilter').value;
-  const {groups,events}=recording;
+  const filter=reviewFilters[kind]?.[1];
   visibleMarks=kind==='groups'
-    ? groups.map(g=>({time:g.time,title:g.scene,badge:g.count+'/40'}))
-    : events.map(([key,time,until],i)=>({key,time,until,title:cueLabels[key],badge:'#'+(i+1)}))
-        .filter(e=>kind==='all'||e.key===kind);
+    ? recording.groups.map(g=>({time:g.time,title:g.scene,badge:g.count+'/40'}))
+    : eventMarks.filter(e=>filter?filter(e.review):kind==='all'||e.key===kind);
   $('marks').replaceChildren();
   for(const item of visibleMarks){
     const button=document.createElement('button');
@@ -359,9 +371,15 @@ function listMarks(){
     const badge=document.createElement('strong');
     stamp.textContent=clock(item.time);
     description.textContent=item.title;
+    if(item.review){
+      const details=document.createElement('small');
+      details.textContent=reviewText(item.review);
+      details.setAttribute('data-state',item.review.insert?'插片':item.review.verdict);
+      description.append(details);
+    }
     badge.textContent=item.badge;
     button.append(stamp,description,badge);
-    button.onclick=()=>seek(item.time);
+    button.onclick=()=>{chosenMark=item;seek(item.time)};
     $('marks').append(button);
   }
   markIndex=-2;
@@ -381,9 +399,16 @@ function showArea(){
   }
   $('segment').options[0].disabled=true;
   const menu=$('cueFilter'), prior=menu.value;
+  eventMarks=recording.events.map(([key,time,until],i)=>({
+    key,time,until,title:cueLabels[key],badge:'#'+(i+1),review:recording.reviews[i]
+  }));
   menu.replaceChildren();
   menu.add(new Option('结晶组末读数 · '+groups.length,'groups'));
   menu.add(new Option('全部动作线索 · '+recording.events.length,'all'));
+  for(const [key,[label,test]] of Object.entries(reviewFilters)){
+    const count=recording.reviews.filter(test).length;
+    if(count)menu.add(new Option(label+' · '+count,key));
+  }
   for(const [kind,label] of Object.entries(cueLabels)){
     const count=recording.events.filter(e=>e[0]===kind).length;
     if(count)menu.add(new Option(label+' · '+count,kind));
@@ -403,9 +428,13 @@ function renderArea(){
   const lastGroup=groups.findLastIndex(g=>g.time<=now+1e-7);
   const initial=recording.zeroTime!=null&&recording.zeroTime<=now+1e-7?0:'—';
   $('count').textContent=(lastGroup<0?initial:groups[lastGroup].count)+' / 40';
-  const active=recording.events.filter(([,t,u])=>t<=now+1e-7&&now<Math.max(u,t+.25)+1e-7);
-  $('cueNow').textContent=active.map(([kind])=>cueLabels[kind]).join(' · ')||'当前无动作线索';
-  const m=visibleMarks.findLastIndex(item=>item.time<=now+1e-7);
+  const all=$('cueFilter').value==='groups';
+  const active=(all?eventMarks:visibleMarks).filter(e=>e.time<=now+1e-7&&now<Math.max(e.until,e.time+.25)+1e-7);
+  $('cueNow').textContent=active.map(e=>e.badge+' '+e.title+' · '+reviewText(e.review)).join('　')
+    ||(all?'当前无动作线索':'当前无匹配线索');
+  // 同一秒可能同时出现图标闪光与角色上升，暂停时保留选中的原始事件。
+  if(chosenMark?.time!==now)chosenMark=null;
+  const m=chosenMark?visibleMarks.indexOf(chosenMark):visibleMarks.findLastIndex(item=>item.time<=now+1e-7);
   if(m!==markIndex){
     markIndex=m;
     const list=$('marks');

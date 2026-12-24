@@ -14,6 +14,7 @@ from core.mapping import TerrainMap, TerrainType
 from core.mapping.audit import inspect_map
 from core.mapping.region import LEGACY_STAR_SEA_ORIGIN_PX, STAR_SEA
 from core.planner import TerrainPathfinder
+from tasks.pursuit_reviews import review_rows
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIONS = ('无界枢纽', '主岛', '晶簇之谷', '繁星之滨', '海滩')
@@ -61,7 +62,7 @@ def _valid_number(value) -> bool:
     return type(value) in (float, int) and math.isfinite(value)
 
 
-def _recording(name: str, replay: dict, cues=None) -> dict:
+def _recording(name: str, replay: dict, cues=None, review=None) -> dict:
     """每段独立定位。只保留回放需要的数值和读数，去掉源链接。"""
     hz, start, tracks = replay['hz'], replay['start'], replay['tracks']
     if (not _valid_number(hz) or hz <= 0 or not _valid_number(start) or start < 0
@@ -116,8 +117,9 @@ def _recording(name: str, replay: dict, cues=None) -> dict:
                 raise ValueError(f'{name} 动作类型或时间无效')
             previous = begin
             events.append([kind, begin, end])
+    reviews = review_rows(name, replay, cues, review) if review is not None else []
     return {'name': name, 'start': start, 'hz': hz, 'tracks': tracks, 'groups': groups,
-            'events': events, 'zeroTime': zero}
+            'events': events, 'reviews': reviews, 'zeroTime': zero}
 
 
 def _trace_sample(path: Path) -> list[dict]:
@@ -150,9 +152,13 @@ def build_preview(root: Path = ROOT) -> str:
         model = _map_data(root / 'maps' / 'star_sea')
         raw = json.loads((root / 'routes' / 'pursuit.json').read_text(encoding='utf-8'))
         cues = json.loads((root / 'routes' / 'pursuit_cues.json').read_text(encoding='utf-8'))
+        reviews = json.loads((root / 'routes' / 'pursuit_cue_reviews.json').read_text(encoding='utf-8'))
         if not isinstance(cues, dict) or cues.keys() != raw['routes'].keys():
             raise ValueError('动作线索与追寻分区不一致')
-        model['areas'] = [_recording(k, v['replay'], cues[k]) for k, v in raw['routes'].items()]
+        if (not isinstance(reviews, dict) or reviews.keys() != cues.keys()
+                or any(not isinstance(v, dict) for v in reviews.values())):
+            raise ValueError('复核表与追寻分区不一致')
+        model['areas'] = [_recording(k, v['replay'], cues[k], reviews[k]) for k, v in raw['routes'].items()]
         if not model['areas']:
             raise ValueError('缺少分区回放')
         model['trace'] = _trace_sample(root / 'examples' / 'offline_trace.jsonl')

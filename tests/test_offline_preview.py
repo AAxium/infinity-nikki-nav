@@ -79,6 +79,15 @@ class OfflinePreviewTest(unittest.TestCase):
         self.assertEqual(sum(len(a['tracks']) for a in areas.values()), 137)
         self.assertEqual(sum(len(item['groups']) for item in areas.values()), 245)
         self.assertEqual(sum(len(a['events']) for a in areas.values()), 638)
+        reviews = [r for a in areas.values() for r in a['reviews']]
+        self.assertEqual(sum(r['verdict']=='可见' for r in reviews), 318)
+        self.assertEqual(sum(r['verdict']=='相悖' for r in reviews), 320)
+        self.assertEqual(sum(r['track'] is None for r in reviews), 45)
+        self.assertEqual(sum(r['insert'] for r in reviews), 3)
+        self.assertEqual([j for j,r in enumerate(areas['布灵村']['reviews'],1) if r['insert']], [43,44,45])
+        self.assertTrue(all(len(a['reviews'])==len(a['events']) for a in areas.values()))
+        self.assertNotIn('cache/gemini', page)
+        self.assertNotIn('before_landmark', page)
         self.assertEqual([e[1] for e in areas['落石谷']['events'] if e[0] == 'glide'], [20.1, 58, 106.8])
         self.assertEqual(areas['乐佳朵街区']['groups'][-1]['count'], 38)
         self.assertTrue(all(row['clock'] == 'simulation' for row in model['trace']))
@@ -135,7 +144,7 @@ assert.equal($('marks').children.length,3);
 $('marks').children[0].onclick();
 assert.equal(now,20.1);
 assert.equal($('count').textContent,'6 / 40');
-assert.equal($('cueNow').textContent,'飞花滑翔');
+assert.equal($('cueNow').textContent,'#8 飞花滑翔 · 可见 · 9 → 9 颗 · 缺轨迹');
 seek(22);
 assert.equal($('gap').hidden,false);
 assert.equal($('marker').style.display,'none');
@@ -145,6 +154,46 @@ $('region').selectedIndex=data.areas.findIndex(a=>a.name==='乐佳朵街区');
 $('region').onchange();seek(end);
 assert.equal($('count').textContent,'38 / 40');
 assert.equal($('cueFilter').value,'groups');
+const choose=key=>{$('cueFilter').value=key;$('cueFilter').onchange()};
+for(const [areaNo,area] of data.areas.entries()){
+  $('region').selectedIndex=areaNo;
+  $('region').onchange();
+  for(const [key,match] of [['visible',r=>r.verdict==='可见'],['disputed',r=>r.verdict==='相悖'],
+                            ['insert',r=>r.insert],['untracked',r=>r.track===null]]){
+    const indices=area.reviews.flatMap((r,i)=>match(r)?[i]:[]);
+    assert.equal($('cueFilter').options.some(o=>o.value===key),Boolean(indices.length));
+    if(!indices.length)continue;
+    choose(key);
+    const buttons=$('marks').children;
+    assert.equal(buttons.length,indices.length);
+    indices.forEach((id,k)=>{
+      assert.equal(buttons[k].children[2].textContent,'#'+(id+1));
+      const r=area.reviews[id],details=buttons[k].children[1].children[0];
+      assert.ok(details.textContent.includes(r.before+' → '+r.after+' 颗'));
+      assert.equal(details['data-state'],r.insert?'插片':r.verdict);
+      buttons[k].onclick();
+      assert.equal(now,area.events[id][1]);
+      assert.equal(buttons[k]['aria-current'],'true');
+      assert.ok($('cueNow').textContent.includes('#'+(id+1)+' '));
+      if(r.insert){
+        assert.equal($('count').textContent,'26 / 40');
+        assert.ok($('cueNow').textContent.includes('后段插片'));
+        assert.equal($('gap').hidden,false);
+      }
+    });
+  }
+}
+$('region').selectedIndex=data.areas.findIndex(a=>a.name==='埋骨地');
+$('region').onchange();
+choose('all');
+for(const i of [4,5,4]){
+  $('marks').children[i].onclick();
+  assert.equal(now,24.9);
+  assert.equal($('marks').children[i]['aria-current'],'true');
+  assert.equal($('marks').children.filter(b=>b['aria-current']==='true').length,1);
+}
+seek(25.3);
+assert.equal($('marks').children[5]['aria-current'],'true');
 `);
 """
         result = subprocess.run([shutil.which('node'), '-e', harness], input=build_preview().encode(),

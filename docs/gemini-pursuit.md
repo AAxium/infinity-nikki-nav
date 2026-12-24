@@ -44,6 +44,7 @@ $batch = "$work/p06-001-008"
 | --- | --- |
 | `routes/pursuit.json` | `routes[区名].replay` 中的分 P、分组、计数时间和独立轨迹。能力和节点在分区条目中 |
 | `routes/pursuit_cues.json` | 各区 `part` 和按原始顺序排列的 `events`，从 1 开始编号 |
+| `routes/pursuit_cue_reviews.json` | 已整合的复核结果。每行依次为原编号、类型、起秒、止秒、表中结论、复核窗口前后计数。仅用于离线预览 |
 | `$reports/BV1mBDYBAELq_p6.json`、`$reports/index.html` | 已生成的动作候选及本机复核页。点击事件回看原片，其他区替换分 P 号 |
 | `$videos/BV1mBDYBAELq_p6.mp4` | 落石谷原片。只用同一合集、同一分 P 的时间轴。不能混用周常攻略 |
 | `$work/codex-check/valley-nine.json` | 修正后的前九颗回放。织梦网弹升只等落地，两次转向标记为 `camera_unverified`。早期 `$reports/valley-nine.json` 多假设了一次跳跃 |
@@ -56,6 +57,16 @@ $batch = "$work/p06-001-008"
 3. 填写 `before_count,after_count`（画面可读的累计整数）、`before_landmark,after_landmark`（地形、视角、可见物）、`evidence_s`（精确到秒或帧号）、`verdict` 和 `notes`。看不清的值留空，说明缺什么。额外发现的转向或断点写入相邻行备注，保留时间码。
 4. `verdict` 用「可见」「相悖」「待核」三选一。只判断当前线索能否从原片得到支持。未看原片就留「待核」并说明原因。不要把预填候选当成复核结论。
 5. `rise` 只表示背景移动，可能来自弹网或镜头。`jump` 对应图标闪光，还要看角色是否离地。`glide` 要区分可用金圈和实际展开。同一种能力可以配不同衣服。视频无法确定本机按键时长、鼠标移动量或装备状态。
+
+### 重建离线预览中的复核表
+
+在项目根目录用下列命令核对本地 18 批与仓库内置结果。追加 `--out cache/pursuit-reviews-next.json` 可写入新文件，已有文件不会覆盖。没有本机交接目录也可直接运行离线预览。
+
+```powershell
+.venv\Scripts\python.exe tools/import_pursuit_reviews.py cache/gemini/7692a35
+```
+
+导入时先核对批次范围与原模板九列，再对照当前分 P、原片事件、独立轨迹和目标组。组名修订按原模板核对，不重新导入旧名称。只保留与事件绑定的结论和整数读数，不写入备注、本机路径、截图或操作。证据窗口可以重叠，起止读数各自顺序核对，布灵村后段插片单独比较。原始候选变化时先按受影响编号重新复核，再由 Codex 对照差异更新内置表。
 
 ### 已抽检的批次与修订
 
