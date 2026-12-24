@@ -15,6 +15,16 @@ from tasks.pursuit_replay import counter_patch
 from tools.record_pursuit import write_json
 
 
+def check_source(cap, video):
+    fps = REPLAY['fps']
+    if (not cap.isOpened() or video.name.lower() != 'bv1mbdybaelq_p3.mp4'
+            or cap.get(cv2.CAP_PROP_FRAME_COUNT) != 7746
+            or not abs(cap.get(cv2.CAP_PROP_FPS) - fps) <= .01
+            or (cap.get(cv2.CAP_PROP_FRAME_WIDTH), cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) != (852, 480)):
+        raise ValueError('需要心愿洞窟 P3 原片 BV1mBDYBAELq_p3.mp4，852×480，30 fps，共 7746 帧')
+    return fps
+
+
 def _verify(counters, panels, samples, fps, label):
     guide = CaveProgress(counters, panels)
     readings = []
@@ -61,13 +71,8 @@ def run(video, output=None, *, actions=False, bindings=None, sampling=False):
     indexes = anchors()
     references, original, normalized, sweep = {}, {}, {}, {}
     cap = cv2.VideoCapture(str(video))
-    fps = REPLAY['fps']
     try:
-        if (not cap.isOpened() or video.name.lower() != 'bv1mbdybaelq_p3.mp4'
-                or cap.get(cv2.CAP_PROP_FRAME_COUNT) != 7746
-                or not abs(cap.get(cv2.CAP_PROP_FPS) - fps) <= .01
-                or (cap.get(cv2.CAP_PROP_FRAME_WIDTH), cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) != (852, 480)):
-            raise ValueError('需要心愿洞窟 P3 原片 BV1mBDYBAELq_p3.mp4，852×480，30 fps，共 7746 帧')
+        fps = check_source(cap, video)
         stop = indexes[-1] + 16
         for i in range(int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) if sampling else stop):
             if not cap.grab():

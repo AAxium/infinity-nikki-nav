@@ -1,4 +1,5 @@
-"""心愿洞窟只读跟跑。按总数与三段读数提示下一组，绝不据此推算位置或发送输入。"""
+"""心愿洞窟只读跟跑。双栏计数提示下一组，可选地标只作补充，不发送输入。"""
+import math
 from pathlib import Path
 import time
 
@@ -7,7 +8,7 @@ import numpy as np
 
 from core.reference_frame import check_client
 from tasks.pursuit import KNOWLEDGE
-from tasks.pursuit_replay import CounterReader, Milestones, counter_detail, counter_patch
+from tasks.pursuit_replay import CounterReader, Milestones, counter_detail, counter_patch, reference_canvas
 
 
 AREA = '心愿洞窟'
@@ -40,7 +41,7 @@ def anchors():
 
 def panel_patch(frame):
     # 左侧三行分段数字，包含各自分母。留出客户端与攻略布局的位移余量。
-    return cv2.resize(frame, (852, 480), interpolation=cv2.INTER_AREA)[145:218, 78:164].copy()
+    return reference_canvas(frame)[145:218, 78:164].copy()
 
 
 class CaveProgress:
@@ -55,6 +56,7 @@ class CaveProgress:
                 raise ValueError(f'心愿洞窟 {n} 颗参考画面不清晰或计数冲突')
         self.milestones = Milestones(GROUPS)
         self.last = None
+        self.visible = None
 
     @classmethod
     def load(cls, path=TEMPLATES):
@@ -65,7 +67,11 @@ class CaveProgress:
                 raise ValueError('心愿洞窟路线已更新，请重新核对原片')
             return cls(refs['counters'], refs['panels'])
 
-    def observe(self, counter, panel, timestamp):
+    def observe(self, counter, panel, timestamp, *, check_current=False):
+        self.visible = None
+        if not math.isfinite(timestamp):
+            self.reader.previous = None
+            return None
         # 30 fps 下恰好相隔 12 帧时，浮点相减可能得到 0.4000000000000057。
         if self.last is not None and (timestamp <= self.last or timestamp - self.last > .4 + 1e-9):
             self.reader.previous = None
@@ -76,16 +82,18 @@ class CaveProgress:
         if expected is None:
             return None
         count = self.reader.read(counter)
-        if self.reader.previous != expected:
+        raw = self.reader.previous
+        if raw != expected and not (check_current and raw is not None and raw == self.milestones.confirmed):
             return None
         detail = counter_detail(panel)
         scores = {n: cv2.matchTemplate(detail, ref, cv2.TM_CCOEFF_NORMED).max()
                   for n, ref in self.panels.items()}
-        score = scores.pop(expected)
+        score = scores.pop(raw)
         # 不同组只有一行数字改变时，错误分段模板也可能超过 .90。
         if score < .80 or score - max(scores.values()) < .012:
             self.reader.previous = None
             return None
+        self.visible = raw
         if not self.milestones.update(count):
             return None
         if self.milestones.expected is None:
@@ -95,11 +103,39 @@ class CaveProgress:
                 + HINTS[target['last']])
 
 
-def follow(progress, capture, guard, stop, log):
+class CaveGuide:
+    """地标不能设置进度。匹配前后两张画面均须读到已通过的检查点。"""
+
+    def __init__(self, progress, landmarks=None):
+        self.progress = progress
+        self.landmarks = landmarks
+        self.visual = None
+        if landmarks is not None:
+            from tasks.pursuit_cave_landmarks import LandmarkTracker
+            self.tracker = LandmarkTracker()
+
+    def read(self, frame, timestamp):
+        frame = reference_canvas(frame)
+        message = self.progress.observe(counter_patch(frame), panel_patch(frame), timestamp,
+                                        check_current=self.landmarks is not None)
+        if self.landmarks is None:
+            return message, None
+        # 保留独立的视觉结果供离线检查，双栏缺证时清空跟踪，不能推进进度。
+        self.visual = self.landmarks.locate(frame)
+        count = self.progress.visible
+        eligible = count is not None and count == self.progress.milestones.confirmed and count != 40
+        mark = self.tracker.observe(self.visual if eligible else None, count, timestamp)
+        return message, mark
+
+
+def follow(progress, capture, guard, stop, log, *, landmarks=None):
     """只使用前台采集器。此路径不创建 Live 或输入设备，不保存截图。"""
     identity = None
+    guide = CaveGuide(progress, landmarks)
     started = time.monotonic()
     log('心愿洞窟只读跟跑，请从调查 0/40 开始。按 F12 或 End 停止。')
+    if landmarks is not None:
+        log('已加载洞窟地标。只在地形、小地图和双栏计数连续匹配时补充提示。')
     while time.monotonic() - started < 600:
         if stop.is_set() or guard.is_stopped or guard.poll_once() is True:
             raise RuntimeError('已停止')
@@ -114,11 +150,13 @@ def follow(progress, capture, guard, stop, log):
             raise RuntimeError('截屏窗口变化或失焦')
         check_client(packet.raw_size)
         frame = packet.norm_bgr
-        message = progress.observe(counter_patch(frame), panel_patch(frame), packet.timestamp_monotonic)
+        message, mark = guide.read(frame, packet.timestamp_monotonic)
         if message:
             log(message)
             if progress.milestones.expected is None:
                 return
+        if mark:
+            log(f'地标参考 · {mark.name} · {mark.count}/40  {mark.hint}')
         if progress.milestones.confirmed is None and time.monotonic() - started > 20:
             raise TimeoutError('未识别洞窟起点的零颗和三段读数，已停止')
         # 最后三颗的满数画面短。将截屏和识别耗时算入 100 ms 周期，不等待首个 40 才加速。

@@ -467,7 +467,14 @@ def run_pursuit_session(profile, stop, messages, mode):
 
         if mode == 'cave':
             from tasks.pursuit_cave import CaveProgress, follow
+            from tasks.pursuit_cave_landmarks import CaveLandmarks, TEMPLATES
             cave = CaveProgress.load()
+            landmarks = None
+            if TEMPLATES.is_file():
+                try:
+                    landmarks = CaveLandmarks.load()
+                except (OSError, KeyError, ValueError) as exc:
+                    messages.put(f'洞窟地标读取失败，继续按计数跟跑  {exc}')
         elif mode in ('trial', 'ridge'):
             views = TrialViews.load()
         elif mode != 'record':
@@ -483,7 +490,7 @@ def run_pursuit_session(profile, stop, messages, mode):
             if stop.wait(5) or guard.is_stopped:
                 raise RuntimeError('已停止')
             if mode == 'cave':
-                follow(cave, capture, guard, stop, messages.put)
+                follow(cave, capture, guard, stop, messages.put, landmarks=landmarks)
                 return
             if mode == 'record':
                 from tools.record_pursuit import record

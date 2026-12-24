@@ -122,9 +122,14 @@ class ReplayLocator:
         return Match(t, score, segment, group['scene'], group['last'])
 
 
+def reference_canvas(frame):
+    if frame.shape[:2] == (480, 852):
+        return frame
+    return cv2.resize(frame, (852, 480), interpolation=cv2.INTER_AREA)
+
+
 def counter_patch(frame):
-    resized = cv2.resize(frame, (852, 480), interpolation=cv2.INTER_AREA)
-    return resized[75:120, 390:470].copy()
+    return reference_canvas(frame)[75:120, 390:470].copy()
 
 
 def counter_detail(patch):

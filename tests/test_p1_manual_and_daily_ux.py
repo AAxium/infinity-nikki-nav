@@ -196,6 +196,18 @@ if (cave.els.area.value !== '心愿洞窟' || !cave.els.cues.innerHTML.includes(
 if (!cave.els.cues.innerHTML.includes('模拟按键') || !cave.els.cues.innerHTML.includes('点按 SPACE')) throw Error('Missing cave simulation');
 const hintAt = t => vm.runInContext("keyHint(knowledge.routes['心愿洞窟'].replay," + t + ")", cave.ctx);
 const frameHint = f => hintAt((f+0.5)/30);
+const markAt = f => vm.runInContext("landmarkHint(knowledge.routes['心愿洞窟'].replay,"+f+")", cave.ctx);
+const landmarks = vm.runInContext("knowledge.routes['心愿洞窟'].replay.landmarks",cave.ctx);
+if (landmarks.length!==30 || (cave.els.cues.innerHTML.match(/data-landmark=/g)||[]).length!==30)
+  throw Error('Missing landmark links');
+for (const m of landmarks) {
+  if (!cave.els.cues.innerHTML.includes('data-frame="'+m.confirmed+'"') ||
+      !markAt(m.confirmed).includes(m.name) || !markAt(m.confirmed).includes(m.hint) ||
+      markAt(m.confirmed-1).includes(m.name)) throw Error('Landmark replay '+m.name);
+}
+if (markAt(6937) || markAt(7067) || markAt(7092) || markAt(7634) ||
+    vm.runInContext("landmarkHint(knowledge.routes['落石谷'].replay,382)",cave.ctx))
+  throw Error('Landmark leaked past a track, count, or route');
 const timingRows=[...cave.els.cues.innerHTML.matchAll(/<tr data-check="(stable|review)">/g)].map(m=>({dataset:{check:m[1]}}));
 cave.els.cues.querySelectorAll=sel=>sel==='tr[data-check]'?timingRows:[];
 for (const [value,count] of [['stable',18],['review',42],['all',60]]) {
