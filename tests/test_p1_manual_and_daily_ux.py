@@ -194,6 +194,16 @@ if (cave.els.area.value !== '心愿洞窟' || !cave.els.cues.innerHTML.includes(
     !cave.els.replayState.textContent.includes('_p3.mp4')) throw Error('Cave shortcut mismatch');
 if (!cave.els.cues.innerHTML.includes('模拟按键') || !cave.els.cues.innerHTML.includes('点按 SPACE')) throw Error('Missing cave simulation');
 const hintAt = t => vm.runInContext("keyHint(knowledge.routes['心愿洞窟'].replay," + t + ")", cave.ctx);
+const frameHint = f => hintAt((f+0.5)/30);
+if (!frameHint(3653).includes('船头等船') || frameHint(3652).includes('船头等船') ||
+    !frameHint(3859).includes('准备下船') || frameHint(3859).includes('船头等船') ||
+    !frameHint(6540).includes('随粉云') || !frameHint(6664).includes('接近织梦网') ||
+    !frameHint(5816).includes('水潭上空漂浮') || !frameHint(5816).includes('无模拟方向键') ||
+    frameHint(7067).includes('轨迹恢复') || !frameHint(7112).includes('轨迹恢复'))
+  throw Error('Cave transit cues out of sequence');
+if ((cave.els.cues.innerHTML.match(/方向仅原帧可判/g)||[]).length!==9 ||
+    !frameHint(1396).includes('待复查') || frameHint(385).includes('待复查') ||
+    !cave.els.cues.innerHTML.includes('data-frame="3859"')) throw Error('Missing phase evidence or transit link');
 const clipNote = (a,b) => vm.runInContext("clipContext(knowledge.routes['心愿洞窟'].replay,"+a+","+b+")", cave.ctx);
 if (clipNote(385,391) || clipNote(416,444) || clipNote(482,500) ||
     clipNote(415,416)!=='起跳记录' || clipNote(499,553)!=='确认 3/40' ||

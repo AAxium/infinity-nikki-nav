@@ -3,6 +3,7 @@ from tasks.pursuit_cave import GROUPS, COUNTS
 from tasks.pursuit_cave_motion import SPECIAL, match_scene
 from tasks.visual_flow import compile_steps, execute
 from tools.cave_bindings import simulate_bindings, simulate_jumps
+from tools.cave_transit import transit_report
 
 
 class _Gates:
@@ -137,12 +138,13 @@ def action_report(motion, readings, normalized, bindings=None):
     timeline = [[c['press_frame'], c['release_frame'], c['direction'], c['tap']] for c in clips]
     jumps = simulate_jumps(special['jumps'], motion.hud.states, clips)
     special['jump_simulation'] = jumps
+    transit = transit_report(motion.samples, motion.hud.states, verified, special)
     jump_windows = [[t['press_frame'], t['receipt_frame']] for t in jumps['taps']]
     if bindings is not None:
         arrived = {r['frame'] for rows in (readings, normalized) for r in rows if r['count'] == 34}
         special['key_simulation'] = simulate_bindings(bindings, special, motion.hud.states, turns, arrived)
     return dict(draft=True, simulation=True, clips=clips, simulated_keys=timeline, rejected=rejected,
-                confirmed_frames={str(r['count']): r['frame'] for r in verified},
+                confirmed_frames={str(r['count']): r['frame'] for r in verified}, transit=transit,
                 hud=special, jump_windows=jump_windows, passage_forms=passage_forms,
                 turns_unscaled=turns, pending_takeoffs=pending, uncovered_frames=gaps,
                 special=[dict(start=a/10, end=b/10, scene=name) for a, b, name in SPECIAL],

@@ -35,10 +35,15 @@ class CaveTest(unittest.TestCase):
             self.assertIn(f'{count}/40', message)
             if i < len(GROUPS):
                 self.assertIn(GROUPS[i]['scene'], message)
+            if count == 27:
+                self.assertIn('落到对岸', message)
+                self.assertIn('第一张织梦网', message)
             if count == 30:
+                self.assertIn('第二张织梦网', message)
                 self.assertIn('先调查', message)
                 self.assertIn('到炮台后变小', message)
             if count == 34:
+                self.assertIn('下方织梦网', message)
                 self.assertNotIn('恢复原身', message)
             if count == 37:
                 self.assertIn('落地后恢复原身', message)
