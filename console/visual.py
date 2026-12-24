@@ -7,7 +7,6 @@ from time import perf_counter
 from tkinter import ttk
 
 from console.glass import FROST
-from console.portrait import Portrait
 from console.tide import BERRY, BLUSH, INK, MUTED, PAPER, PETAL, ROSE, Tide
 
 FONT = 'Microsoft YaHei UI' if sys.platform == 'win32' else 'Noto Sans CJK SC'
@@ -459,15 +458,7 @@ class OceanPage(tk.Canvas):
             tracks.append(('dial', -80, 42, 0.015))
         else:
             tracks.extend((f'row{i}', -95, 18, 0.045 * i) for i in range(3))
-            tracks.extend(
-                [
-                    ('selection', -170, 38, 0.04),
-                    ('portrait', -118, 46, 0.02),
-                    ('offset-ink', -185, 43, 0),
-                    ('profile', 94, -28, 0),
-                    ('gleam', -75, 30, 0.065),
-                ]
-            )
+            tracks.append(('selection', -170, 38, 0.04))
         # 浪头与细线错开滑入，背景变化范围限制在菜单栏内。
         for i, (item, _, _) in enumerate(self.water.rollers):
             tracks.append((item, (65 - i * 5) * (1 if self.page else -1), 0, i * 0.017))
@@ -496,16 +487,15 @@ class OceanPage(tk.Canvas):
 class Navigation(OceanPage):
     hints = (
         '填写今日心愿，计算达到满奖所需的时间和体力。',
-        '心愿洞窟 · 10 / 17 / 13 颗。洞窟跟跑只读计数，从调查零颗开始。',
+        '心愿洞窟 · 10 / 17 / 13 颗。只读跟跑从 0/40 开始。',
         '将向游戏发送键鼠输入。按键采集须标定拾取回执才能计数。',
     )
-    row_step = (-12, 82)
+    row_step = (-16, 100)
     names = ('DAILY WISHES', 'STARLIGHT PURSUIT', 'AUTO COLLECT')
     paths = (('cave', '心愿洞窟', '垂绳、小船与大炮'), ('village', '蒂多尼村', '弹床与屋顶'), ('crown', '表达之冠', '滑索与漂浮'))
 
     def __init__(self, tabs, modes):
         super().__init__(tabs, 0)
-        self.art = Portrait(self)
         self.modes = modes
         self.mode = tk.IntVar(self, 0)
         self.trace = tk.BooleanVar(self)
@@ -617,7 +607,6 @@ class Navigation(OceanPage):
         # 互相取消入场过渡与上一次滑入动效，避免并发移动相同画布标签。
         self.cancel_timer('transition')
         self.cancel_timer('motion')
-        # 色块沿菜单滑动，套色与人物错开冲入，侧影反向滑动。
         start = perf_counter()
         last = {}
 
@@ -638,12 +627,6 @@ class Navigation(OceanPage):
             shift(f'row{index}', pop, -pop * 0.17)
             shift('headline', -pop)
             shift('number', pop, -pop)
-            cut = (1 - t) ** 3
-            shift('profile', 91 * cut, -35 * cut)
-            shift('offset-ink', -202 * cut, 43 * cut)
-            shift('portrait', -124 * cut + pop * 0.55, 46 * cut)
-            shift('gleam', -67 * cut, 18 * cut)
-            self.art.sweep(t)
             frame_ms = (perf_counter() - tick_start) * 1000.0
             next_delay = max(16, round(frame_ms))
             self.motion = self.after(next_delay, frame) if t < 1 else None
@@ -653,7 +636,8 @@ class Navigation(OceanPage):
     def menu(self, x, y):
         active = self.mode.get()
         dx, dy = self.row_step
-        left, top = x + 117, y + 433
+        # 三行以左栏中心为基准，斜切边和选中星标均留在玻璃面板之外。
+        left, top = x + 238, y + 272
         # 黑色底带与文字分开，选中条在两者之间滑过，点击范围跟随整行。
         for i in range(len(self.modes)):
             tx, ty = left + dx * i, top + dy * i
@@ -762,13 +746,19 @@ class Navigation(OceanPage):
             x + 385, y + 203, '运行中' if self.running else '等待启动', 14, MUTED, False, tag='headline'
         )
 
+    def shortcuts(self):
+        bottom = self.water.height
+        tag = 'shortcuts'
+        self.poly(BERRY, 0, bottom - 58, 350, bottom - 73, 313, bottom - 11, 0, bottom - 11, tag=tag)
+        self.poly(INK, 0, bottom - 61, 333, bottom - 61, 308, bottom - 15, 0, bottom - 15, tag=tag)
+        self.text(29, bottom - 38, '↑ ↓   切换任务', 14, PAPER, tag=tag)
+        self.line('#9c708d', 143, bottom - 46, 139, bottom - 30, tag=tag)
+        self.text(161, bottom - 38, 'Ctrl + Tab   切页', 14, PAPER, tag=tag)
+
     def content(self, x, y):
         self.origin = x, y
-        self.art.draw(x, y, self.mode.get())
-        self.water.brand()
         self.menu(x, y)
-        self.text(x + 29, y + 684, '↑ ↓   切换任务', 14, PAPER)
-        self.text(x + 153, y + 684, 'Ctrl + Tab   切页', 14, PAPER)
+        self.shortcuts()
         self.headline(x, y)
         x += 636
         self.readout.box.configure(font=(FONT, -max(12, round(15 * self.s))))

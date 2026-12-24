@@ -29,7 +29,6 @@ class Tide:
         self.height = height
         self.edge = edge
         self.job = None
-        self.animate_art = None
         self.paint(width)
         if not getattr(view, 'animation_paused', False):
             self.drift()
@@ -66,8 +65,7 @@ class Tide:
             item = v.line(('#ffbdd4', '#fff9f6', '#fff1ea')[i], *path)
             self.rollers.append((item, i * 1.7, 0))
         self.bubbles(rng)
-        if v.page:
-            self.brand()
+        self.brand()
 
     def flow(self, now):
         v = self.view
@@ -162,8 +160,6 @@ class Tide:
             if (x, y) != (dx, dy):
                 v.move(tag, x - dx, y - dy)
                 self.particles[i] = (tag, speed, phase, x, y)
-        if self.animate_art and getattr(v, 'transition', None) is None:
-            self.animate_art(now)
         if not v.animated or getattr(v, 'animation_paused', False):
             self.job = None
             return

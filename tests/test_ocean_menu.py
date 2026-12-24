@@ -105,74 +105,86 @@ class OceanMenuTest(unittest.TestCase):
         self.assertEqual(nav.glass_image.width(), nav.winfo_width())
         self.assertEqual(nav.glass_image.height(), nav.winfo_height())
 
-    def test_task_art_layers_and_cache(self):
+    def assert_menu_only(self):
+        nav = self.nav
+        images = [item for item in nav.find_all() if nav.type(item) == 'image']
+        self.assertEqual(images, list(nav.find_withtag('frost')))
+        self.assertEqual(len(images), 1)
+        for tag in ('profile', 'offset-ink', 'portrait', 'gleam', 'flare'):
+            self.assertFalse(nav.find_withtag(tag))
+        self.assertFalse(hasattr(nav, 'art'))
+        self.assertFalse(hasattr(nav.water, 'animate_art'))
+
+    def test_all_modes_share_only_the_background_and_readout(self):
         nav = self.nav
         nav.toggle()
         controls = nav.find_withtag(f'control-{id(nav.readout)}')
         self.assertEqual(len(controls), 1)
-        portraits = []
-        profile = nav.itemcget('profile', 'image')
+        image = nav.glass_image
         for i in (0, 1, 2, 0):
             nav.choose(i)
             self.root.update()
+            self.assert_menu_only()
+            self.assertIs(nav.glass_image, image)
+            self.assertEqual(nav.find_withtag(f'control-{id(nav.readout)}'), controls)
             items = nav.find_all()
-            tags = ('frost', 'profile', 'offset-ink', 'portrait', 'selection', 'mode0')
+            tags = ('frost', 'selection', 'mode0')
             order = [items.index(nav.find_withtag(tag)[0]) for tag in tags]
             self.assertEqual(order, sorted(order))
-            self.assertEqual(nav.find_withtag(f'control-{id(nav.readout)}'), controls)
-            self.assertEqual(len(nav.find_withtag('portrait')), 1)
-            self.assertEqual(nav.itemcget('profile', 'image'), profile)
-            portraits.append(nav.itemcget('portrait', 'image'))
-            self.assertLess(nav.bbox('portrait')[2], nav.readout.winfo_x())
-            self.assertFalse(nav.find_withtag('flare'))
-        self.assertEqual(len(set(portraits)), 3)
-        self.assertEqual(portraits[0], portraits[-1])
-        self.root.geometry('1160x720')
+        nav.toggle_settings()
         self.root.update()
-        self.assertNotEqual(nav.itemcget('portrait', 'image'), portraits[0])
+        self.assert_menu_only()
+        self.assertFalse(nav.find_withtag('selection'))
 
-    def test_parallax_and_interrupted_sweep(self):
+    def test_centered_menu_clicks_and_shortcuts_follow_window_size(self):
+        nav = self.nav
+        nav.toggle()
+        for geometry in ('920x590', '1160x720', '1360x720', '920x820'):
+            with self.subTest(geometry=geometry):
+                self.root.geometry(geometry)
+                self.root.update()
+                nav.draw()
+                self.root.update_idletasks()
+                for i in (1, 2, 0):
+                    box = nav.bbox(f'mode{i}')
+                    x, y = (box[0] + box[2]) // 2, (box[1] + box[3]) // 2
+                    nav.event_generate('<Motion>', x=x, y=y)
+                    nav.event_generate('<Button-1>', x=x, y=y)
+                    nav.event_generate('<ButtonRelease-1>', x=x, y=y)
+                    self.root.update()
+                    self.assertEqual(nav.mode.get(), i)
+                    self.assert_menu_only()
+                    left, top, right, bottom = nav.bbox('menu')
+                    self.assertGreater(left, 0)
+                    self.assertLess(right, nav.readout.winfo_x())
+                    self.assertAlmostEqual((top + bottom) / 2, nav.winfo_height() / 2, delta=42 * nav.s)
+                    footer = nav.bbox('shortcuts')
+                    self.assertLess(bottom, footer[1])
+                    self.assertLessEqual(footer[3], nav.winfo_height())
+                    labels = [nav.itemcget(t, 'text') for t in nav.find_withtag('shortcuts') if nav.type(t) == 'text']
+                    self.assertEqual(labels, ['↑ ↓   切换任务', 'Ctrl + Tab   切页'])
+
+    def test_motion_interruption_keeps_menu_and_background_only(self):
         nav = self.nav
         nav.draw()
-        start = nav.coords('portrait')
-        profile = nav.coords('profile')
         menu = nav.bbox('mode1')
         nav.event_generate('<Motion>', x=30, y=80)
-        self.assertLess(nav.coords('portrait')[0], start[0])
-        self.assertGreater(nav.coords('profile')[0], profile[0])
         self.assertEqual(nav.bbox('mode1'), menu)
-        nav.event_generate('<Leave>')
-        self.assertEqual(nav.coords('portrait'), start)
         nav.choose(2)
         nav.choose(1)
-        self.assertEqual(len(nav.find_withtag('flare')), 3)
+        self.assertIsNotNone(nav.motion)
+        self.assert_menu_only()
         nav.toggle()
-        self.assertFalse(nav.find_withtag('flare'))
         self.assertIsNone(nav.motion)
-        stopped = nav.coords('portrait')
-        nav.event_generate('<Motion>', x=30, y=80)
-        self.assertEqual(nav.coords('portrait'), stopped)
-
-    def test_live_portrait_stops_and_restores_static_art(self):
-        nav = self.nav
-        # setUp 的 update 可能已播放首帧。每次切到不同模式，确保从静态图开始。
-        initial = nav.mode.get()
-        for offset in range(1, 4):
-            index = (initial + offset) % 3
-            nav.choose(index)
-            art = nav.art
-            self.assertIsNone(art.live)
-            static = nav.itemcget('portrait', 'image')
-            art.animate(art.started + 1)
-            live = nav.itemcget('portrait', 'image')
-            self.assertNotEqual(live, static)
-            art.animate(art.started + 2.1)
-            self.assertEqual(nav.itemcget('portrait', 'image'), live)
-            nav.toggle()
-            self.assertIsNone(nav.water.animate_art)
-            self.assertIsNone(art.live)
-            self.assertEqual(nav.itemcget('portrait', 'image'), static)
-            nav.toggle()
+        nav.set_running(True)
+        self.root.update()
+        self.assert_menu_only()
+        self.assertIsNone(nav.water.job)
+        self.assertTrue(nav.cancel.winfo_ismapped())
+        nav.set_running(False)
+        nav.toggle()
+        self.root.update()
+        self.assert_menu_only()
 
     def test_no_motion_and_focus_after_switch(self):
         nav, daily = self.nav, self.daily

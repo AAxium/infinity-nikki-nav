@@ -1,4 +1,4 @@
-"""Batch 3 P1-9 回归测试：Tide 防饿死退避与暂停钩子、立绘/毛玻璃缓存、缩放防抖与 F1-F3 动效互斥。"""
+"""Batch 3 P1-9 回归测试：Tide 防饿死退避与暂停钩子、毛玻璃缓存、缩放防抖与 F1-F3 动效互斥。"""
 from __future__ import annotations
 
 import ast
@@ -9,12 +9,8 @@ from tkinter import ttk
 import unittest
 from unittest.mock import patch
 
-from PIL import Image, ImageTk
-
 from console.daily import DailyPanel
 from console.glass import backdrop
-from console.portrait import ART, LOOKS
-from console.puppet import Puppet
 from console.tide import Tide
 from console.visual import Navigation, theme
 from start_gui import MODES
@@ -58,7 +54,7 @@ class TestP1GuiPerfPurity(unittest.TestCase):
 
 
 class TestP1GuiPerfAndTide(unittest.TestCase):
-    """验证 Tide 计时器退避/暂停、立绘与毛玻璃缓存优化、缩放防抖与 F1-F3 动效防冲突。"""
+    """验证 Tide 计时器退避/暂停、毛玻璃缓存、缩放防抖与 F1-F3 动效防冲突。"""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -120,22 +116,21 @@ class TestP1GuiPerfAndTide(unittest.TestCase):
         self.assertEqual(Tide._next_delay_ms(500.0), Tide.MAX_BACKOFF_MS)
 
         # 注入 50ms 慢帧回调并执行 root.update()，绝不能因 5ms 计时器饿死进入活锁
-        calls = 0
+        flow = self.nav.water.flow
 
-        def _slow_art(_now: float) -> None:
-            nonlocal calls
-            calls += 1
+        def slow_flow(now: float) -> None:
+            flow(now)
             time.sleep(0.05)
 
         self.nav.cancel_timer('transition')
-        self.nav.water.animate_art = _slow_art
         self.nav.water.stop()
-        t0 = time.perf_counter()
-        self.nav.water.drift()
-        self.root.update()
-        elapsed = time.perf_counter() - t0
+        with patch.object(self.nav.water, 'flow', side_effect=slow_flow) as callback:
+            t0 = time.perf_counter()
+            self.nav.water.drift()
+            self.root.update()
+            elapsed = time.perf_counter() - t0
+            callback.assert_called()
         self.assertLess(elapsed, 1.0, f'慢帧下 root.update() 发生计时器活锁: {elapsed:.2f}s')
-        self.assertGreaterEqual(calls, 1)
         self.assertIsNotNone(self.nav.water.job)
 
     def test_tide_pauses_and_resumes_on_focus_running_and_modal(self) -> None:
@@ -208,39 +203,21 @@ class TestP1GuiPerfAndTide(unittest.TestCase):
         finally:
             self.root.report_callback_exception = orig_report
 
-    def test_portrait_single_photo_paste_rig_cache_puppet_roi_and_glass_cache(self) -> None:
+    def test_switching_tasks_reuses_glass_without_loading_any_sprites(self) -> None:
         nav = self.nav
-        ink_before = nav.itemcget('offset-ink', 'image')
-        art = nav.art
-        art.animate(art.started + 1.0)
-        self.assertIsInstance(art.live, ImageTk.PhotoImage, '应仅保留单张人物 live PhotoImage，消除第二张全图 paste')
-        self.assertEqual(nav.itemcget('offset-ink', 'image'), ink_before)
-
-        # 切换模式应复用同缩放下的缓存 Puppet，不重复重建
-        nav.choose(1)
-        rig_1 = nav.art.rig
-        nav.choose(2)
-        nav.choose(1)
-        self.assertIs(nav.art.rig, rig_1)
-        self.assertGreaterEqual(len(nav.art.rigs), 3)
+        glass = nav.glass_image
+        with patch('PIL.Image.open') as load, patch('PIL.ImageTk.PhotoImage') as allocate:
+            for index in (1, 2, 0, 1):
+                nav.choose(index)
+                self.assertIs(nav.glass_image, glass)
+            load.assert_not_called()
+            allocate.assert_not_called()
 
         # glass.backdrop() 相同尺寸参数命中缓存且尺寸精确
         g1 = backdrop(1160, 720, 0.75, False)
         g2 = backdrop(1160, 720, 0.75, False)
         self.assertIs(g1, g2)
         self.assertEqual(g1.size, (870, 540))
-
-        # Puppet 眨眼 ROI 脏区在睁眼后干净复位
-        name, width, top = LOOKS[0]
-        with Image.open(ART / (name + '.png')) as src:
-            size = (width, 664 - top)
-            tex = src.resize(size, box=(0, 0, src.width, src.width * size[1] / width))
-            rig = Puppet(name, tex, size)
-        self.assertFalse(rig._roi_overlap)
-        _ = rig.render(1.65)  # 闭眼峰值
-        self.assertTrue(rig._eye_dirty)
-        _ = rig.render(2.5)  # 睁眼恢复
-        self.assertFalse(rig._eye_dirty)
 
     def test_resize_configure_debounce_coalesces_rapid_burst(self) -> None:
         nav = self.nav

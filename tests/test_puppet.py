@@ -10,6 +10,18 @@ from console.puppet import Puppet, eyelid
 
 
 class PuppetTest(unittest.TestCase):
+    def test_eye_region_resets_after_blink(self):
+        name, width, top = LOOKS[0]
+        with Image.open(ART / (name + '.png')) as src:
+            size = (width, 664 - top)
+            tex = src.resize(size, box=(0, 0, src.width, src.width * size[1] / width))
+            rig = Puppet(name, tex, size)
+        self.assertFalse(rig._roi_overlap)
+        rig.render(1.65)
+        self.assertTrue(rig._eye_dirty)
+        rig.render(2.5)
+        self.assertFalse(rig._eye_dirty)
+
     def test_blink_and_motion(self):
         self.assertEqual(eyelid(0), 0)
         self.assertEqual(eyelid(1.65), 1)

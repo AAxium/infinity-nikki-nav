@@ -96,7 +96,7 @@ def _backdrop_cached(w, h, out_w, out_h, daily):
             width=1,
         )
     if not daily:
-        # 漫画网点与斜向留白贯穿玻璃底图，避免人物后方的水面过亮。
+        # 漫画网点与斜向留白衬托左侧任务菜单。
         pen.polygon([(0, 0), (left + 80, 0), (left - 20, h), (0, h)], fill=(255, 51, 127, 114))
         for i in range(0, left, 10):
             for j in range(0, h, 10):
